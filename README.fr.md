@@ -268,11 +268,17 @@ les projets.
    attendez qu'il ne reste rien en attente. Dans l'onglet **Mémoire** de chaque
    projet, importez les notes propres à Claude Code : elles sont rangées sous le
    nom de l'ancien dossier, et le nouveau PC ne les trouverait pas.
-2. **Copiez le dossier de la sauvegarde et les dossiers de vos projets**, en
-   entier, vers le nouveau PC. Copiez les dossiers, pas un `git clone` :
-   `.agents/`, `AGENTS.md` et `CLAUDE.md` ne sont pas dans git.
+2. **Copiez le dossier de la sauvegarde et les dossiers de vos projets** vers
+   le nouveau PC. Copiez les dossiers, pas un `git clone` : `.agents/`,
+   `AGENTS.md` et `CLAUDE.md` ne sont pas dans git. Si un projet a des branches
+   à part, copiez aussi son dossier `<project>.worktrees`, à côté. Laissez de
+   côté `node_modules` et les environnements Python (`venv`, `.venv`) et
+   réinstallez-les sur le nouveau PC : une copie peut arriver cassée.
 3. **Sur le nouveau PC**, installez vos CLI et connectez-vous, lancez l'app et,
    dans la sauvegarde, choisissez **Changer de dossier…** puis le dossier copié.
+   Vos clés SSH et autres identifiants, ainsi que les réglages propres à chaque
+   CLI (skills, serveurs MCP, instructions globales), ne voyagent pas avec les
+   projets : copiez-les ou configurez-les à nouveau.
 4. Chaque projet affiche **dossier introuvable**, car ses conversations
    gardent l'ancien chemin. Cliquez sur **Localiser le dossier…** et choisissez
    où vous l'avez mis. Avant que quoi que ce soit soit enregistré, vous voyez
@@ -287,6 +293,10 @@ tours comme contexte ; on ne peut pas les reprendre avec l'état propre de la
 CLI. L'emplacement n'est enregistré que sur ce PC, et **Changer
 l'emplacement…** et **Retirer l'association** se trouvent sous le nom du projet.
 Ce n'est pas disponible depuis un téléphone ni depuis un ordinateur distant.
+
+Les branches à part créées sur l'ancien PC s'ouvrent aussi sur le nouveau, mais
+seul l'ancien peut les intégrer ou les retirer depuis l'app, car chaque PC garde
+sa propre liste de branches.
 
 </details>
 

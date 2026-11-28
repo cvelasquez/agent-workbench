@@ -256,11 +256,17 @@ the projects.
    nothing is pending. In each project's **Memory** tab, import Claude Code's own
    notes: they're stored under the old folder's name, so the new PC wouldn't
    find them.
-2. **Copy the backup folder and your project folders**, whole, to the new PC.
-   Copy the folders, not a `git clone`: `.agents/`, `AGENTS.md` and `CLAUDE.md`
-   aren't in git.
+2. **Copy the backup folder and your project folders** to the new PC. Copy the
+   folders, not a `git clone`: `.agents/`, `AGENTS.md` and `CLAUDE.md` aren't in
+   git. If a project has separate branches, copy its `<project>.worktrees`
+   folder too, next to it. Leave out `node_modules` and Python environments
+   (`venv`, `.venv`) and install them again on the new PC: a copied one can come
+   out broken.
 3. **On the new PC**, install your CLIs and sign in, start the app, and in the
-   backup choose **Change folder…** and pick the copied one.
+   backup choose **Change folder…** and pick the copied one. Your SSH keys and
+   other credentials, and each CLI's own settings (skills, MCP servers, global
+   instructions), don't travel with the projects: copy them or set them up
+   again.
 4. Each project shows **folder not found**, because its conversations remember
    the old path. Click **Locate folder…** and pick where you put it. Before
    anything is saved you see how many conversations move (the ones in subfolders
@@ -273,6 +279,10 @@ with the same CLI) with their last turns as context; they can't be resumed with
 the CLI's own state. The location is saved on this PC only, and **Change
 location…** and **Remove association** are under the project's name. It isn't
 available from a phone or a remote computer.
+
+Separate branches created on the old PC open on the new one too, but only the
+old PC can merge or remove them from the app, because each PC keeps its own
+list of branches.
 
 </details>
 

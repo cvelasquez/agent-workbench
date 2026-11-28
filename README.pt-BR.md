@@ -259,11 +259,17 @@ projetos.
    pendente. Na aba **Memória** de cada projeto, importe as notas do próprio
    Claude Code: elas ficam guardadas com o nome da pasta antiga, e o PC novo não
    as encontraria.
-2. **Copie a pasta do backup e as pastas dos seus projetos**, inteiras, para o
-   PC novo. Copie as pastas, não um `git clone`: `.agents/`, `AGENTS.md` e
-   `CLAUDE.md` não estão no git.
+2. **Copie a pasta do backup e as pastas dos seus projetos** para o PC novo.
+   Copie as pastas, não um `git clone`: `.agents/`, `AGENTS.md` e `CLAUDE.md`
+   não estão no git. Se um projeto tem branches separados, copie também a pasta
+   `<project>.worktrees` dele, ao lado. Deixe de fora `node_modules` e os
+   ambientes do Python (`venv`, `.venv`) e instale-os de novo no PC novo: uma
+   cópia pode chegar quebrada.
 3. **No PC novo**, instale as suas CLIs e entre na sua conta, abra o app e, no
-   backup, escolha **Alterar pasta…** e a pasta copiada.
+   backup, escolha **Alterar pasta…** e a pasta copiada. As suas chaves SSH e
+   outras credenciais, e as configurações próprias de cada CLI (skills,
+   servidores MCP, instruções globais), não vão junto com os projetos: copie-as
+   ou configure-as de novo.
 4. Cada projeto mostra **pasta não encontrada**, porque as conversas dele
    lembram o caminho antigo. Clique em **Localizar pasta…** e escolha onde você
    a colocou. Antes de salvar qualquer coisa, você vê quantas conversas se movem
@@ -277,6 +283,10 @@ uma nova sessão na pasta nova (o botão **↪**, também com a mesma CLI) com o
 CLI. O local é salvo só neste PC, e **Alterar local…** e **Remover associação**
 ficam embaixo do nome do projeto. Não está disponível a partir de um celular
 nem de um computador remoto.
+
+Os branches separados criados no PC antigo abrem também no novo, mas só o
+antigo pode integrá-los ou removê-los pelo app, porque cada PC guarda a sua
+própria lista de branches.
 
 </details>
 

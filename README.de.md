@@ -270,12 +270,17 @@ Unterhaltungen folgen den Projekten.
    Sie im Tab **Gedächtnis** jedes Projekts die eigenen Notizen von Claude Code:
    Sie liegen unter dem Namen des alten Ordners, und der neue PC würde sie nicht
    finden.
-2. **Kopieren Sie den Ordner der Sicherung und Ihre Projektordner** vollständig
-   auf den neuen PC. Kopieren Sie die Ordner, kein `git clone`: `.agents/`,
-   `AGENTS.md` und `CLAUDE.md` liegen nicht in git.
+2. **Kopieren Sie den Ordner der Sicherung und Ihre Projektordner** auf den
+   neuen PC. Kopieren Sie die Ordner, kein `git clone`: `.agents/`,
+   `AGENTS.md` und `CLAUDE.md` liegen nicht in git. Hat ein Projekt eigene
+   Branches, kopieren Sie auch seinen Ordner `<project>.worktrees` daneben.
+   Lassen Sie `node_modules` und Python-Umgebungen (`venv`, `.venv`) weg und
+   installieren Sie sie auf dem neuen PC neu: Eine Kopie kann kaputt ankommen.
 3. **Auf dem neuen PC** installieren Sie Ihre CLIs und melden sich an, starten
    die App und wählen in der Sicherung **Ordner ändern…** und den kopierten
-   Ordner.
+   Ordner. Ihre SSH-Schlüssel und anderen Zugangsdaten sowie die eigenen
+   Einstellungen jeder CLI (Skills, MCP-Server, globale Anweisungen) ziehen
+   nicht mit den Projekten um: Kopieren Sie sie oder richten Sie sie neu ein.
 4. Jedes Projekt zeigt **Ordner nicht gefunden**, weil seine Unterhaltungen sich
    an den alten Pfad erinnern. Klicken Sie auf **Ordner zuordnen…** und wählen
    Sie, wohin Sie den Ordner gelegt haben. Bevor etwas gespeichert wird, sehen
@@ -291,6 +296,10 @@ sich nicht wieder aufnehmen. Der Speicherort wird nur auf diesem PC gespeichert,
 und **Speicherort ändern…** und **Zuordnung entfernen** stehen unter dem
 Projektnamen. Von einem Smartphone oder einem Remote-Rechner aus ist das nicht
 verfügbar.
+
+Eigene Branches, die auf dem alten PC erstellt wurden, öffnen sich auch auf dem
+neuen, aber nur der alte PC kann sie aus der App integrieren oder entfernen,
+denn jeder PC führt seine eigene Liste der Branches.
 
 </details>
 

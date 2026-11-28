@@ -260,11 +260,17 @@ los proyectos.
    que no quede nada pendiente. En la pestaña **Memoria** de cada proyecto,
    importa las notas propias de Claude Code: se guardan con el nombre de la
    carpeta de antes, y la PC nueva no las encontraría.
-2. **Copia la carpeta del respaldo y las carpetas de tus proyectos**, enteras, a
-   la PC nueva. Copia las carpetas, no un `git clone`: `.agents/`, `AGENTS.md` y
-   `CLAUDE.md` no están en git.
+2. **Copia la carpeta del respaldo y las carpetas de tus proyectos** a la PC
+   nueva. Copia las carpetas, no un `git clone`: `.agents/`, `AGENTS.md` y
+   `CLAUDE.md` no están en git. Si un proyecto tiene ramas aparte, copia también
+   su carpeta `<project>.worktrees`, al lado. Deja fuera `node_modules` y los
+   entornos de Python (`venv`, `.venv`) e instálalos de nuevo en la PC nueva:
+   una copia puede llegar rota.
 3. **En la PC nueva**, instala tus CLIs e inicia sesión, abre la app y, en el
-   respaldo, elige **Cambiar carpeta…** y la que copiaste.
+   respaldo, elige **Cambiar carpeta…** y la que copiaste. Tus llaves SSH y
+   otras credenciales, y la configuración propia de cada CLI (skills, servidores
+   MCP, instrucciones globales), no viajan con los proyectos: cópialas o vuelve
+   a configurarlas.
 4. Cada proyecto dice **carpeta no encontrada**, porque sus conversaciones
    recuerdan la ruta de antes. Pulsa **Ubicar carpeta…** y elige dónde la
    pusiste. Antes de guardar nada ves cuántas conversaciones se mueven (las de
@@ -278,6 +284,10 @@ en Markdown, o se continúan en una sesión nueva en la carpeta nueva (el botón
 pueden retomar con el estado propio de la CLI. La ubicación se guarda solo en
 esta PC, y **Cambiar ubicación…** y **Quitar asociación** están bajo el nombre
 del proyecto. No está disponible desde un teléfono ni desde otro equipo remoto.
+
+Las ramas aparte creadas en la PC de antes se abren también en la nueva, pero
+solo la de antes puede integrarlas o quitarlas desde la app, porque cada PC
+guarda su propia lista de ramas.
 
 </details>
 
