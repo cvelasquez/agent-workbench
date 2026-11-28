@@ -180,6 +180,17 @@ try {
     claude1 === `${memoryBlock('CLAUDE.md')}\n` &&
       claude1.includes('\n@.agents/memory/MEMORY.md\n<!-- /agent-workbench:memory -->'),
   );
+  // 28-11-2026: lo que lee el agente le pide las rutas de la carpeta del usuario
+  // sin su nombre (un proyecto que pasa a otra PC con otro usuario no las
+  // encuentra), y nada de lo que la app escribe en el proyecto lleva guion largo.
+  const written1 = [claude1, await readText(c1, 'AGENTS.md'), await readText(c1, '.agents/memory/MEMORY.md')];
+  check(
+    'el bloque pide rutas con ~ o %USERPROFILE% y nada de lo escrito lleva guion largo',
+    claude1.includes('`~/...`') &&
+      claude1.includes('`%USERPROFILE%\\...`') &&
+      claude1.includes('`C:\\Users\\<name>`') &&
+      !written1.some((text) => text.includes('\u2014')),
+  );
   check('fuera de git no se crea .gitignore', !(await exists(path.join(c1, '.gitignore'))));
   check(
     'lo aplicado: indice, AGENTS.md y CLAUDE.md creados',
