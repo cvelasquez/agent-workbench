@@ -450,8 +450,19 @@ const json = (value) => JSON.stringify(value);
       /const needle = bar\.searchField \? query\.trim\(\) : '';/.test(view));
   check('la PC mide si hay lugar después de dibujar y al cambiar de ancho, pero no buscando ni en el teléfono',
     /const measuring = !narrow && toolsOpen && !searchOpen;/.test(view) &&
-      /nextCompactSearch\(current, \{/.test(view) && /new ResizeObserver\(\(\) => measureCompact\(\)\)/.test(view) &&
+      /new ResizeObserver\(\(\) => measureCompact\(\)\)/.test(view) &&
       /useLayoutEffect\(\(\) => \{\s*if \(measuring\) measureCompact\(\);\s*\}\);/.test(view));
+  // 29-11-2026: arrastrar el divisor de la columna derecha dejaba la ventana en
+  // negro. La medida iba dentro de la función que se le pasa a `setCompact`, y
+  // React la vuelve a correr en dibujados posteriores (al rehacer su cola detrás
+  // de la del ResizeObserver): medía un cuadro que ya no estaba en la página, 0 px,
+  // y pasaba a la lupa; el dibujado siguiente volvía al cuadro, y así hasta que
+  // React cortaba el bucle desmontando la app. Se mide antes y llega el valor, con
+  // la fila que se midió: sin cuadro, la de la lupa.
+  const measureBody = view.match(/const measureCompact = useCallback\(\(\) => \{([\s\S]*?)\n {2}\}, \[\]\);/)?.[1] ?? '';
+  check('la PC mide antes de decidir: a setCompact le llega el valor, no una función que mida (pantalla negra al arrastrar el divisor)',
+    measureBody.includes('getBoundingClientRect') && !/setCompact\(\s*\(/.test(measureBody) &&
+      /setCompact\(\s*nextCompactSearch\(field === null, \{/.test(measureBody));
   check('al quedarse sin lugar con algo buscado, el cuadro sigue abierto con su texto',
     /if \(compact && query\.trim\(\)\.length > 0\) setSearchOpen\(true\);/.test(view));
   check('los cortes del medidor del plan miran si la fila lleva el cuadro o los botones (`thread-bar-busy`)',

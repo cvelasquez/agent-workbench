@@ -602,8 +602,17 @@ export function ConversationView({
     const widthOf = (selector: string): number =>
       element.querySelector<HTMLElement>(selector)?.getBoundingClientRect().width ?? 0;
     const field = element.querySelector<HTMLElement>('.conversation-search-field');
-    setCompact((current) =>
-      nextCompactSearch(current, {
+    /*
+      Se mide aca y a `setCompact` le llega el valor, no una funcion que mida
+      (29-11-2026). React vuelve a correr esa funcion en dibujados posteriores,
+      al rehacer su cola detras de la del ResizeObserver, y ahi el cuadro medido
+      ya no estaba en la pagina: 0 px, la lupa. El dibujado siguiente volvia
+      al cuadro, y asi hasta que React cortaba el bucle desmontando la app: la
+      ventana quedaba en negro al arrastrar el divisor de la columna derecha.
+      Se decide con la fila que se midio, no con el estado: sin cuadro, la lupa.
+    */
+    setCompact(
+      nextCompactSearch(field === null, {
         fieldWidth: field === null ? null : field.getBoundingClientRect().width,
         freeWidth: widthOf('.conversation-spacer') + widthOf('.thread-search-button'),
       }),
