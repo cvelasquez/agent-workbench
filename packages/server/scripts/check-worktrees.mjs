@@ -336,6 +336,104 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
 }
 
 // ---------------------------------------------------------------------------
+// B. El `+` de la barra pregunta en qué rama abrir (29-11-2026)
+// ---------------------------------------------------------------------------
+
+{
+  const main = path.resolve(repo);
+  const listed = await service.folders();
+  check('B1 las ramas de la app con su carpeta, por repo, con la rama de la principal',
+    listed.length === 1 && listed[0].mainRoot === main && listed[0].mainBranch === 'main' &&
+      JSON.stringify(listed[0].worktrees) === JSON.stringify([{ path: folder, branch: 'feat/notas' }]),
+    JSON.stringify(listed));
+
+  // Un registro de mentira por caso: lo que no cuenta no viaja, y un repo sin ninguna tampoco.
+  const fakeRecord = (overrides) => ({
+    id: globalThis.crypto.randomUUID(), mainRoot: main, path: folder, branch: 'feat/notas', base: 'main', createdBranch: true, startCommit: null,
+    copyNotes: false, copied: [], copiedDirs: [], createdAt: 0, removedAt: null, endCommit: null, review: null,
+    reviewSessions: [], notesAsked: [], movedSessions: [], ...overrides,
+  });
+  const otherStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-b.json'));
+  await otherStore.load();
+  const ghost = await makeRepo('fantasma');
+  // Una rama aparte de verdad, con su carpeta, cuyo único registro está quitado: sin el filtro, viajaría.
+  const ghostFolder = path.join(`${ghost}.worktrees`, 'quitada');
+  git(ghost, 'worktree', 'add', '-q', '-b', 'quitada', ghostFolder);
+  for (const record of [
+    fakeRecord({}),
+    fakeRecord({}), // la misma carpeta dos veces: va una
+    fakeRecord({ removedAt: 1 }),
+    fakeRecord({ path: path.join(`${main}.worktrees`, 'no-esta') }),
+    fakeRecord({ path: path.join(root, 'falsa') }), // su `.git` no apunta de vuelta (L5)
+    fakeRecord({ path: main }), // la carpeta principal no es una rama aparte
+    fakeRecord({ path: path.join(folder, 'docs') }), // adentro de una rama aparte, pero no es su carpeta
+    fakeRecord({ mainRoot: ghost, path: folder }), // la carpeta es de otro repo
+    fakeRecord({ mainRoot: ghost, path: ghostFolder, branch: 'quitada', removedAt: 2 }),
+  ]) {
+    await otherStore.add(record);
+  }
+  const otherService = new WorktreeService({ store: otherStore, registry: fakeRegistry(), projectCwd: () => null, findSession: () => null });
+  const filtered = await otherService.folders();
+  check('B2 no viajan una quitada, una sin carpeta, una que no es rama aparte, la principal, una subcarpeta ni la de otro repo; la misma, una vez',
+    filtered.length === 1 && filtered[0].mainRoot === main && filtered[0].worktrees.length === 1 && filtered[0].worktrees[0].path === folder,
+    JSON.stringify(filtered));
+  await otherStore.flush();
+
+  // El menú: la principal primero, después la de la pestaña, y las demás por nombre.
+  const repos = [{ mainRoot: main, mainBranch: 'main', worktrees: [
+    { path: path.join(`${main}.worktrees`, 'zeta'), branch: 'zeta' },
+    { path: folder, branch: 'feat/notas' },
+    { path: path.join(`${main}.worktrees`, 'alfa'), branch: 'alfa' },
+  ] }];
+  const inMain = { kind: 'agent', cwd: main, worktree: { mainCwd: main, branch: 'main', linked: false } };
+  const inBranch = { kind: 'agent', cwd: folder, worktree: { mainCwd: main, branch: 'feat/notas', linked: true } };
+  const shape = (targets) => targets?.map((target) => `${ui.newSessionTargetLabel(target)}${target.main ? '*' : ''}${target.current ? '@' : ''}`).join(' ') ?? 'null';
+  check('B3 desde la principal: la principal (esta pestaña) y las demás por nombre',
+    shape(ui.newSessionTargets(inMain, repos, process.platform)) === 'main*@ alfa feat/notas zeta', shape(ui.newSessionTargets(inMain, repos, process.platform)));
+  const fromBranch = ui.newSessionTargets(inBranch, repos, process.platform);
+  check('B4 desde una rama: la principal, la de la pestaña y las demás',
+    shape(fromBranch) === 'main* feat/notas@ alfa zeta' && fromBranch?.[0]?.cwd === main && fromBranch?.[1]?.cwd === folder, shape(fromBranch));
+  check('B5 sin ramas de la app en el proyecto, sin pestaña, fuera de git o en una consola: el + de siempre',
+    ui.newSessionTargets(inMain, [], process.platform) === null &&
+      ui.newSessionTargets(inMain, [{ ...repos[0], worktrees: [] }], process.platform) === null &&
+      ui.newSessionTargets(inMain, [{ ...repos[0], mainRoot: ghost }], process.platform) === null &&
+      ui.newSessionTargets(null, repos, process.platform) === null &&
+      ui.newSessionTargets({ ...inMain, worktree: null }, repos, process.platform) === null &&
+      ui.newSessionTargets({ ...inMain, kind: 'shell' }, repos, process.platform) === null);
+  const handMade = { kind: 'agent', cwd: path.join(root, 'a-mano'), worktree: { mainCwd: main, branch: 'a-mano', linked: true } };
+  check('B6 desde una rama que no creó la app, igual: la principal, la de la pestaña y las de la app',
+    shape(ui.newSessionTargets(handMade, repos, process.platform)) === 'main* a-mano@ alfa feat/notas zeta');
+  const winRepos = [{ mainRoot: 'D:\\Mi App', mainBranch: null, worktrees: [{ path: 'D:\\Mi App.worktrees\\suelta', branch: null }] }];
+  const winTab = { kind: 'agent', cwd: 'd:\\mi app', worktree: { mainCwd: 'd:\\mi app', branch: null, linked: false } };
+  check('B7 en Windows el proyecto se reconoce sin mayúsculas, y sin rama se muestra la carpeta',
+    shape(ui.newSessionTargets(winTab, winRepos, 'win32')) === 'mi app*@ suelta', shape(ui.newSessionTargets(winTab, winRepos, 'win32')));
+  check('B8 lo que dice cada fila al lado de la rama',
+    ui.newSessionTargetHint({ main: true, current: true }) === 'carpeta principal, esta pestaña' &&
+      ui.newSessionTargetHint({ main: true, current: false }) === 'carpeta principal' &&
+      ui.newSessionTargetHint({ main: false, current: true }) === 'esta pestaña' &&
+      ui.newSessionTargetHint({ main: false, current: false }) === null);
+
+  const parsed = shared.parseServerMessage(JSON.stringify({ type: 'worktree.folders', repos: [
+    { mainRoot: main, mainBranch: 'main', worktrees: [{ path: folder, branch: 'feat/notas' }, { nada: true }] },
+    { mainRoot: ghost, mainBranch: 'main', worktrees: [] },
+    { nada: true },
+  ] }));
+  check('B9 el protocolo: un repo sin carpetas o que no se entiende no viaja',
+    parsed?.type === 'worktree.folders' && parsed.repos.length === 1 && parsed.repos[0].worktrees.length === 1 &&
+      shared.parseServerMessage(JSON.stringify({ type: 'worktree.folders' })) === null,
+    JSON.stringify(parsed));
+
+  // El cableado, contra el fuente: el socket manda la lista al conectar y con cada cambio, y los dos + la usan.
+  const socketSource = await readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  const appSource = await readFile(new URL('../../web/src/App.tsx', import.meta.url), 'utf8');
+  check('B10 el socket manda la lista al conectar, con cada cambio de ramas y cuando una pestaña ve otra rama',
+    socketSource.includes('sendWorktreeFolders(socket);') && socketSource.includes("worktrees.on('changed', onWorktreeFoldersChanged);") &&
+      /refreshWorktrees\(terminalId\);\s*sendWorktreeFolders\(null\);/.test(socketSource));
+  check('B11 la barra, el teléfono y Alt+T preguntan la rama con la misma lista',
+    (appSource.match(/newTabTargets=\{newTabTargets\}/g) ?? []).length === 2 && appSource.includes('if (newTabTargets !== null) setBranchMenuRequested(true);'));
+}
+
+// ---------------------------------------------------------------------------
 // S. El estado de cada rama, para Cambios
 // ---------------------------------------------------------------------------
 

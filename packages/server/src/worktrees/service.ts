@@ -62,6 +62,7 @@ import {
   type WorktreeChanges,
   type WorktreeCreateMode,
   type WorktreeDeleteBranchPlan,
+  type WorktreeFolder,
   type WorktreeHolder,
   type WorktreeInspection,
   type WorktreeIntegrateOutcome,
@@ -73,6 +74,7 @@ import {
   type WorktreeOpenTab,
   type WorktreeRemoveOutcome,
   type WorktreeRemovePlan,
+  type WorktreeRepoFolders,
   type WorktreeReviewPlan,
   type WorktreeReviewSummary,
   type WorktreeRow,
@@ -82,7 +84,7 @@ import type { HistorySource } from '../agents/adapter.js';
 import type { EventLimits } from '../agents/transport-limits.js';
 import type { OpenTerminalOptions } from '../terminal-registry.js';
 import { drainFollower } from '../vault/read-session.js';
-import { samePathShape } from './checkout.js';
+import { readCheckout, samePathShape } from './checkout.js';
 import {
   addWorktree,
   aheadBehind,
@@ -293,6 +295,12 @@ async function exists(candidate: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** La llave de una carpeta, con la regla de `samePathShape`: en Windows, sin distinguir mayúsculas. */
+function pathKey(folder: string): string {
+  const resolved = path.resolve(folder);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 /** true si `inner` está dentro de `outer` (o es `outer`). */
@@ -610,6 +618,41 @@ export class WorktreeService extends EventEmitter {
     const rows = fresh ? cached.rows : await this.readRows(mainRoot, tips);
     if (!fresh && generation === this.rowsGeneration) this.rowsCache.set(cacheKey, { at: this.now(), tips: tipsStamp, rows });
     return rows.map((row) => ({ ...row, isCurrent: samePathShape(row.path, layout.toplevel) }));
+  }
+
+  /**
+   * Las ramas aparte de la app que siguen con su carpeta, por repo, con la rama
+   * sacada en cada una y en la principal (29-11-2026). Con alguna, el `+` de la
+   * barra de pestañas pregunta en cuál abrir (§6.38). Sólo lee los `.git`, sin
+   * lanzar git: va a cada ventana al conectar y con cada cambio.
+   *
+   * Una carpeta cuenta si su `.git` la sigue haciendo una rama aparte de ese
+   * repo: una que git soltó a medias o que se borró a mano, no. Un repo sin
+   * ninguna, o cuya carpeta principal ya no está, no va.
+   */
+  async folders(): Promise<WorktreeRepoFolders[]> {
+    const live = this.deps.store.list().filter((record) => record.removedAt === null);
+    const read = await Promise.all(live.map(async (record) => ({ record, checkout: await readCheckout(record.path) })));
+    const repos = new Map<string, { mainRoot: string; worktrees: WorktreeFolder[]; seen: Set<string> }>();
+    for (const { record, checkout } of read) {
+      if (checkout === null || !checkout.linked) continue;
+      if (!samePathShape(checkout.root, record.path) || !samePathShape(checkout.mainRoot, record.mainRoot)) continue;
+      const key = pathKey(record.mainRoot);
+      const repo = repos.get(key) ?? { mainRoot: record.mainRoot, worktrees: [], seen: new Set<string>() };
+      repos.set(key, repo);
+      if (repo.seen.has(pathKey(record.path))) continue;
+      repo.seen.add(pathKey(record.path));
+      repo.worktrees.push({ path: record.path, branch: checkout.branch });
+    }
+    const listed = await Promise.all(
+      [...repos.values()].map(async ({ mainRoot, worktrees }): Promise<WorktreeRepoFolders | null> => {
+        const main = await readCheckout(mainRoot);
+        if (main === null || main.linked || !samePathShape(main.root, mainRoot)) return null;
+        const sorted = [...worktrees].sort((a, b) => (a.branch ?? a.path).localeCompare(b.branch ?? b.path));
+        return { mainRoot, mainBranch: main.branch, worktrees: sorted };
+      }),
+    );
+    return listed.filter((repo): repo is WorktreeRepoFolders => repo !== null);
   }
 
   private async readRows(mainRoot: string, tips: ReadonlyMap<string, string>): Promise<Omit<WorktreeRow, 'isCurrent'>[]> {

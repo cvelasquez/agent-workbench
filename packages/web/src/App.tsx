@@ -92,13 +92,13 @@ import { requestedTab } from './session-token.js';
 import { useProjectLocations } from './useProjectLocations.js';
 import { useVault } from './useVault.js';
 import { useWorkspace } from './useWorkspace.js';
-import { useWorktreeDialogs, useWorktreeRows, useWorktreeTeam } from './useWorktrees.js';
+import { useWorktreeDialogs, useWorktreeFolders, useWorktreeRows, useWorktreeTeam } from './useWorktrees.js';
 import { WorktreeDialog } from './WorktreeDialog.js';
 import { WorktreeDeleteBranchDialog } from './WorktreeDeleteBranchDialog.js';
 import { WorktreeIntegrateDialog } from './WorktreeIntegrateDialog.js';
 import { WorktreeRemoveDialog } from './WorktreeRemoveDialog.js';
 import { WorktreeReviewDialog } from './WorktreeReviewDialog.js';
-import { canMoveToBranch, moveTabOf, tabColorCwd } from './worktree-ui.js';
+import { canMoveToBranch, moveTabOf, newSessionTargets, tabColorCwd, type NewSessionChoice } from './worktree-ui.js';
 import type { GitPanelWorktrees } from './GitPanel.js';
 import { useLocale } from './i18n/useLocale.js';
 import { t, type MessageKey } from './i18n/index.js';
@@ -346,14 +346,35 @@ export function App(): JSX.Element {
     [offerAgentChoice, terminals, newTabCwd, platform, agents, defaultAgent],
   );
   /*
+    29-11-2026 (§6.38): en un proyecto con ramas aparte de la app, el `+` de la
+    barra pregunta en cual abrir, con la carpeta principal primero. El usuario
+    hacia pedidos en la rama equivocada: el `+` abria en la de la pestana activa.
+    Sin ramas de la app en el proyecto, null y el `+` de siempre.
+  */
+  const worktreeFolders = useWorktreeFolders(connection);
+  const newTabTargets = useMemo((): NewSessionChoice[] | null => {
+    const targets = newSessionTargets(activeTerminal, worktreeFolders, platform);
+    return targets === null
+      ? null
+      : targets.map((target) => ({ ...target, blocked: openBlockedFor(pendingOpens, target.cwd, platform) }));
+  }, [activeTerminal, worktreeFolders, platform, pendingOpens]);
+  /** `Alt+T` pidio el menu de ramas: lo abre el `+` que este a la vista. */
+  const [branchMenuRequested, setBranchMenuRequested] = useState(false);
+  const branchMenuShown = useCallback(() => setBranchMenuRequested(false), []);
+
+  /*
     Hito 31: mientras esa carpeta tiene una pestana en camino, el `+` se apaga
     y lo dice. Es la otra mitad del pedido —que el segundo clic no abra una
     segunda pestana "por si el primero no entro"— y vale igual para `Alt+T`,
-    que usa esta misma regla.
+    que usa esta misma regla. Con ramas para elegir, se apaga solo si lo estan
+    todas: cada una lo dice en el menu.
   */
   const newTabBlocked = useMemo(
-    () => openBlockedFor(pendingOpens, newTabCwd, platform),
-    [pendingOpens, newTabCwd, platform],
+    () =>
+      newTabTargets === null
+        ? openBlockedFor(pendingOpens, newTabCwd, platform)
+        : newTabTargets.every((target) => target.blocked),
+    [newTabTargets, pendingOpens, newTabCwd, platform],
   );
   const newTabBlockedTitle = newTabBlocked ? openBlockedTitle() : null;
 
@@ -361,14 +382,17 @@ export function App(): JSX.Element {
     "Pedirle a <CLI> que lo configure" (21-11-2026): una pestana nueva de esa
     CLI, en la carpeta donde se abriria con `+`, con el pedido de pegar la
     status line. Lo manda el servidor cuando la CLI esta lista, o queda en su
-    cuadro. Sin carpeta, o con una pestana en camino ahi, no se ofrece.
+    cuadro. Sin carpeta, o con una pestana en camino ahi, no se ofrece. Con
+    ramas para elegir, en la principal, que es la que el menu trae marcada.
   */
+  const configureTarget = newTabTargets?.[0] ?? null;
+  const configureCwd = configureTarget?.cwd ?? newTabCwd;
   const askAgentToConfigure =
-    newTabCwd.length === 0 || newTabBlocked
+    configureCwd.length === 0 || (configureTarget === null ? newTabBlocked : configureTarget.blocked)
       ? undefined
       : (agent: AgentId, close: () => void) => (prompt: string) => {
           close();
-          openTerminal({ cwd: newTabCwd, agent, prompt });
+          openTerminal({ cwd: configureCwd, agent, prompt });
         };
 
   /*
@@ -1385,7 +1409,9 @@ export function App(): JSX.Element {
         if (cliAvailable && defaultCwd.length > 0 && !newTabBlocked) {
           event.preventDefault();
           event.stopPropagation();
-          openTerminal({ cwd: activeTerminal?.cwd ?? defaultCwd });
+          // 29-11-2026: con ramas para elegir, el menu del `+`, como el clic; si no, directo.
+          if (newTabTargets !== null) setBranchMenuRequested(true);
+          else openTerminal({ cwd: activeTerminal?.cwd ?? defaultCwd });
         }
         return;
       }
@@ -1431,6 +1457,7 @@ export function App(): JSX.Element {
     cycleTab,
     defaultCwd,
     newTabBlocked,
+    newTabTargets,
     openTerminal,
     togglePanel,
   ]);
@@ -2337,7 +2364,10 @@ export function App(): JSX.Element {
           scheduled={scheduledByTerminal}
           narrator={narrator}
           onRenameTab={renameTerminal}
-          onNewTab={(agent) => openTerminal({ cwd: newTabCwd, ...(agent !== undefined ? { agent } : {}) })}
+          onNewTab={(agent, cwd) => openTerminal({ cwd: cwd ?? newTabCwd, ...(agent !== undefined ? { agent } : {}) })}
+          newTabTargets={newTabTargets}
+          branchMenuRequested={branchMenuRequested}
+          onBranchMenuShown={branchMenuShown}
           drawer={sidebarElement}
           drawerOpen={drawerOpen}
           onDrawerChange={setDrawerOpen}
@@ -2496,9 +2526,12 @@ export function App(): JSX.Element {
             scheduled={scheduledByTerminal}
             onRename={renameTerminal}
             onReorder={reorderTabs}
-            onNew={(agent) =>
-              openTerminal({ cwd: newTabCwd, ...(agent !== undefined ? { agent } : {}) })
+            onNew={(agent, cwd) =>
+              openTerminal({ cwd: cwd ?? newTabCwd, ...(agent !== undefined ? { agent } : {}) })
             }
+            newTabTargets={newTabTargets}
+            branchMenuRequested={branchMenuRequested}
+            onBranchMenuShown={branchMenuShown}
             agents={agents}
             offerAgentChoice={offerAgentChoice}
             newTabAgent={newTabAgent}

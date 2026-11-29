@@ -44,7 +44,7 @@ import {
 } from './agent-ui.js';
 import { t } from './i18n/index.js';
 import { projectColor } from './project-color.js';
-import { tabBranch, tabBranchTooltip, tabColorCwd } from './worktree-ui.js';
+import { tabBranch, tabBranchTooltip, tabColorCwd, type NewSessionChoice } from './worktree-ui.js';
 
 interface TabBarProps {
   terminals: TerminalDescriptor[];
@@ -63,8 +63,16 @@ interface TabBarProps {
   onClose: (terminalId: TerminalId) => void;
   onRename: (terminalId: TerminalId, label: string) => void;
   onReorder: (terminalIds: TerminalId[]) => void;
-  /** Sin `agent` decide el servidor: con una sola CLI es lo de siempre. */
-  onNew: (agent?: AgentId) => void;
+  /** Sin `agent` decide el servidor: con una sola CLI es lo de siempre. `cwd`, la rama elegida en el menú. */
+  onNew: (agent?: AgentId, cwd?: string) => void;
+  /**
+   * 29-11-2026: en un proyecto con ramas aparte de la app, en qué carpetas
+   * ofrece abrir el `+` (§6.38). null: abre directo, como siempre.
+   */
+  newTabTargets?: readonly NewSessionChoice[] | null;
+  /** `Alt+T` pidió el menú de ramas. */
+  branchMenuRequested?: boolean;
+  onBranchMenuShown?: () => void;
   /** Las CLIs anunciadas, para el menu y el titulo de las insignias. */
   agents: readonly AgentInfo[];
   /** Mas de una instalada: insignias y boton partido. */
@@ -231,6 +239,9 @@ export function TabBar({
   onRename,
   onReorder,
   onNew,
+  newTabTargets = null,
+  branchMenuRequested = false,
+  onBranchMenuShown,
   agents,
   offerAgentChoice,
   newTabAgent,
@@ -378,6 +389,9 @@ export function TabBar({
         agents={agents}
         agent={newTabAgent}
         onOpen={onNew}
+        targets={newTabTargets}
+        targetsRequested={branchMenuRequested}
+        onTargetsShown={onBranchMenuShown}
       />
     </div>
   );

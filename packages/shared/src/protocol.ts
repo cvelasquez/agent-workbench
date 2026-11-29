@@ -198,6 +198,7 @@ import {
   parseWorktreeKeptBranch,
   parseWorktreeRemoveOutcome,
   parseWorktreeRemovePlan,
+  parseWorktreeRepoFolders,
   parseWorktreeReviewPlan,
   parseWorktreeRow,
   parseWorktreeSource,
@@ -210,6 +211,7 @@ import {
   type WorktreeKeptBranch,
   type WorktreeRemoveOutcome,
   type WorktreeRemovePlan,
+  type WorktreeRepoFolders,
   type WorktreeReviewPlan,
   type WorktreeRow,
   type WorktreeSource,
@@ -2775,6 +2777,17 @@ export interface ServerWorktreeChangedMessage {
   type: 'worktree.changed';
 }
 
+/**
+ * 29-11-2026. Las ramas aparte de la app que tienen su carpeta, por repo: con
+ * alguna, el `+` de la barra de pestañas pregunta en cuál abrir (§6.38). Va al
+ * conectar, con cada cambio de rama aparte y cuando una pestaña ve otra rama.
+ * Un servidor anterior no lo manda, y el `+` abre directo, como siempre.
+ */
+export interface ServerWorktreeFoldersMessage {
+  type: 'worktree.folders';
+  repos: WorktreeRepoFolders[];
+}
+
 /** Hito 49. Lo que trae una rama contra su base, para "Ver cambios". */
 export interface ServerWorktreeBranchChangesMessage {
   type: 'worktree.branchChanges';
@@ -2912,6 +2925,7 @@ export type ServerMessage =
   | ServerWorktreeRemovePlanMessage
   | ServerWorktreeRemovedMessage
   | ServerWorktreeChangedMessage
+  | ServerWorktreeFoldersMessage
   | ServerWorktreeBranchChangesMessage
   | ServerWorktreeBranchDiffMessage
   | ServerWorktreeReviewPlanMessage
@@ -4447,6 +4461,11 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     }
     case 'worktree.changed':
       return { type: 'worktree.changed' };
+    case 'worktree.folders': {
+      // Filtrada: un repo que este lado no entiende no se lleva a los demás.
+      const repos = asArrayFiltered(record['repos'], parseWorktreeRepoFolders);
+      return repos === null ? null : { type: 'worktree.folders', repos };
+    }
     case 'worktree.branchChanges': {
       const requestId = asNonEmptyString(record['requestId']);
       const changes = parseWorktreeChanges(record['changes']);

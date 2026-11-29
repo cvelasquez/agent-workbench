@@ -4892,6 +4892,14 @@ kbd {
   color: var(--text-dim);
 }
 
+/* La primera línea del menú de ramas del `+` (29-11-2026, §6.38): qué se abre y con qué CLI. */
+.agent-menu-title {
+  padding: 2px 10px 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 /*
   El menu del reloj del cuadro (hito 51, §6.39): como el de elegir CLI, con los
   dos atajos arriba y el dia y la hora a mano abajo, separados por una linea.

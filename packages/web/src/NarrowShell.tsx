@@ -57,7 +57,7 @@ import {
 import { projectColor } from './project-color.js';
 import { NotifyButton, SoundControl } from './SoundControl.js';
 import { TabStatus, defaultTabLabel } from './TabBar.js';
-import { tabBranch, tabColorCwd } from './worktree-ui.js';
+import { tabBranch, tabColorCwd, type NewSessionChoice } from './worktree-ui.js';
 import { TerminalKeys } from './TerminalKeys.js';
 import type { PhoneChimeSource } from './notification-sound.js';
 import type { NotificationSoundState } from './useNotificationSound.js';
@@ -106,7 +106,13 @@ interface NarrowShellProps {
   /** El narrador (hito 57): el parlante de la pestana narrada en la lista. */
   narrator?: NarratorState;
   onRenameTab: (terminalId: TerminalId, label: string) => void;
-  onNewTab: (agent?: AgentId) => void;
+  /** `cwd`: la rama elegida en el menú (29-11-2026). */
+  onNewTab: (agent?: AgentId, cwd?: string) => void;
+  /** En un proyecto con ramas aparte de la app, en qué carpetas ofrece abrir "Nueva pestaña" (§6.38). */
+  newTabTargets?: readonly NewSessionChoice[] | null;
+  /** `Alt+T` pidió el menú de ramas: se abre la hoja de pestañas, y ahí el menú. */
+  branchMenuRequested?: boolean;
+  onBranchMenuShown?: () => void;
   /** La barra de proyectos, ya armada. */
   drawer: ReactNode;
   drawerOpen: boolean;
@@ -147,6 +153,9 @@ export function NarrowShell({
   narrator,
   onRenameTab,
   onNewTab,
+  newTabTargets = null,
+  branchMenuRequested = false,
+  onBranchMenuShown,
   drawer,
   drawerOpen,
   onDrawerChange,
@@ -162,6 +171,11 @@ export function NarrowShell({
   onTerminalKey,
 }: NarrowShellProps): JSX.Element {
   const [sheet, setSheet] = useState<Sheet>(null);
+
+  // `Alt+T` con ramas para elegir: "Nueva pestaña" vive en la hoja, que se abre; su botón abre el menú.
+  useEffect(() => {
+    if (branchMenuRequested && newTabTargets !== null) setSheet('tabs');
+  }, [branchMenuRequested, newTabTargets]);
   const activeTerminal = terminals.find((terminal) => terminal.terminalId === activeTerminalId) ?? null;
   const statusLineOf = (terminal: TerminalDescriptor) =>
     agents.find((agent) => agent.id === terminal.agent)?.statusLine ?? null;
@@ -340,10 +354,13 @@ export function NarrowShell({
               offerAgentChoice={offerAgentChoice}
               agents={agents}
               agent={newTabAgent}
-              onOpen={(agent) => {
-                onNewTab(agent);
+              onOpen={(agent, cwd) => {
+                onNewTab(agent, cwd);
                 setSheet(null);
               }}
+              targets={newTabTargets}
+              targetsRequested={branchMenuRequested}
+              onTargetsShown={onBranchMenuShown}
             />
           </div>
         </div>

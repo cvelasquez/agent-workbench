@@ -534,17 +534,47 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     if (registry.get(terminalId)?.review === true) worktrees.reviewActivity();
   };
 
+  /*
+    29-11-2026: las ramas aparte de la app con su carpeta, por repo, para el `+`
+    de la barra de pestanas (§6.38). Van al conectar, con cada cambio de ramas
+    aparte y cuando una pestana ve otra rama: el menu nombra la de la principal.
+    Solo lee los `.git`, sin lanzar git. Una lectura que empezo antes que otra
+    no pisa a la mas nueva, y lo mismo que ya se mando no se repite.
+  */
+  let foldersGeneration = 0;
+  let foldersSent: string | null = null;
+  const sendWorktreeFolders = (target: WebSocket | null): void => {
+    const generation = target === null ? ++foldersGeneration : foldersGeneration;
+    worktrees.folders().then(
+      (repos) => {
+        if (generation !== foldersGeneration) return;
+        if (target !== null) {
+          send(target, { type: 'worktree.folders', repos });
+          return;
+        }
+        const text = JSON.stringify(repos);
+        if (text === foldersSent) return;
+        foldersSent = text;
+        broadcast({ type: 'worktree.folders', repos });
+      },
+      (error: unknown) => console.warn('[worktrees] folders failed:', error instanceof Error ? error.message : String(error)),
+    );
+  };
+
   const onGitStatus = (terminalId: TerminalId, status: GitStatus): void => {
     broadcast({ type: 'git.status', terminalId, status });
     // Hito 48: un `git checkout` en la terminal cambia la etiqueta de rama de la pestana.
     const worktree = registry.get(terminalId)?.worktree ?? null;
     if (worktree !== null && status.state === 'ready' && status.branch !== worktree.branch) {
       void registry.refreshWorktrees(terminalId);
+      sendWorktreeFolders(null);
     }
   };
 
   /** Se creo, se quito, se volvio a abrir o se integro una rama aparte, o cambio una revision: el panel de Cambios de cada ventana vuelve a preguntar. */
   const onWorktreesChanged = (): void => broadcast({ type: 'worktree.changed' });
+  /** Solo con `changed`: una revision que empieza o termina no cambia ninguna carpeta. */
+  const onWorktreeFoldersChanged = (): void => sendWorktreeFolders(null);
 
   /** Un pedido `worktree.*` que fallo: lo dice el dialogo que lo pidio (§6.38). */
   const sendWorktreeError = (socket: WebSocket, error: unknown, requestId?: string): void => {
@@ -1202,6 +1232,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
   repos.on('status', onGitStatus);
   memory.on('status', onMemoryStatus);
   worktrees.on('changed', onWorktreesChanged);
+  worktrees.on('changed', onWorktreeFoldersChanged);
   // Hito 49: un revisor empezo o termino. Las filas vuelven a preguntar, igual que con un cambio.
   worktrees.on('rows', onWorktreesChanged);
 
@@ -1465,6 +1496,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     }
     send(socket, { type: 'index.status', status: index.getStatus() });
     send(socket, { type: 'index.projects', projects: index.getProjects(), replace: true });
+    // Las ramas aparte de la app con su carpeta (29-11-2026): el `+` de la barra pregunta en cual abrir.
+    sendWorktreeFolders(socket);
     send(socket, { type: 'notes.list', notes: notes.list() });
     /*
       Los borradores del cuadro de cada pestana (§6.29), vacios incluidos: es la
@@ -3967,6 +4000,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     repos.off('status', onGitStatus);
     memory.off('status', onMemoryStatus);
     worktrees.off('changed', onWorktreesChanged);
+    worktrees.off('changed', onWorktreeFoldersChanged);
     worktrees.off('rows', onWorktreesChanged);
     stopAgentChanges();
     stopPlanLimits();

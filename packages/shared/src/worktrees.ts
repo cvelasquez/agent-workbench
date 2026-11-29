@@ -125,6 +125,28 @@ export interface TabWorktree {
   linked: boolean;
 }
 
+/** La carpeta de una rama aparte que creó la app, con la rama que tiene sacada. */
+export interface WorktreeFolder {
+  path: string;
+  /** null con HEAD desprendido: se muestra el nombre de la carpeta. */
+  branch: string | null;
+}
+
+/**
+ * Las ramas aparte que creó la app en un repo y siguen con su carpeta
+ * (29-11-2026). Con alguna, el `+` de la barra de pestañas pregunta en cuál
+ * abrir la sesión nueva (§6.38); sin ninguna, el repo no viaja y el `+` abre
+ * directo, como siempre.
+ */
+export interface WorktreeRepoFolders {
+  /** La carpeta principal del repo. */
+  mainRoot: string;
+  /** La rama de la carpeta principal; null con HEAD desprendido o si no se pudo leer. */
+  mainBranch: string | null;
+  /** Nunca vacía. */
+  worktrees: WorktreeFolder[];
+}
+
 /** Una sesión de la barra que trabajó en una rama aparte. */
 export interface SessionWorktree {
   /** La rama; si no se sabe, el nombre de su carpeta. */
@@ -898,6 +920,22 @@ export function parseWorktreeIntegrateOutcome(value: unknown): WorktreeIntegrate
   const returned = asFiniteNumber(notes?.['returned']);
   const stayed = asStringArray(notes?.['stayed']);
   return returned === null || stayed === null ? { commits, base } : { commits, base, notes: { returned, stayed } };
+}
+
+function parseWorktreeFolder(value: unknown): WorktreeFolder | null {
+  const record = asRecord(value);
+  const folder = asNonEmptyString(record?.['path']);
+  return record === null || folder === null ? null : { path: folder, branch: asNonEmptyString(record['branch']) };
+}
+
+/** Un repo sin ninguna carpeta que este lado entienda no viaja: el `+` abriría directo igual. */
+export function parseWorktreeRepoFolders(value: unknown): WorktreeRepoFolders | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const mainRoot = asNonEmptyString(record['mainRoot']);
+  const worktrees = asArrayFiltered(record['worktrees'], parseWorktreeFolder);
+  if (mainRoot === null || worktrees === null || worktrees.length === 0) return null;
+  return { mainRoot, mainBranch: asNonEmptyString(record['mainBranch']), worktrees };
 }
 
 export function parseWorktreeKeptBranch(value: unknown): WorktreeKeptBranch | null {

@@ -31,6 +31,7 @@ import {
   type WorktreeKeptBranch,
   type WorktreeMoveBlock,
   type WorktreeRemovePlan,
+  type WorktreeRepoFolders,
   type WorktreeReviewSummary,
   type WorktreeRow,
   type WorktreeUntrackedBlock,
@@ -80,6 +81,69 @@ export function tabBranchTooltip(terminal: Pick<TerminalDescriptor, 'worktree'>,
 /** La carpeta con la que se pinta una pestaña: la de su proyecto (§6.8). */
 export function tabColorCwd(terminal: Pick<TerminalDescriptor, 'kind' | 'cwd' | 'worktree'>): string {
   return projectCwdOf(terminal);
+}
+
+/** Una carpeta donde el `+` de la barra de pestañas puede abrir la sesión nueva (29-11-2026). */
+export interface NewSessionTarget {
+  cwd: string;
+  /** La rama sacada ahí; null con HEAD desprendido: se muestra la carpeta. */
+  branch: string | null;
+  /** La carpeta principal del proyecto. */
+  main: boolean;
+  /** La carpeta de la pestaña activa. */
+  current: boolean;
+}
+
+/** Con lo que el `+` necesita para dibujarla: si esa carpeta ya tiene una pestaña en camino (§6.12.1). */
+export interface NewSessionChoice extends NewSessionTarget {
+  blocked: boolean;
+}
+
+/** El nombre de una carpeta del menú: su rama, o la carpeta si no tiene. */
+export function newSessionTargetLabel(target: Pick<NewSessionTarget, 'cwd' | 'branch'>): string {
+  if (target.branch !== null) return target.branch;
+  const parts = target.cwd.split(/[\\/]/).filter((part) => part.length > 0);
+  return parts[parts.length - 1] ?? target.cwd;
+}
+
+/**
+ * Dónde ofrece abrir el `+` de la barra de pestañas, en orden, o null si abre
+ * directo, como siempre (pedido del usuario el 29-11-2026: se equivocaba de
+ * rama al abrir desde la pestaña de una). Sólo en un proyecto con alguna rama
+ * aparte que creó la app: primero la carpeta principal, después la de la
+ * pestaña activa si es otra, y las demás por nombre.
+ */
+export function newSessionTargets(
+  active: Pick<TerminalDescriptor, 'kind' | 'cwd' | 'worktree'> | null,
+  repos: readonly WorktreeRepoFolders[],
+  platform: string,
+): NewSessionTarget[] | null {
+  if (active === null || active.kind !== 'agent' || active.worktree === null) return null;
+  const project = normalizeCwdKey(projectCwdOf(active), platform);
+  const repo = repos.find((entry) => normalizeCwdKey(entry.mainRoot, platform) === project);
+  if (repo === undefined || repo.worktrees.length === 0) return null;
+  const inMain = !active.worktree.linked;
+  const here = normalizeCwdKey(active.cwd, platform);
+  const main: NewSessionTarget = {
+    cwd: inMain ? active.cwd : repo.mainRoot,
+    branch: inMain ? active.worktree.branch : repo.mainBranch,
+    main: true,
+    current: inMain,
+  };
+  const current: NewSessionTarget[] = inMain ? [] : [{ cwd: active.cwd, branch: active.worktree.branch, main: false, current: true }];
+  const others = repo.worktrees
+    .filter((folder) => normalizeCwdKey(folder.path, platform) !== here)
+    .map((folder): NewSessionTarget => ({ cwd: folder.path, branch: folder.branch, main: false, current: false }))
+    .sort((a, b) => newSessionTargetLabel(a).localeCompare(newSessionTargetLabel(b)));
+  return [main, ...current, ...others];
+}
+
+/** Lo que dice una fila del menú al lado de la rama: si es la principal y si es la de esta pestaña. */
+export function newSessionTargetHint(target: Pick<NewSessionTarget, 'main' | 'current'>): string | null {
+  if (target.main && target.current) return t('tabs.branchMenu.mainCurrent');
+  if (target.main) return t('tabs.branchMenu.main');
+  if (target.current) return t('tabs.branchMenu.current');
+  return null;
 }
 
 const BRANCH_PROBLEM_KEYS: Readonly<Record<BranchNameProblem, MessageKey>> = {

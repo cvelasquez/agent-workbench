@@ -25,6 +25,7 @@ import type {
   WorktreeKeptBranch,
   WorktreeRemoveOutcome,
   WorktreeRemovePlan,
+  WorktreeRepoFolders,
   WorktreeReviewPlan,
   WorktreeRow,
   WorktreeSource,
@@ -115,6 +116,26 @@ export function useWorktreeRows(
   }, [connection, terminalId, gitUpdatedAt]);
 
   return rows;
+}
+
+const NO_FOLDERS: readonly WorktreeRepoFolders[] = [];
+
+/**
+ * Las ramas aparte de la app con su carpeta, por repo (29-11-2026): con alguna
+ * en el proyecto de la pestaña activa, el `+` de la barra pregunta en cuál
+ * abrir (§6.38). Las manda el servidor al conectar y con cada cambio; uno
+ * anterior no las manda, y el `+` abre directo, como siempre.
+ */
+export function useWorktreeFolders(connection: AgentConnection): readonly WorktreeRepoFolders[] {
+  const [repos, setRepos] = useState<readonly WorktreeRepoFolders[]>(NO_FOLDERS);
+  useEffect(
+    () =>
+      connection.onMessage((message) => {
+        if (message.type === 'worktree.folders') setRepos(message.repos);
+      }),
+    [connection],
+  );
+  return repos;
 }
 
 export type CreateDialogState =
