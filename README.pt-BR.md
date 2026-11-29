@@ -236,6 +236,9 @@ Com o backup ativado:
 - Se dois PCs compartilham a pasta do backup por um serviço de sincronização,
   as conversas de cada um aparecem sozinhas na barra lateral do outro, e o botão
   **↪** as continua ali, também com a mesma CLI.
+- As suas notas também são copiadas (**Incluir as notas**, marcada por
+  padrão), e outro PC que compartilha o backup oferece **Importar** no alto da
+  aba **Notas** dele.
 - Qualquer projeto pode ser exportado para Markdown.
 - Com mais de uma CLI, o filtro da barra lateral pode buscar **Nas conversas**:
   o texto de tudo o que foi copiado, de todas as CLIs.
@@ -275,6 +278,8 @@ projetos.
    a colocou. Antes de salvar qualquer coisa, você vê quantas conversas se movem
    (as das subpastas vão junto), e as abas abertas na pasta antiga precisam ser
    fechadas antes.
+5. As suas notas vão junto com o backup: no alto da aba **Notas**,
+   **Importar** traz as do PC antigo.
 
 Nada é copiado nem apagado: as conversas continuam onde estão, e só muda a pasta
 do projeto neste app. As conversas antigas abrem como Markdown, ou continuam em

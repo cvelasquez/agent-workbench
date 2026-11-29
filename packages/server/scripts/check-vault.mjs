@@ -1738,7 +1738,7 @@ const agentsWith = (agent, history) => ({
   const store = new SettingsStore(file, { platform: 'win32', log });
   await store.load();
   check('10 ajustes sin archivo: apagada, carpeta por defecto, 64 000; y leer no crea nada',
-    same(store.get(), { version: 1, vault: { enabled: false, dir: null, toolResultMaxChars: 64_000 }, remote: REMOTE_OFF, console: CONSOLE_AUTO, agents: NONE_DISABLED, scheduledMessages: SCHEDULED_OFF }) &&
+    same(store.get(), { version: 1, vault: { enabled: false, dir: null, toolResultMaxChars: 64_000, notes: true }, remote: REMOTE_OFF, console: CONSOLE_AUTO, agents: NONE_DISABLED, scheduledMessages: SCHEDULED_OFF }) &&
     !(await fileExists(folder)), show(store.get()));
   check('10 ajustes: no hay everEnabled (C18)', !('everEnabled' in store.get().vault) && !('everEnabled' in defaultAppSettings().vault));
 
@@ -1766,7 +1766,7 @@ const agentsWith = (agent, history) => ({
 
   await store.update({ vault: { enabled: true, dir: 'D:\\Copias' } });
   check('10 ajustes: update escribe enseguida, sin temporales, y get lo refleja',
-    same(JSON.parse(await readFile(file, 'utf8')), { version: 1, vault: { enabled: true, dir: 'D:\\Copias', toolResultMaxChars: 64_000 }, remote: REMOTE_OFF, console: CONSOLE_AUTO, agents: NONE_DISABLED, scheduledMessages: SCHEDULED_OFF }) &&
+    same(JSON.parse(await readFile(file, 'utf8')), { version: 1, vault: { enabled: true, dir: 'D:\\Copias', toolResultMaxChars: 64_000, notes: true }, remote: REMOTE_OFF, console: CONSOLE_AUTO, agents: NONE_DISABLED, scheduledMessages: SCHEDULED_OFF }) &&
     store.get().vault.dir === 'D:\\Copias' && (await namesIn(folder)).every((name) => !name.endsWith('.tmp')), show(store.get()));
   const rejected = await store.update({ vault: { dir: 'relativa' } }).then(() => false, () => true);
   check('10 ajustes: una carpeta relativa en update se rechaza y no cambia nada',
@@ -1775,8 +1775,18 @@ const agentsWith = (agent, history) => ({
   const reloaded = new SettingsStore(file, { platform: 'win32', log });
   await reloaded.load();
   check('10 ajustes: dos cambios seguidos no se pisan',
-    same(reloaded.get().vault, { enabled: false, dir: 'D:\\Copias', toolResultMaxChars: 100_000 }), show(reloaded.get()));
+    same(reloaded.get().vault, { enabled: false, dir: 'D:\\Copias', toolResultMaxChars: 100_000, notes: true }), show(reloaded.get()));
   check('10 ajustes: get devuelve algo congelado', Object.isFrozen(reloaded.get()) && Object.isFrozen(reloaded.get().vault));
+  // Hito 59 (§13.16): la casilla de las notas, marcada si falta o no es booleana.
+  await reloaded.update({ vault: { notes: false } });
+  const notesOff = new SettingsStore(file, { platform: 'win32', log });
+  await notesOff.load();
+  check('10 ajustes: notes marcada si falta o no es booleana, y desmarcada se guarda',
+    parseAppSettings({ version: 1, vault: {} }, 'win32')?.vault.notes === true &&
+    parseAppSettings({ version: 1, vault: { notes: 'no' } }, 'win32')?.vault.notes === true &&
+    parseAppSettings({ version: 1, vault: { notes: false } }, 'win32')?.vault.notes === false &&
+    notesOff.get().vault.notes === false && JSON.parse(await readFile(file, 'utf8')).vault.notes === false,
+    show(notesOff.get().vault));
 }
 
 // --- 10. Memoria ---
@@ -3769,6 +3779,175 @@ function fakeFolderCatalog(stale = []) {
   service.dispose();
   index.dispose();
   check('16 al cerrar no queda ningun watcher abierto', watchers.every((entry) => entry.closed), show(watcherState()));
+}
+
+// ---------------------------------------------------------------------------
+// 17. Hito 59 (§13.16): las notas sueltas en el respaldo
+// ---------------------------------------------------------------------------
+
+{
+  const { NotesStore } = await import('../src/notes-store.ts');
+  const notesCopy = await import('../src/vault/notes-copy.ts');
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const pngBytes = Buffer.from(PNG, 'base64');
+  const hashOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const dir = path.join(root, 'notas-respaldo');
+  const newStore = async (name) => {
+    const store = new NotesStore(path.join(root, `notas-${name}.json`), path.join(root, `notas-${name}-imagenes`));
+    await store.load();
+    return store;
+  };
+  const idA = vaultPaths.notesSourceIdFor('PC-A', path.join(root, 'config-a'), 'win32');
+  const idB = vaultPaths.notesSourceIdFor('PC-B', path.join(root, 'config-b'), 'win32');
+  check('17 la carpeta de cada PC tiene la forma de una fuente y no se repite entre PCs',
+    shared.isNotesSourceId(idA) && shared.isNotesSourceId(idB) && idA !== idB && idA.startsWith('PC-A-') &&
+    vaultPaths.notesSourceIdFor('PC-A', path.join(root, 'config-a'), 'win32') === idA &&
+    shared.isNotesSourceId(vaultPaths.notesSourceIdFor('.oculto <raro>/', 'C:\\x', 'win32')), show({ idA, idB }));
+  check('17 una fuente que no tiene la forma no se vuelve ruta',
+    ['../fuera', 'PC-A', '.PC-a1b2c3d4', 'PC/x-a1b2c3d4'].every((bad) => !shared.isNotesSourceId(bad)) &&
+    (() => { try { vaultPaths.notesCopyFile(dir, '../fuera-a1b2c3d4'); return false; } catch { return true; } })() &&
+    (() => { try { vaultPaths.notesAssetFile(dir, '../../x.png'); return false; } catch { return true; } })());
+
+  // --- 17a. Copiar ---
+  const pcA = await newStore('pc-a');
+  const empty = await notesCopy.copyNotes(dir, { sourceId: idA, host: 'PC-A', source: pcA });
+  check('17 sin notas y sin una lista anterior no se crea nada', !empty.written && !(await fileExists(vaultPaths.notesRoot(dir))));
+
+  const N1 = 'nota-17-uno';
+  const N2 = 'nota-17-dos';
+  pcA.create(N1);
+  pcA.update(N1, 'una idea de la PC A');
+  await pcA.addImage(N1, 'image/png', PNG);
+  await pcA.addFile(N1, 'informe.pdf', Buffer.from('%PDF-1.4 de prueba').toString('base64'));
+  pcA.create(N2);
+  pcA.update(N2, 'otra idea, sin adjuntos');
+  const first = await notesCopy.copyNotes(dir, { sourceId: idA, host: 'PC-A', source: pcA });
+  const listA = JSON.parse(await readFile(vaultPaths.notesCopyFile(dir, idA), 'utf8'));
+  const assetNames = (await readdir(vaultPaths.notesAssetsDir(dir))).sort();
+  check('17 la copia escribe la lista, vault.json y un asset por contenido con el hash por nombre',
+    first.written && first.assetsWritten === 2 && listA.format === 1 && listA.host === 'PC-A' && listA.notes.length === 2 &&
+    listA.notes[0].images[0].asset === `${hashOf(pngBytes)}.png` && listA.notes[0].files[0].asset.endsWith('.bin') &&
+    assetNames.length === 2 && (await fileExists(vaultPaths.vaultMarkerFile(dir))), show({ first, listA, assetNames }));
+  check('17 la lista no lleva bytes ni rutas de la PC', !JSON.stringify(listA).includes(PNG) && !JSON.stringify(listA).includes(root));
+  const listMtime = await mtimeOf(vaultPaths.notesCopyFile(dir, idA));
+  const again = await notesCopy.copyNotes(dir, { sourceId: idA, host: 'PC-A', source: pcA });
+  check('17 sin cambios no se reescribe ni se relee un asset',
+    !again.written && again.assetsWritten === 0 && (await mtimeOf(vaultPaths.notesCopyFile(dir, idA))) === listMtime, show(again));
+  await pcA.delete(N2);
+  const afterClose = await notesCopy.copyNotes(dir, { sourceId: idA, host: 'PC-A', source: pcA });
+  const listA2 = JSON.parse(await readFile(vaultPaths.notesCopyFile(dir, idA), 'utf8'));
+  check('17 la lista es la foto de hoy: una nota cerrada sale, y ningun asset se borra',
+    afterClose.written && listA2.notes.length === 1 && listA2.notes[0].noteId === N1 &&
+    (await readdir(vaultPaths.notesAssetsDir(dir))).length === 2, show(listA2.notes.map((note) => note.noteId)));
+
+  // --- 17b. Las de otras PCs ---
+  const pcB = await newStore('pc-b');
+  const selfCopy = await notesCopy.listNotesCopies(dir, idA);
+  const fromB = await notesCopy.listNotesCopies(dir, idB);
+  check('17 la lista propia no se ofrece; la de otra PC si',
+    selfCopy.length === 0 && fromB.length === 1 && fromB[0].sourceId === idA && fromB[0].host === 'PC-A' &&
+    notesCopy.unknownNotes(fromB[0], pcB.knownIds()).length === 1, show({ selfCopy, fromB }));
+
+  const foreign = 'Otra-11111111';
+  await mkdir(path.dirname(vaultPaths.notesCopyFile(dir, foreign)), { recursive: true });
+  await writeFile(vaultPaths.notesCopyFile(dir, foreign), JSON.stringify({ format: 2, host: 'futura', copiedAt: 1, notes: [] }));
+  const tampered = 'Manipulada-22222222';
+  await mkdir(path.dirname(vaultPaths.notesCopyFile(dir, tampered)), { recursive: true });
+  await writeFile(vaultPaths.notesCopyFile(dir, tampered), JSON.stringify({
+    format: 1, host: 'manipulada', copiedAt: 2, notes: [
+      { noteId: '../fuera', text: 'id que es ruta', images: [], files: [] },
+      { noteId: 'larguisima', text: 'x'.repeat(shared.MAX_NOTE_TEXT_CHARS + 1), images: [], files: [] },
+      { noteId: 'con-rutas', text: 'bien', createdAt: 1, updatedAt: 1,
+        images: [{ imageId: 'i1', mediaType: 'image/png', bytes: 10, asset: '../../x.png' }],
+        files: [{ fileId: 'f1', name: 'a.txt', bytes: 5, asset: `${'a'.repeat(64)}.exe` }] },
+    ] }));
+  await mkdir(path.join(vaultPaths.notesRoot(dir), 'no es fuente'), { recursive: true });
+  const listed = await notesCopy.listNotesCopies(dir, idB);
+  const bad = listed.find((copy) => copy.sourceId === tampered);
+  check('17 un formato desconocido no se lista, y de una copia manipulada solo entra lo valido',
+    listed.length === 2 && !listed.some((copy) => copy.sourceId === foreign) && bad?.notes.length === 1 &&
+    bad.notes[0].noteId === 'con-rutas' && bad.notes[0].images.length === 0 && bad.notes[0].files.length === 0,
+    show(listed.map((copy) => ({ id: copy.sourceId, notes: copy.notes }))));
+  await rm(path.dirname(vaultPaths.notesCopyFile(dir, foreign)), { recursive: true, force: true });
+  await rm(path.dirname(vaultPaths.notesCopyFile(dir, tampered)), { recursive: true, force: true });
+
+  // --- 17c. Lo que se importa ---
+  const late = 'Tarde-33333333';
+  await mkdir(path.dirname(vaultPaths.notesCopyFile(dir, late)), { recursive: true });
+  await writeFile(vaultPaths.notesCopyFile(dir, late), JSON.stringify({
+    format: 1, host: 'tarde', copiedAt: 3, notes: [
+      { noteId: 'espera-asset', text: 'su imagen no llego', createdAt: 1, updatedAt: 1,
+        images: [{ imageId: 'i9', mediaType: 'image/png', bytes: 99, asset: `${'b'.repeat(64)}.png` }], files: [] },
+      { noteId: 'imagen-falsa', text: 'su imagen no es imagen', createdAt: 1, updatedAt: 1,
+        images: [{ imageId: 'i8', mediaType: 'image/png', bytes: 5, asset: `${'c'.repeat(64)}.png` }], files: [] },
+    ] }));
+  await writeFile(vaultPaths.notesAssetFile(dir, `${'c'.repeat(64)}.png`), 'hola!');
+  const lateCopy = (await notesCopy.listNotesCopies(dir, idB)).find((copy) => copy.sourceId === late);
+  const lateIncoming = lateCopy === undefined ? null : await notesCopy.readIncomingNotes(dir, lateCopy, new Set());
+  check('17 una nota a la que le falta un asset queda para despues; una imagen que no es imagen no entra, la nota si',
+    lateIncoming?.incomplete === 1 && lateIncoming.incoming.length === 1 && lateIncoming.incoming[0].noteId === 'imagen-falsa' &&
+    lateIncoming.incoming[0].images.length === 0, show(lateIncoming));
+  await rm(path.dirname(vaultPaths.notesCopyFile(dir, late)), { recursive: true, force: true });
+
+  // --- 17d. El servicio ---
+  let clock = Date.now();
+  const timers = fakeTimers();
+  const settings = memorySettings({ enabled: true, dir, notes: true });
+  const catalog = new VaultCatalog();
+  await catalog.load(dir);
+  const service = new VaultService({
+    agents: serviceAgents(), index: fakeServiceIndex(), archived: noneArchived, settings, catalog, platform: 'win32',
+    homeDir: home, reveal: () => undefined, log: quiet, timers, now: () => clock,
+  });
+  service.start();
+  service.attachNotes(pcB, { host: 'PC-B', configDir: path.join(root, 'config-b') });
+  const offered = await waitFor(() => (service.status().notesElsewhere ?? []).length === 1);
+  const status = service.status();
+  check('17 el estado dice lo de esta PC y cuantas trae la otra',
+    offered && status.notes?.enabled === true && status.notes.count === 0 &&
+    status.notesElsewhere?.[0]?.sourceId === idA && status.notesElsewhere[0].host === 'PC-A' && status.notesElsewhere[0].count === 1 &&
+    timers.active().some((handle) => handle.ms === 30_000), show(status));
+  check('17 el estado del respaldo con notas pasa el parser de la web',
+    same(shared.parseVaultStatus(JSON.parse(JSON.stringify(status)))?.notesElsewhere, status.notesElsewhere));
+
+  const gone = await rejectsWith(service.importNotes('Nadie-44444444'));
+  check('17 importar de una fuente que no se listo se rechaza', gone instanceof VaultError, gone?.message);
+  const result = await service.importNotes(idA);
+  const imported = pcB.get(N1);
+  check('17 importar trae la nota con su imagen y su archivo, y ya no se ofrece',
+    result.imported === 1 && result.overLimit === 0 && result.incomplete === 0 && imported?.text === 'una idea de la PC A' &&
+    imported.images.length === 1 && imported.files?.length === 1 && (service.status().notesElsewhere ?? []).length === 0,
+    show({ result, imported, elsewhere: service.status().notesElsewhere }));
+  const twice = await service.importNotes(idA);
+  check('17 importar otra vez no duplica', twice.imported === 0 && pcB.list().length === 1, show(twice));
+
+  // La copia de esta PC: con la casilla, despues de la calma; sin la casilla, nada.
+  const assetsBefore = (await readdir(vaultPaths.notesAssetsDir(dir))).length;
+  const pending = await service.writer.pass();
+  check('17 lo importado espera su minuto de calma antes de copiarse', pending?.notesPending === true && pending.notesWritten === false, show(pending));
+  clock += 61_000;
+  const copied = await service.writer.pass();
+  check('17 pasada la calma se copia, y los archivos de la nota importada no se guardan dos veces',
+    copied?.notesWritten === true && (await fileExists(vaultPaths.notesCopyFile(dir, idB))) &&
+    (await readdir(vaultPaths.notesAssetsDir(dir))).length === assetsBefore, show({ copied, assetsBefore }));
+  pcB.create('nota-17-b');
+  await service.setNotes(false);
+  clock += 61_000;
+  const off = await service.writer.pass();
+  const listB = JSON.parse(await readFile(vaultPaths.notesCopyFile(dir, idB), 'utf8'));
+  check('17 con la casilla desmarcada no se copia, y lo copiado se queda',
+    settings.get().vault.notes === false && service.status().notes?.enabled === false && off?.notesWritten === false &&
+    listB.notes.length === 1, show({ off, notes: listB.notes.length }));
+  await service.setNotes(true);
+  const on = await service.writer.pass();
+  check('17 al volver a marcarla se copia sin esperar la calma', on?.notesWritten === true, show(on));
+
+  await service.setEnabled(false);
+  const offImport = await rejectsWith(service.importNotes(idA));
+  check('17 con el respaldo apagado no se ofrece nada ni se importa, y no queda el temporizador',
+    (service.status().notesElsewhere ?? []).length === 0 && offImport instanceof VaultError &&
+    !timers.active().some((handle) => handle.ms === 30_000), show(service.status().notesElsewhere));
+  service.dispose();
 }
 
 await rm(root, { recursive: true, force: true });

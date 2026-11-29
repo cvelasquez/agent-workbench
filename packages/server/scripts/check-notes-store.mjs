@@ -112,7 +112,8 @@ check('quitar una que no esta no avisa', (await store.removeImage(A, asJpeg.imag
 
 await store.flush();
 const written = JSON.parse(await readFile(statePath, 'utf8'));
-check('el archivo lleva version y notas, nada mas', Object.keys(written).sort().join(',') === 'notes,version');
+// Desde el hito 59 tambien los ids de las cerradas (`closedIds`), que no traen nada del contenido.
+check('el archivo lleva version, notas y los ids cerrados, nada mas', Object.keys(written).sort().join(',') === 'closedIds,notes,version');
 check(
   'y no lleva los bytes de las imagenes',
   !JSON.stringify(written).includes(PNG_1x1),
@@ -189,6 +190,92 @@ check('un delimitador de pegado dentro de la nota se sanea',
 
 check('una nota que no existe no se manda', (await sendStore.readForSubmit('no-existe')) === null);
 await sendStore.delete(S);
+
+// ---------------------------------------------------------------------------
+// Hito 59 (§13.16): las cerradas se recuerdan, e importar solo agrega
+// ---------------------------------------------------------------------------
+
+{
+  const { MAX_CLOSED_NOTE_IDS } = await import('../src/notes-store.ts');
+  const { MAX_NOTES } = await import('@agent-workbench/shared');
+  const hState = path.join(dir, 'h59.json');
+  const hImages = path.join(dir, 'h59-images');
+  const h = new NotesStore(hState, hImages);
+  await h.load();
+  let changes = 0;
+  h.onChange(() => (changes += 1));
+
+  const KEEP = 'h59-keep';
+  const CLOSED = 'h59-closed';
+  h.create(KEEP);
+  h.update(KEEP, 'la que queda');
+  h.create(CLOSED);
+  await h.delete(CLOSED);
+  check('h59 cerrar una nota la deja entre las conocidas', h.knownIds().has(CLOSED) && h.knownIds().has(KEEP));
+  check('h59 cada cambio avisa', changes >= 3, String(changes));
+  await h.flush();
+  const reread = new NotesStore(hState, hImages);
+  await reread.load();
+  check('h59 las cerradas sobreviven a reiniciar', reread.knownIds().has(CLOSED) && reread.list().length === 1);
+
+  const png = Buffer.from(PNG_1x1, 'base64');
+  const NEW = 'h59-nueva';
+  const before = changes;
+  const result = await h.importNotes([
+    { noteId: KEEP, text: 'pisaria la de aca', createdAt: 1, updatedAt: 1, images: [], files: [] },
+    { noteId: CLOSED, text: 'volveria la cerrada', createdAt: 1, updatedAt: 1, images: [], files: [] },
+    {
+      noteId: NEW,
+      text: 'de la otra PC',
+      createdAt: 5,
+      updatedAt: 6,
+      images: [{ mediaType: 'image/png', bytes: png }, { mediaType: 'image/png', bytes: Buffer.from('no soy una imagen') }],
+      files: [{ name: 'informe.pdf', bytes: Buffer.from('%PDF-1.4') }, { name: 'virus.exe', bytes: Buffer.from('MZ') }],
+    },
+    { noteId: '../fuera', text: 'id que no es id', createdAt: 1, updatedAt: 1, images: [], files: [] },
+  ]);
+  const imported = h.get(NEW);
+  check('h59 importar solo agrega lo que no se conoce', result.imported === 1 && result.overLimit === 0, JSON.stringify(result));
+  check('h59 la nota de aca no se pisa', h.get(KEEP)?.text === 'la que queda');
+  check('h59 la cerrada no vuelve', h.get(CLOSED) === null);
+  check('h59 la importada trae su texto y sus fechas', imported?.text === 'de la otra PC' && imported.createdAt === 5 && imported.updatedAt === 6);
+  check('h59 la imagen que no es imagen y el ejecutable no entran',
+    imported?.images.length === 1 && imported.files?.length === 1 && imported.files[0]?.name === 'informe.pdf',
+    JSON.stringify(imported));
+  const imageBack = await h.readImage(imported?.images[0]?.imageId ?? '');
+  const fileBack = await h.readFile(imported?.files?.[0]?.fileId ?? '');
+  check('h59 sus imagenes y archivos quedan en disco con ids nuevos',
+    imageBack?.data === PNG_1x1 && fileBack !== null && Buffer.from(fileBack.data, 'base64').toString() === '%PDF-1.4');
+  check('h59 importar avisa', changes > before);
+  check('h59 lo que ocupan suma texto, imagenes y archivos',
+    h.usage().count === 2 && h.usage().bytes === Buffer.byteLength('la que queda') + Buffer.byteLength('de la otra PC') + png.length + 8,
+    JSON.stringify(h.usage()));
+
+  const many = Array.from({ length: MAX_NOTES + 3 }, (_, index) => ({
+    noteId: `h59-lote-${index}`,
+    text: `nota ${index}`,
+    createdAt: 1,
+    updatedAt: 1,
+    images: [],
+    files: [],
+  }));
+  const full = await h.importNotes(many);
+  check('h59 importar llena hasta el maximo y cuenta las que no cupieron',
+    h.list().length === MAX_NOTES && full.imported === MAX_NOTES - 2 && full.overLimit === 5,
+    JSON.stringify({ full, notes: h.list().length }));
+
+  for (let index = 0; index < MAX_CLOSED_NOTE_IDS + 5; index += 1) {
+    const id = `h59-tope-${index}`;
+    if (index === 0) await h.delete(h.list()[0]?.noteId ?? '');
+    h.create(id);
+    await h.delete(id);
+  }
+  await h.flush();
+  const capped = JSON.parse(await readFile(hState, 'utf8'));
+  check('h59 los ids cerrados tienen tope y se quedan los mas nuevos',
+    capped.closedIds.length === MAX_CLOSED_NOTE_IDS && capped.closedIds.at(-1) === `h59-tope-${MAX_CLOSED_NOTE_IDS + 4}`,
+    String(capped.closedIds.length));
+}
 
 // ---------------------------------------------------------------------------
 // Un formato futuro no se interpreta

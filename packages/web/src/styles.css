@@ -6228,6 +6228,15 @@ kbd {
   gap: 10px;
 }
 
+/* Hito 59: la casilla de las notas, como las de las ramas aparte. */
+.vault-notes {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
 .vault-actions .link-button {
   font-size: 12px;
 }
@@ -6435,6 +6444,28 @@ kbd {
   gap: 4px;
   padding: 4px 6px;
   flex: 0 0 auto;
+  min-width: 0;
+}
+
+/* Hito 59: las notas de otras PCs en el respaldo, con "Importar", arriba de la nota. */
+.notes-import {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.notes-import-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.notes-import-row > span {
+  flex: 1 1 auto;
   min-width: 0;
 }
 

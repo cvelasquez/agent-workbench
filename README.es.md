@@ -237,6 +237,9 @@ Con el respaldo encendido:
 - Si dos PCs comparten la carpeta del respaldo con un servicio de
   sincronización, las conversaciones de cada una aparecen solas en la barra de
   la otra, y el botón **↪** las continúa ahí, también con la misma CLI.
+- También copia tus notas (**Incluir las notas**, marcada por defecto), y
+  otra PC que comparte el respaldo las ofrece con **Importar** arriba de su
+  solapa **Notas**.
 - Cualquier proyecto se puede exportar a Markdown.
 - Con más de una CLI, el filtro de la barra puede buscar **En conversaciones**:
   el texto de todo lo copiado, de todas las CLIs.
@@ -276,6 +279,8 @@ los proyectos.
    pusiste. Antes de guardar nada ves cuántas conversaciones se mueven (las de
    sus subcarpetas van con él), y las pestañas abiertas en la carpeta de antes
    hay que cerrarlas primero.
+5. Tus notas viajan con el respaldo: arriba de la solapa **Notas**,
+   **Importar** trae las de la PC de antes.
 
 No se copia ni se borra nada: las conversaciones siguen donde están y solo
 cambia la carpeta del proyecto en esta app. Las conversaciones de antes se abren

@@ -246,6 +246,8 @@ export const SERVER_TEXTS = {
   vaultMemoryFailed: ['cwd', 'detail'],
   vaultMoveFailed: ['detail'],
   vaultMoving: [],
+  vaultNotesFailed: ['detail'],
+  vaultNotesSourceGone: [],
   vaultNoCopyYet: [],
   vaultNotLoaded: [],
   vaultProjectGone: [],

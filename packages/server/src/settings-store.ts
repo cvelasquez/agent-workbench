@@ -56,6 +56,11 @@ export interface VaultSettings {
   dir: string | null;
   /** Se acota a `VAULT_TOOL_RESULT_MIN_CHARS..VAULT_TOOL_RESULT_MAX_CHARS` al leer y al cambiar. Sin interfaz. */
   toolResultMaxChars: number;
+  /**
+   * Hito 59: el respaldo copia tambien las notas sueltas de esta PC. true si
+   * falta: quien enciende el respaldo no quiere perderlas (§13.16).
+   */
+  notes: boolean;
 }
 
 /**
@@ -115,7 +120,7 @@ export interface SettingsPatch {
 export function defaultAppSettings(): AppSettings {
   return {
     version: SETTINGS_VERSION,
-    vault: { enabled: false, dir: null, toolResultMaxChars: VAULT_TOOL_RESULT_DEFAULT_CHARS },
+    vault: { enabled: false, dir: null, toolResultMaxChars: VAULT_TOOL_RESULT_DEFAULT_CHARS, notes: true },
     remote: { enabled: false, port: REMOTE_DEFAULT_PORT },
     console: { shell: 'auto' },
     agents: { disabled: [] },
@@ -185,6 +190,7 @@ export function parseAppSettings(
     warn(`[settings] the backup folder ${JSON.stringify(dir)} isn't an absolute path: using the default one`);
   }
   settings.vault.toolResultMaxChars = clampToolResultMaxChars(vault['toolResultMaxChars']);
+  settings.vault.notes = asBoolean(vault['notes']) ?? true;
   return settings;
 }
 
@@ -327,6 +333,7 @@ export class SettingsStore {
       if (vault.toolResultMaxChars !== undefined) {
         next.vault.toolResultMaxChars = clampToolResultMaxChars(vault.toolResultMaxChars);
       }
+      if (vault.notes !== undefined) next.vault.notes = vault.notes;
       if (patch.console?.shell !== undefined) next.console.shell = patch.console.shell;
       if (patch.agents?.disabled !== undefined) next.agents.disabled = [...new Set(patch.agents.disabled)];
       if (patch.scheduledMessages?.enabled !== undefined) next.scheduledMessages.enabled = patch.scheduledMessages.enabled;

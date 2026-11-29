@@ -455,6 +455,8 @@ async function main(): Promise<void> {
   // primer mensaje de cada socket ya lleva la lista.
   const notes = new NotesStore();
   await notes.load();
+  // Hito 59 (§13.16): el respaldo copia las notas de esta PC y ofrece las de otras.
+  vault.attachNotes(notes);
   // Lo escrito y sin mandar en el cuadro de cada pestana (§6.29). Tambien antes
   // de aceptar conexiones: el primer mensaje de cada socket lleva los suyos.
   const drafts = new DraftStore();

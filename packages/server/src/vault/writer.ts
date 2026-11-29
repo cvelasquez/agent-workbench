@@ -63,7 +63,8 @@ import type { IndexedSession } from '../session-index.js';
 import type { AppSettings } from '../settings-store.js';
 import type { VaultCatalog } from './catalog.js';
 import { copyProjectMemory, measureProjectMemory } from './memory-copy.js';
-import { assetFile, sessionsRoot } from './paths.js';
+import { copyNotes, type NotesCopySource } from './notes-copy.js';
+import { assetFile, notesRoot, sessionsRoot } from './paths.js';
 import { readWholeSession } from './read-session.js';
 import { imageKey, serializeSession, type SerializedSession, type VaultImageInput } from './serialize.js';
 import { DEFAULT_WRITE_DEPS, writeSessionFile, type VaultWriteDeps } from './write.js';
@@ -166,8 +167,21 @@ export interface VaultPassReport {
   failureReasons: ServerText[];
   memoryFiles: number;
   memoryBytes: number;
+  /** Hito 59: se reescribio la lista de notas de esta PC. */
+  notesWritten: boolean;
+  /** Hito 59: imagenes y archivos de notas que hubo que escribir. */
+  notesAssets: number;
+  /** Hito 59: las notas cambiaron hace menos de un minuto y esperan su calma. */
+  notesPending: boolean;
   /** El motivo si la pasada se corto (disco lleno). */
   aborted: string | null;
+}
+
+/** Hito 59: las notas de esta PC y la carpeta donde van en el respaldo. */
+export interface VaultNotesTarget {
+  source: NotesCopySource;
+  sourceId: string;
+  host: string;
 }
 
 export interface VaultWriterSnapshot {
@@ -295,6 +309,13 @@ export class VaultWriter {
   private readonly warnedForeign = new Set<string>();
   private readonly listeners = new Set<() => void>();
 
+  /** Hito 59: las notas que se copian, si el servidor las engancho. */
+  private notesTarget: VaultNotesTarget | null = null;
+  /** Cuando cambiaron por ultima vez; 0 si no cambiaron en este proceso. */
+  private notesChangedAt = 0;
+  /** Hay algo de las notas que la pasada tiene que mirar. Al arrancar si: se compara con la copia en disco. */
+  private notesDirty = true;
+
   private readonly now: () => number;
   private readonly timers: VaultWriterTimers;
   private readonly writeDeps: VaultWriteDeps;
@@ -408,6 +429,27 @@ export class VaultWriter {
     }
   }
 
+  /** Hito 59: engancha las notas de esta PC. Sin esto la pasada no las copia. */
+  attachNotes(target: VaultNotesTarget): void {
+    this.notesTarget = target;
+    this.notesDirty = true;
+  }
+
+  /**
+   * Las notas cambiaron (o se volvio a marcar la casilla): la pasada las mira
+   * cuando lleven `CALM_MS` quietas. No pide la pasada: eso lo hace el servicio.
+   */
+  notesChanged(at: number = this.now()): void {
+    this.notesChangedAt = at;
+    this.notesDirty = true;
+  }
+
+  /** Que la pasada siguiente mire las notas sin esperar la calma: se volvio a marcar la casilla. */
+  markNotesDirty(): void {
+    this.notesChangedAt = 0;
+    this.notesDirty = true;
+  }
+
   /** Cancela los temporizadores. No espera la pasada en curso: lo que quede se copia en el proximo arranque. */
   dispose(): void {
     this.disposed = true;
@@ -499,6 +541,9 @@ export class VaultWriter {
       failureReasons: [],
       memoryFiles: 0,
       memoryBytes: 0,
+      notesWritten: false,
+      notesAssets: 0,
+      notesPending: false,
       aborted: null,
     };
     let thrown: ServerText | null = null;
@@ -581,6 +626,27 @@ export class VaultWriter {
           if (isNoSpace(error)) {
             report.aborted = message;
             break;
+          }
+        }
+      }
+      // Hito 59 (§13.16): las notas de esta PC, con la casilla marcada y un minuto quietas.
+      const notes = this.notesTarget;
+      if (report.aborted === null && notes !== null && this.notesDirty && this.options.settings.get().vault.notes) {
+        const due = this.notesChangedAt + CALM_MS;
+        if (this.notesChangedAt > 0 && this.now() < due) {
+          report.notesPending = true;
+          calmDue = calmDue === null ? due : Math.min(calmDue, due);
+        } else {
+          try {
+            const copied = await copyNotes(dir, notes, this.writeDeps);
+            this.notesDirty = false;
+            report.notesWritten = copied.written;
+            report.notesAssets = copied.assetsWritten;
+          } catch (error) {
+            const message = messageOf(error);
+            thrown = serverText('vaultNotesFailed', { detail: message });
+            this.log.warn(`[vault] couldn't copy the notes: ${message}`);
+            if (isNoSpace(error)) report.aborted = message;
           }
         }
       }
@@ -895,6 +961,8 @@ export class VaultWriter {
       folders.push(...(await subfolders(agentDir)).filter((folder) => folder.endsWith('.assets')));
     }
     folders.push(...(await subfolders(path.join(dir, 'memory'))));
+    // Hito 59: la lista de notas de cada PC y sus assets.
+    folders.push(...(await subfolders(notesRoot(dir))));
 
     for (const folder of folders) {
       let names: string[];

@@ -245,6 +245,9 @@ Bei eingeschalteter Sicherung:
   erscheinen die Unterhaltungen des einen von selbst in der Seitenleiste des
   anderen, und die Schaltfläche **↪** setzt sie dort fort, auch mit derselben
   CLI.
+- Auch Ihre Notizen werden kopiert (**Notizen einschließen**, standardmäßig
+  an), und ein anderer PC mit derselben Sicherung bietet oben in seinem Tab
+  **Notizen** an, sie zu **Importieren**.
 - Jedes Projekt lässt sich als Markdown exportieren.
 - Mit mehr als einer CLI kann der Filter der Seitenleiste **In Unterhaltungen**
   suchen: im Text von allem, was kopiert wurde, aus allen CLIs.
@@ -286,6 +289,8 @@ Unterhaltungen folgen den Projekten.
    Sie, wohin Sie den Ordner gelegt haben. Bevor etwas gespeichert wird, sehen
    Sie, wie viele Unterhaltungen umziehen (die aus Unterordnern gehören dazu);
    im alten Ordner geöffnete Tabs müssen vorher geschlossen werden.
+5. Ihre Notizen kommen mit der Sicherung: Oben im Tab **Notizen** holt
+   **Importieren** die vom alten PC.
 
 Es wird nichts kopiert oder gelöscht: Die Unterhaltungen bleiben, wo sie sind,
 und nur der Ordner des Projekts ändert sich in dieser App. Die alten

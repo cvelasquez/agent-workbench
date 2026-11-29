@@ -16,6 +16,8 @@
  *   memory/<nombre de carpeta>-<hash8>/
  *   export/<nombre de carpeta>-<hash8>/
  *   export/sesiones/<agent>-<sessionId>.md
+ *   notes/<equipo>-<hash8>/notes.json
+ *   notes/assets/<sha256>.<ext>
  * ```
  */
 
@@ -24,6 +26,7 @@ import path from 'node:path';
 import {
   SESSION_AGENT_IDS,
   VAULT_ASSET_NAME_PATTERN,
+  isNotesSourceId,
   isVaultSessionId,
   normalizeCwdKey,
   type SessionAgentId,
@@ -119,6 +122,42 @@ export function projectExportDirFor(
   const hash = createHash('sha256').update(project.key).digest('hex').slice(0, 8);
   const name = project.fallbackName.length > 0 ? sanitizeFileName(project.fallbackName, 60) : 'proyecto';
   return path.join(dir, 'export', `${name}-${hash}`);
+}
+
+/** Hito 59 (§13.16): las notas sueltas de cada PC. */
+export function notesRoot(dir: string): string {
+  return path.join(dir, 'notes');
+}
+
+/** El nombre de un asset de notas: el sha256 de sus bytes y la extension de su tipo. */
+export const NOTES_ASSET_NAME_PATTERN = /^[0-9a-f]{64}\.(png|jpg|gif|webp|bin)$/;
+
+/** La lista de notas de una PC. Lanza si la carpeta no tiene la forma de una fuente. */
+export function notesCopyFile(dir: string, sourceId: string): string {
+  if (!isNotesSourceId(sourceId)) throw new Error(`Invalid notes source: ${JSON.stringify(sourceId)}`);
+  return path.join(notesRoot(dir), sourceId, 'notes.json');
+}
+
+export function notesAssetsDir(dir: string): string {
+  return path.join(notesRoot(dir), 'assets');
+}
+
+/** Un asset de notas. Lanza si el nombre no es el de un hash: vendria de disco, no de nosotros. */
+export function notesAssetFile(dir: string, asset: string): string {
+  if (!NOTES_ASSET_NAME_PATTERN.test(asset)) throw new Error(`Invalid notes asset name: ${JSON.stringify(asset)}`);
+  return path.join(notesAssetsDir(dir), asset);
+}
+
+/**
+ * La carpeta de las notas de esta PC: el nombre del equipo, para que se
+ * reconozca a simple vista, y 8 hex del nombre con la carpeta de configuracion,
+ * para que dos PCs con el mismo nombre no se pisen. Cumple `NOTES_SOURCE_ID_PATTERN`.
+ */
+export function notesSourceIdFor(host: string, configDir: string, platform: string): string {
+  let name = sanitizeFileName(host.trim().length > 0 ? host.trim() : 'PC', 40);
+  if (name.startsWith('.')) name = `_${name.slice(1)}`;
+  const hash = createHash('sha256').update(`${host}\n${normalizeCwdKey(configDir, platform)}`).digest('hex').slice(0, 8);
+  return `${name}-${hash}`;
 }
 
 export function sessionExportFile(dir: string, agent: SessionAgentId, sessionId: string): string {

@@ -13,7 +13,9 @@
  *     elegirla (`adopted`), y el dialogo lo dice en vez de ofrecer "Activar".
  *  3. **Donde.** La carpeta se muestra; cambiarla abre el selector del
  *     servidor, que es quien la lee (CLAUDE.md 2.4). La vieja queda intacta.
- *  4. **Que fallo**, si algo fallo.
+ *  4. **Las notas** (hito 59, §13.16): la casilla "Incluir las notas", con lo
+ *     que ocupan. Desmarcarla no borra lo copiado, y lo dice.
+ *  5. **Que fallo**, si algo fallo.
  *
  * Todo lo que muestra sale de `vault.status`: el boton no se da por apretado
  * hasta que el servidor dice que cambio. `Escape` cierra sin llegar a la
@@ -43,6 +45,8 @@ interface VaultDialogProps {
   /** Hay otro dialogo encima (el selector de carpetas): `Escape` es suyo. */
   covered: boolean;
   onSetEnabled: (enabled: boolean) => void;
+  /** Hito 59: la casilla "Incluir las notas". */
+  onSetNotes: (enabled: boolean) => void;
   onChangeDir: () => void;
   /** null en una ventana remota (hito 37): la carpeta se abriria en el escritorio del anfitrion. */
   onReveal: (() => void) | null;
@@ -55,6 +59,7 @@ export function VaultDialog({
   problem,
   covered,
   onSetEnabled,
+  onSetNotes,
   onChangeDir,
   onReveal,
   onDismissProblem,
@@ -102,6 +107,7 @@ export function VaultDialog({
             <VaultDialogBody
               status={status}
               onSetEnabled={onSetEnabled}
+              onSetNotes={onSetNotes}
               onChangeDir={onChangeDir}
               onReveal={onReveal}
             />
@@ -124,6 +130,7 @@ export function VaultDialog({
 interface VaultDialogBodyProps {
   status: VaultStatus;
   onSetEnabled: (enabled: boolean) => void;
+  onSetNotes: (enabled: boolean) => void;
   onChangeDir: () => void;
   /** null en una ventana remota (hito 37): la carpeta se abriria en el escritorio del anfitrion. */
   onReveal: (() => void) | null;
@@ -132,9 +139,11 @@ interface VaultDialogBodyProps {
 function VaultDialogBody({
   status,
   onSetEnabled,
+  onSetNotes,
   onChangeDir,
   onReveal,
 }: VaultDialogBodyProps): JSX.Element {
+  const notes = status.notes;
   const changeDirBlocked = vaultChangeDirBlockedReason(status);
   const offer = vaultActivateOffer(status);
   const progress = status.progress;
@@ -175,6 +184,22 @@ function VaultDialogBody({
           </>
         )}
       </div>
+
+      {notes !== undefined && (
+        <>
+          <label className="vault-notes">
+            <input type="checkbox" checked={notes.enabled} onChange={(event) => onSetNotes(event.target.checked)} />
+            <span>
+              {t('vault.dialog.notes')}
+              <span className="modal-hint">
+                {' '}
+                {t('vault.dialog.notesSize', { count: notes.count, size: formatBytes(notes.bytes) })}
+              </span>
+            </span>
+          </label>
+          <p className="modal-hint">{t(notes.enabled ? 'vault.dialog.notesHint' : 'vault.dialog.notesOffHint')}</p>
+        </>
+      )}
 
       <h3 className="modal-section">{t('vault.dialog.folderSection')}</h3>
       <p className="vault-dir" title={status.dir}>

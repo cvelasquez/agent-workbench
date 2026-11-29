@@ -24,7 +24,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { noteTitle, type Note, type NoteImage } from '@agent-workbench/shared';
+import { MAX_NOTES, noteTitle, type Note, type NoteImage, type VaultNotesSource } from '@agent-workbench/shared';
 import { noteSendTitle, noteToComposerTitle } from './agent-ui.js';
 import { formatBytes, formatWhen } from './i18n/format.js';
 import { t } from './i18n/index.js';
@@ -34,6 +34,7 @@ import { noteImagesReady } from './note-to-composer.js';
 import { SectionHideButton } from './SectionHideButton.js';
 import { threadFontTitle } from './thread-font.js';
 import type { NotesApi } from './useNotes.js';
+import type { NotesImportOutcome } from './useVault.js';
 import { useNotesFont } from './useThreadFont.js';
 import { readStored, writeStored } from './window-prefs.js';
 
@@ -79,6 +80,29 @@ interface NotesPanelProps {
    * y en la vista angosta.
    */
   onHide?: () => void;
+  /**
+   * Hito 59 (§13.16): las notas de otras PCs que trae el respaldo y esta nunca
+   * tuvo, una linea por PC con "Importar". Vacio con el respaldo apagado.
+   */
+  elsewhere: readonly VaultNotesSource[];
+  /** La fuente que se esta importando, o null. */
+  importingNotes: string | null;
+  /** Lo que contesto la ultima importacion, o null. */
+  notesImport: NotesImportOutcome | null;
+  /** Por que fallo la ultima importacion, o null. */
+  notesImportProblem: string | null;
+  onImportNotes: (sourceId: string) => void;
+  onDismissImport: () => void;
+}
+
+/** La frase de lo que paso al importar: cuantas entraron, y las que no cupieron o siguen llegando. */
+function importSummary(outcome: NotesImportOutcome): string {
+  const parts = [
+    outcome.imported > 0 ? t('notes.imported', { count: outcome.imported }) : t('notes.importedNone'),
+  ];
+  if (outcome.overLimit > 0) parts.push(t('notes.importOverLimit', { count: outcome.overLimit, max: MAX_NOTES }));
+  if (outcome.incomplete > 0) parts.push(t('notes.importIncomplete', { count: outcome.incomplete }));
+  return parts.join(' ');
 }
 
 export function NotesPanel({
@@ -88,6 +112,12 @@ export function NotesPanel({
   onNoteToComposer,
   composerTarget,
   onHide,
+  elsewhere,
+  importingNotes,
+  notesImport,
+  notesImportProblem,
+  onImportNotes,
+  onDismissImport,
 }: NotesPanelProps): JSX.Element {
   const [storedActive, setStoredActive] = useState<string | null>(() =>
     readStored<string | null>(ACTIVE_KEY, null, (raw) => raw),
@@ -212,6 +242,31 @@ export function NotesPanel({
         </button>
         {onHide !== undefined && <SectionHideButton title={t('settings.hide.notes')} onHide={onHide} confirmText={null} />}
       </div>
+
+      {(elsewhere.length > 0 || notesImport !== null || notesImportProblem !== null) && (
+        <div className="notes-import">
+          {elsewhere.map((source) => (
+            <div key={source.sourceId} className="notes-import-row">
+              <span>{t('notes.elsewhere', { count: source.count, host: source.host })}</span>
+              <button
+                className="link-button"
+                disabled={importingNotes !== null}
+                onClick={() => onImportNotes(source.sourceId)}
+              >
+                {importingNotes === source.sourceId ? t('notes.importing') : t('notes.import')}
+              </button>
+            </div>
+          ))}
+          {(notesImport !== null || notesImportProblem !== null) && (
+            <div className="notes-import-row" role="status">
+              <span>{notesImportProblem ?? (notesImport === null ? '' : importSummary(notesImport))}</span>
+              <button className="icon-button" onClick={onDismissImport} title={t('common.dismissNotice')}>
+                ×
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="notes-body">
         {count === 0 || active === null ? (

@@ -46,11 +46,21 @@ import { notesImagesDir, notesStatePath } from './paths.js';
 const STATE_VERSION = 1;
 /** El texto llega tecla a tecla; a disco va cuando se hace una pausa. */
 const WRITE_DEBOUNCE_MS = 500;
+/**
+ * Hito 59: cuantos ids de notas cerradas se recuerdan, los mas nuevos. Es lo que
+ * hace que una nota cerrada no se vuelva a ofrecer desde el respaldo de otra PC.
+ */
+export const MAX_CLOSED_NOTE_IDS = 1_000;
 
 /** Un pedido de notas que no se cumple. El texto va como clave (§6.23). */
 export class NotesError extends ServerTextError {}
 
-function parseState(raw: string): Note[] | null {
+interface NotesState {
+  notes: Note[];
+  closedIds: string[];
+}
+
+function parseState(raw: string): NotesState | null {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return null;
@@ -60,10 +70,33 @@ function parseState(raw: string): Note[] | null {
     if (record['version'] !== STATE_VERSION) return null;
     const notes = record['notes'];
     if (!Array.isArray(notes)) return null;
-    return notes.map(parseNote).filter((note): note is Note => note !== null);
+    // Ausente antes del hito 59; una build anterior lo ignora (y lo pierde al reescribir).
+    const closed = Array.isArray(record['closedIds']) ? record['closedIds'] : [];
+    return {
+      notes: notes.map(parseNote).filter((note): note is Note => note !== null),
+      closedIds: closed
+        .filter((id): id is string => typeof id === 'string' && isValidNoteId(id))
+        .slice(-MAX_CLOSED_NOTE_IDS),
+    };
   } catch {
     return null;
   }
+}
+
+/** Una nota que llega del respaldo de otra PC, ya validada (`vault/notes-copy.ts`). */
+export interface IncomingNote {
+  noteId: string;
+  text: string;
+  createdAt: number;
+  updatedAt: number;
+  images: Array<{ mediaType: string; bytes: Buffer }>;
+  files: Array<{ name: string; bytes: Buffer }>;
+}
+
+export interface NotesImportResult {
+  imported: number;
+  /** Las que no cupieron: se llego a `MAX_NOTES`. */
+  overLimit: number;
 }
 
 /** Extension del archivo en disco, a partir del tipo guardado en la nota. */
@@ -82,11 +115,14 @@ function extensionFor(mediaType: string): string {
 
 export class NotesStore {
   private notes: Note[] = [];
+  /** Hito 59: las notas que se cerraron aca, para no volver a ofrecerlas desde otra PC. */
+  private closedIds: string[] = [];
   private writeTimer: NodeJS.Timeout | null = null;
   private dirty = false;
   private readonly statePath: string;
   private readonly imagesDir: string;
   private readonly pendingFiles = new Map<string, number>();
+  private readonly listeners = new Set<() => void>();
 
   /** Rutas inyectables para las pruebas; por defecto, el directorio de configuracion. */
   constructor(statePath?: string, imagesDir?: string) {
@@ -97,16 +133,105 @@ export class NotesStore {
   async load(): Promise<void> {
     try {
       const raw = await readFile(this.statePath, 'utf8');
-      this.notes = parseState(raw) ?? [];
+      const state = parseState(raw);
+      this.notes = state?.notes ?? [];
+      this.closedIds = state?.closedIds ?? [];
     } catch {
       // Primer arranque, o archivo ilegible. Se empieza sin notas.
       this.notes = [];
+      this.closedIds = [];
     }
   }
 
   /** Copia: nadie de afuera toca la lista viva. */
   list(): Note[] {
     return this.notes.map((note) => ({ ...note, images: [...note.images], files: [...(note.files ?? [])] }));
+  }
+
+  /**
+   * Hito 59: cada cambio de las notas, para el respaldo. Se llama en cada tecla
+   * (como `schedule`); quien escucha junta los avisos.
+   */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** Las notas que esta PC conoce: las que tiene y las que cerro. */
+  knownIds(): Set<string> {
+    return new Set([...this.notes.map((note) => note.noteId), ...this.closedIds]);
+  }
+
+  /** Cuantas notas hay y lo que ocupan: el texto y el tamano que guarda cada imagen y archivo, sin leer disco. */
+  usage(): { count: number; bytes: number } {
+    let bytes = 0;
+    for (const note of this.notes) {
+      bytes += Buffer.byteLength(note.text, 'utf8');
+      for (const image of note.images) bytes += image.bytes;
+      for (const file of note.files ?? []) bytes += file.bytes;
+    }
+    return { count: this.notes.length, bytes };
+  }
+
+  /** Los bytes de una imagen o un archivo de una nota, para copiarlos al respaldo. null si no se pudo leer. */
+  async readAttachment(entry: { kind: 'image'; image: NoteImage } | { kind: 'file'; file: NoteFile }): Promise<Buffer | null> {
+    try {
+      return await readFile(entry.kind === 'image' ? this.imagePath(entry.image) : this.filePath(entry.file));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Hito 59: agrega notas que llegan del respaldo de otra PC. Solo agrega: una
+   * nota que esta PC ya conoce (la tiene o la cerro) se salta, y nada de lo que
+   * hay se pisa ni se borra. Las imagenes y archivos se guardan con ids nuevos;
+   * la nota conserva el suyo, que es lo que dice que ya se importo.
+   */
+  async importNotes(incoming: readonly IncomingNote[]): Promise<NotesImportResult> {
+    const known = this.knownIds();
+    let imported = 0;
+    let overLimit = 0;
+    for (const entry of incoming) {
+      if (!isValidNoteId(entry.noteId) || known.has(entry.noteId)) continue;
+      if (this.notes.length >= MAX_NOTES) {
+        overLimit += 1;
+        continue;
+      }
+      const images: NoteImage[] = [];
+      for (const image of entry.images.slice(0, MAX_NOTE_IMAGES)) {
+        const format = detectImageFormat(image.bytes);
+        if (format === null || image.bytes.length === 0 || image.bytes.length > MAX_SUBMIT_IMAGE_BYTES) continue;
+        const saved: NoteImage = { imageId: randomUUID(), mediaType: format.mediaType, bytes: image.bytes.length };
+        await mkdir(this.imagesDir, { recursive: true });
+        await writeFile(this.imagePath(saved), image.bytes);
+        images.push(saved);
+      }
+      const files: NoteFile[] = [];
+      for (const file of entry.files.slice(0, MAX_NOTE_FILES)) {
+        const name = file.name.slice(0, 255);
+        if (name.trim().length === 0 || isBlockedExtension(safeFileName(name))) continue;
+        if (file.bytes.length === 0 || file.bytes.length > MAX_SUBMIT_FILE_BYTES) continue;
+        const saved: NoteFile = { fileId: randomUUID(), name, bytes: file.bytes.length };
+        await mkdir(path.dirname(this.filePath(saved)), { recursive: true });
+        await writeFile(this.filePath(saved), file.bytes);
+        files.push(saved);
+      }
+      this.notes.push({
+        noteId: entry.noteId,
+        text: entry.text.slice(0, MAX_NOTE_TEXT_CHARS),
+        images,
+        files,
+        createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
+      });
+      known.add(entry.noteId);
+      imported += 1;
+    }
+    if (imported > 0) this.schedule();
+    return { imported, overLimit };
   }
 
   get(noteId: string): Note | null {
@@ -150,6 +275,8 @@ export class NotesStore {
     const index = this.notes.findIndex((note) => note.noteId === noteId);
     if (index === -1) return false;
     const [removed] = this.notes.splice(index, 1);
+    // Hito 59: cerrada aca, no se vuelve a ofrecer desde el respaldo de otra PC.
+    this.closedIds = [...this.closedIds.filter((id) => id !== noteId), noteId].slice(-MAX_CLOSED_NOTE_IDS);
     this.schedule();
     if (removed !== undefined) {
       await Promise.all([
@@ -371,6 +498,13 @@ export class NotesStore {
 
   private schedule(): void {
     this.dirty = true;
+    for (const listener of [...this.listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('[notes] a listener threw:', error);
+      }
+    }
     if (this.writeTimer !== null) return;
     this.writeTimer = setTimeout(() => {
       this.writeTimer = null;
@@ -387,7 +521,7 @@ export class NotesStore {
       const temporary = path.join(path.dirname(this.statePath), `notes.${process.pid}.tmp`);
       await writeFile(
         temporary,
-        JSON.stringify({ version: STATE_VERSION, notes: this.notes }, null, 2),
+        JSON.stringify({ version: STATE_VERSION, notes: this.notes, closedIds: this.closedIds }, null, 2),
         'utf8',
       );
       await rename(temporary, this.statePath);

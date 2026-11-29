@@ -3219,6 +3219,21 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           void vault.reveal().catch((error: unknown) => sendVaultError(socket, error));
           break;
 
+        // Hito 59 (§13.16): la casilla de las notas, e importar las de otra PC por su carpeta listada.
+        case 'vault.setNotes':
+          void vault.setNotes(message.enabled).catch((error: unknown) => sendVaultError(socket, error));
+          break;
+
+        case 'notes.import':
+          void vault
+            .importNotes(message.sourceId)
+            .then((result) => {
+              send(socket, { type: 'notes.imported', sourceId: message.sourceId, ...result });
+              if (result.imported > 0) broadcast({ type: 'notes.list', notes: notes.list() });
+            })
+            .catch((error: unknown) => sendVaultError(socket, error));
+          break;
+
         /*
           Ubicar un proyecto que se movio de carpeta (hito 56, §13.14). Ningun
           pedido nombra una ruta: el proyecto va por su clave y la carpeta es

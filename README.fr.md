@@ -244,6 +244,9 @@ Avec la sauvegarde activée :
   synchronisation, les conversations de chacun apparaissent d'elles-mêmes dans
   la barre latérale de l'autre, et le bouton **↪** les poursuit là-bas, aussi
   avec la même CLI.
+- Vos notes sont copiées aussi (**Inclure les notes**, cochée par défaut), et
+  un autre PC qui partage la sauvegarde propose de les **Importer** en haut de
+  son onglet **Notes**.
 - N'importe quel projet peut être exporté en Markdown.
 - Avec plus d'une CLI, le filtre de la barre latérale peut chercher
   **Dans les conversations** : le texte de tout ce qui a été copié, de toutes
@@ -284,6 +287,8 @@ les projets.
    où vous l'avez mis. Avant que quoi que ce soit soit enregistré, vous voyez
    combien de conversations se déplacent (celles des sous-dossiers suivent), et
    les onglets ouverts dans l'ancien dossier doivent d'abord être fermés.
+5. Vos notes viennent avec la sauvegarde : en haut de l'onglet **Notes**,
+   **Importer** fait venir celles de l'ancien PC.
 
 Rien n'est copié ni supprimé : les conversations restent où elles sont, et seul
 le dossier du projet change dans cette app. Les anciennes conversations

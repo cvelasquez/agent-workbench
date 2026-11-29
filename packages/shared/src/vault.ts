@@ -17,6 +17,8 @@
  *   memory/<nombre de carpeta>-<hash8>/      *.md copiados + source.json
  *   export/<nombre de carpeta>-<hash8>/      Markdown por proyecto
  *   export/sesiones/<agent>-<sessionId>.md   Markdown de una fila "copia"
+ *   notes/<equipo>-<hash8>/notes.json        las notas sueltas de una PC (hito 59)
+ *   notes/assets/<sha256>.<ext>              sus imagenes y archivos, una vez por contenido
  * ```
  *
  * Cada `<sessionId>.jsonl`: una cabecera, los eventos en el orden del seguidor
@@ -221,6 +223,47 @@ export interface VaultStatus {
    * carpeta o se encienda o apague a mano; un cliente anterior lo ignora.
    */
   adopted?: boolean;
+  /**
+   * Hito 59 (§13.16): las notas sueltas de esta PC y si el respaldo las copia.
+   * Ausente con un servidor anterior: el dialogo no muestra la casilla.
+   */
+  notes?: VaultNotesStatus;
+  /**
+   * Las notas de otras PCs que trae el respaldo y esta PC nunca tuvo: ni las
+   * tiene ni las cerro. Solo fuentes con alguna; ausente con un servidor anterior.
+   */
+  notesElsewhere?: VaultNotesSource[];
+}
+
+export interface VaultNotesStatus {
+  /** La casilla "Incluir las notas" (`vault.notes` en los ajustes). */
+  enabled: boolean;
+  /** Cuantas notas tiene esta PC. */
+  count: number;
+  /** Lo que ocupan: el texto y los tamanos que guarda cada imagen y archivo. */
+  bytes: number;
+}
+
+/** Las notas de otra PC en el respaldo. */
+export interface VaultNotesSource {
+  /** El nombre de su carpeta en `notes/`, con la forma de `NOTES_SOURCE_ID_PATTERN`. */
+  sourceId: string;
+  /** El nombre del equipo que las escribio, para mostrar. */
+  host: string;
+  /** Las que esta PC no conoce. */
+  count: number;
+  copiedAt: number;
+}
+
+/**
+ * La carpeta de las notas de una PC: el nombre del equipo saneado (lo que
+ * conserva `sanitizeFileName`) y 8 hex. Es lo unico que el cliente manda para
+ * importar, y el servidor ademas exige que sea una de las que listo.
+ */
+export const NOTES_SOURCE_ID_PATTERN = /^[\p{L}\p{M}\p{N} ._-]{1,48}-[0-9a-f]{8}$/u;
+
+export function isNotesSourceId(value: string): boolean {
+  return NOTES_SOURCE_ID_PATTERN.test(value) && !value.startsWith('.');
 }
 
 // ---------------------------------------------------------------------------
@@ -521,5 +564,36 @@ export function parseVaultStatus(value: unknown): VaultStatus | null {
     previousDir,
     lastError,
     ...(record['adopted'] === true ? { adopted: true } : {}),
+    ...notesFields(record),
+  };
+}
+
+function parseVaultNotesStatus(value: unknown): VaultNotesStatus | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const enabled = asBoolean(record['enabled']);
+  const count = asNonNegativeInt(record['count']);
+  const bytes = asNonNegativeInt(record['bytes']);
+  return enabled === null || count === null || bytes === null ? null : { enabled, count, bytes };
+}
+
+function parseVaultNotesSource(value: unknown): VaultNotesSource | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const sourceId = asNonEmptyString(record['sourceId']);
+  const host = asString(record['host']);
+  const count = asNonNegativeInt(record['count']);
+  const copiedAt = asFiniteNumber(record['copiedAt']);
+  if (sourceId === null || host === null || count === null || copiedAt === null || !isNotesSourceId(sourceId)) return null;
+  return { sourceId, host, count, copiedAt };
+}
+
+/** Lo del hito 59, que puede faltar: una parte que no parsea se descarta sin llevarse el estado. */
+function notesFields(record: Record<string, unknown>): Pick<VaultStatus, 'notes' | 'notesElsewhere'> {
+  const notes = parseVaultNotesStatus(record['notes']);
+  const elsewhere = asArrayFiltered(record['notesElsewhere'], parseVaultNotesSource);
+  return {
+    ...(notes !== null ? { notes } : {}),
+    ...(elsewhere !== null ? { notesElsewhere: elsewhere } : {}),
   };
 }

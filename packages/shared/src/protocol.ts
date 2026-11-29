@@ -264,7 +264,7 @@ import {
   type GlobalSearchProgress,
   type GlobalSearchResult,
 } from './search.js';
-import { isVaultSessionId, parseVaultStatus, type VaultStatus } from './vault.js';
+import { isNotesSourceId, isVaultSessionId, parseVaultStatus, type VaultStatus } from './vault.js';
 import {
   cleanDeviceLabel,
   parseRemoteAccessStatus,
@@ -1126,6 +1126,22 @@ export interface ClientVaultRevealMessage {
   type: 'vault.reveal';
 }
 
+/** Hito 59: la casilla "Incluir las notas". Desmarcarla no borra lo copiado. */
+export interface ClientVaultSetNotesMessage {
+  type: 'vault.setNotes';
+  enabled: boolean;
+}
+
+/**
+ * Hito 59: importa las notas de otra PC que esta no conoce. Nombra la fuente
+ * por la carpeta que listo el servidor (`VaultNotesSource.sourceId`), nunca
+ * por una ruta: el servidor exige que sea una de las suyas.
+ */
+export interface ClientNotesImportMessage {
+  type: 'notes.import';
+  sourceId: string;
+}
+
 /**
  * Ubicar un proyecto que se movio de carpeta (`location.*`, hito 56, §13.14).
  *
@@ -1613,6 +1629,8 @@ export type ClientMessage =
   | ClientVaultExportProjectMessage
   | ClientVaultOpenSessionMessage
   | ClientVaultRevealMessage
+  | ClientVaultSetNotesMessage
+  | ClientNotesImportMessage
   | ClientLocationPreviewMessage
   | ClientLocationApplyMessage
   | ClientLocationRemoveMessage
@@ -2360,6 +2378,20 @@ export interface ServerVaultExportedMessage {
 }
 
 /**
+ * Hito 59: lo que paso al importar las notas de otra PC. Solo a quien lo pidio;
+ * las notas nuevas llegan a todos por `notes.list`.
+ */
+export interface ServerNotesImportedMessage {
+  type: 'notes.imported';
+  sourceId: string;
+  imported: number;
+  /** Las que no cupieron: esta PC llego al maximo de notas. */
+  overLimit: number;
+  /** Las que todavia no terminan de llegar: falta alguna imagen o archivo en el respaldo. */
+  incomplete: number;
+}
+
+/**
  * Lo que Ajustes muestra del servidor (Hito 41, §6.32). Al conectar, y a todos
  * en cada cambio.
  */
@@ -2856,6 +2888,7 @@ export type ServerMessage =
   | ServerMemoryContentMessage
   | ServerVaultStatusMessage
   | ServerVaultExportedMessage
+  | ServerNotesImportedMessage
   | ServerLocationPreviewedMessage
   | ServerLocationAppliedMessage
   | ServerLocationRemovedMessage
@@ -3405,6 +3438,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case 'vault.reveal':
       return { type: 'vault.reveal' };
+    case 'vault.setNotes': {
+      const enabled = asBoolean(record['enabled']);
+      return enabled === null ? null : { type: 'vault.setNotes', enabled };
+    }
+    case 'notes.import': {
+      // La forma se valida aca: el servidor la junta con una carpeta.
+      const sourceId = asNonEmptyString(record['sourceId']);
+      return sourceId === null || !isNotesSourceId(sourceId) ? null : { type: 'notes.import', sourceId };
+    }
     case 'location.preview': {
       const requestId = asNonEmptyString(record['requestId']);
       const projectKey = asNonEmptyString(record['projectKey']);
@@ -4238,6 +4280,15 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return projectKey === null || sessions === null
         ? null
         : { type: 'vault.exported', projectKey, sessions };
+    }
+    case 'notes.imported': {
+      const sourceId = asNonEmptyString(record['sourceId']);
+      const imported = asFiniteNumber(record['imported']);
+      const overLimit = asFiniteNumber(record['overLimit']);
+      const incomplete = asFiniteNumber(record['incomplete']);
+      return sourceId === null || imported === null || overLimit === null || incomplete === null
+        ? null
+        : { type: 'notes.imported', sourceId, imported, overLimit, incomplete };
     }
     case 'location.previewed': {
       const requestId = asNonEmptyString(record['requestId']);

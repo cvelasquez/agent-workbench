@@ -1776,6 +1776,12 @@ export function App(): JSX.Element {
   const notesElement = !panels.isVisible('notes') ? null : (
     <NotesPanel
       notes={notes}
+      elsewhere={vault.status?.notesElsewhere ?? []}
+      importingNotes={vault.importingNotes}
+      notesImport={vault.notesImport}
+      notesImportProblem={vault.notesImportProblem}
+      onImportNotes={vault.importNotes}
+      onDismissImport={vault.dismissNotesImport}
       onHide={narrow || activeTerminal !== null ? undefined : () => hidePanelFromBar('notes')}
       onSendNote={
         activeTerminal === null || !activeControls.noteSendable
@@ -2230,6 +2236,7 @@ export function App(): JSX.Element {
           problem={vault.problem}
           covered={pickerFor === 'vault'}
           onSetEnabled={vault.setEnabled}
+          onSetNotes={vault.setNotes}
           onChangeDir={() => setPickerFor('vault')}
           onReveal={remoteClient ? null : vault.reveal}
           onDismissProblem={vault.dismissProblem}

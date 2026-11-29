@@ -31,7 +31,7 @@
  */
 
 import { mkdir, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import {
   IMPORTED_AGENT_LABELS,
@@ -49,9 +49,12 @@ import {
   type VaultBodyLine,
   type VaultHeader,
   type VaultMeasurement,
+  type VaultNotesSource,
   type VaultState,
   type VaultStatus,
 } from '@agent-workbench/shared';
+import type { IncomingNote, NotesImportResult } from '../notes-store.js';
+import { appConfigDir } from '../paths.js';
 import type { AgentRegistry } from '../agents/registry.js';
 import { TRANSPORT_LIMITS, limitEvent } from '../agents/transport-limits.js';
 import { runGlobalSearch, type GlobalSearchOptions, type SearchableSession } from '../global-search.js';
@@ -65,7 +68,16 @@ import { watchVaultFolder, type VaultFolderWatchOptions } from './folder-watch.j
 import { renderProjectIndex, renderSessionMarkdown, formatFileDay, type ProjectIndexEntry } from './markdown.js';
 import { canWriteInto, checkVaultTarget, moveVault } from './move.js';
 import {
+  listNotesCopies,
+  readIncomingNotes,
+  unknownNotes,
+  type NotesCopy,
+  type NotesCopyCache,
+  type NotesCopySource,
+} from './notes-copy.js';
+import {
   defaultVaultDir,
+  notesSourceIdFor,
   projectExportDirFor,
   sanitizeFileName,
   sessionExportFile,
@@ -84,6 +96,24 @@ import {
 
 /** Minimo entre dos `vault.status`. */
 export const STATUS_INTERVAL_MS = 500;
+/**
+ * Hito 59: cada cuanto se mira si llegaron notas de otra PC. Es un `stat` por
+ * PC: son pocas carpetas, y un watcher mas no vale lo que cuesta (§13.16).
+ */
+export const NOTES_SCAN_MS = 30_000;
+
+/** Lo que el respaldo usa del almacen de notas (`notes-store.ts`). */
+export interface VaultNotesStore extends NotesCopySource {
+  knownIds(): Set<string>;
+  usage(): { count: number; bytes: number };
+  onChange(listener: () => void): () => void;
+  importNotes(incoming: readonly IncomingNote[]): Promise<NotesImportResult>;
+}
+
+/** Lo que paso al importar las notas de otra PC. */
+export interface VaultNotesImport extends NotesImportResult {
+  incomplete: number;
+}
 
 /** Un pedido que no se pudo cumplir. El texto va como clave: la frase la arma la web (§6.23). */
 export class VaultError extends ServerTextError {}
@@ -176,6 +206,15 @@ export class VaultService {
   /** La carpeta que se vigila (§13.15) y como soltarla; null con la copia apagada. */
   private folderWatch: { dir: string; stop: () => void } | null = null;
 
+  /** Hito 59: el almacen de notas y la carpeta de esta PC en `notes/`. */
+  private notes: { store: VaultNotesStore; sourceId: string } | null = null;
+  /** Las listas de las otras PCs que se leyeron la ultima vez. */
+  private notesCopies: NotesCopy[] = [];
+  private notesElsewhere: VaultNotesSource[] = [];
+  private readonly notesCache: NotesCopyCache = new Map();
+  private notesScanTimer: unknown = null;
+  private notesScan: Promise<void> | null = null;
+
   private readonly statusListeners = new Set<(status: VaultStatus) => void>();
   private statusTimer: unknown = null;
   private lastStatusAt = Number.NEGATIVE_INFINITY;
@@ -225,15 +264,63 @@ export class VaultService {
     this.stops.push(this.writer.onChange(() => this.scheduleStatus()));
     this.stops.push(catalog.onChange(() => this.scheduleStatus()));
     this.syncFolderWatch();
+    this.syncNotesScan();
 
     // Si el indice ya estaba listo (un servicio que arranca tarde), cuenta como la primera vez.
     if (index.getStatus().state === 'ready') this.onIndexStatus(index.getStatus());
+  }
+
+  /**
+   * Hito 59 (§13.16): engancha las notas sueltas. Desde aca la pasada las copia
+   * (con la casilla marcada) y el estado dice cuantas hay de otras PCs. El
+   * nombre del equipo y la carpeta de configuracion arman la carpeta de esta PC.
+   */
+  attachNotes(store: VaultNotesStore, identity: { host?: string; configDir?: string } = {}): void {
+    if (this.notes !== null || this.disposed) return;
+    const host = identity.host ?? hostname();
+    const sourceId = notesSourceIdFor(host, identity.configDir ?? appConfigDir(), this.options.platform);
+    this.notes = { store, sourceId };
+    this.writer.attachNotes({ source: store, sourceId, host });
+    this.stops.push(store.onChange(() => this.onNotesChanged()));
+    this.syncNotesScan();
+    this.scheduleStatus();
+  }
+
+  /** La casilla "Incluir las notas". Desmarcarla no borra lo copiado (§13.12). */
+  async setNotes(enabled: boolean): Promise<void> {
+    await this.options.settings.update({ vault: { notes: enabled } });
+    this.scheduleStatus();
+    if (!enabled) return;
+    this.writer.markNotesDirty();
+    this.writer.requestPass();
+  }
+
+  /**
+   * Importa las notas de otra PC que esta no conoce (hito 59). La fuente es una
+   * de las que se listaron, nunca una ruta del cliente: lo que no esta en la
+   * lista recien leida se rechaza. Solo agrega (`NotesStore.importNotes`).
+   */
+  async importNotes(sourceId: string): Promise<VaultNotesImport> {
+    this.refuseWhileMoving();
+    const notes = this.notes;
+    if (notes === null || !this.options.settings.get().vault.enabled) {
+      throw new VaultError(serverText('vaultNotesSourceGone'));
+    }
+    await this.scanNotesNow();
+    const copy = this.notesCopies.find((candidate) => candidate.sourceId === sourceId);
+    if (copy === undefined) throw new VaultError(serverText('vaultNotesSourceGone'));
+    const { incoming, incomplete } = await readIncomingNotes(this.activeDir(), copy, notes.store.knownIds());
+    const result = await notes.store.importNotes(incoming);
+    this.recountNotes();
+    this.scheduleStatus();
+    return { ...result, incomplete };
   }
 
   /** Cancela temporizadores y suelta oyentes. No espera la pasada en curso. */
   dispose(): void {
     this.disposed = true;
     this.syncFolderWatch();
+    this.syncNotesScan();
     for (const stop of this.stops.splice(0)) stop();
     if (this.statusTimer !== null) this.timers.clear(this.statusTimer);
     this.statusTimer = null;
@@ -266,6 +353,9 @@ export class VaultService {
       previousDir: this.previousDir,
       lastError: snapshot.lastError,
       ...(this.adopted ? { adopted: true } : {}),
+      ...(this.notes !== null
+        ? { notes: { enabled: settings.notes, ...this.notes.store.usage() }, notesElsewhere: this.notesElsewhere }
+        : {}),
     };
   }
 
@@ -303,6 +393,7 @@ export class VaultService {
     this.nativeSignature = null;
     this.scheduleStatus();
     this.syncFolderWatch();
+    this.syncNotesScan();
     if (!enabled) return;
 
     if (this.options.index.getStatus().state === 'ready') {
@@ -362,6 +453,9 @@ export class VaultService {
       this.scheduleStatus();
       // La carpeta nueva, si la mudanza salio; si fallo, se sigue vigilando la de antes.
       this.syncFolderWatch();
+      // Hito 59: las notas de otras PCs, las de la carpeta que quedo.
+      this.notesCache.clear();
+      this.syncNotesScan(true);
     }
     /*
       Una carpeta que ya tiene un respaldo, escrito por una pasada (la de otra
@@ -386,6 +480,7 @@ export class VaultService {
   async reload(): Promise<void> {
     if (this.writer.snapshot().activity === 'moving') return;
     await this.options.catalog.load(this.dir());
+    await this.scanNotesNow();
   }
 
   /**
@@ -594,6 +689,76 @@ export class VaultService {
         log: this.log,
       }),
     };
+  }
+
+  /** Hito 59: las notas cambiaron aca. La pasada las copia tras su calma; los conteos de otras PCs cambian ya. */
+  private onNotesChanged(): void {
+    if (this.disposed) return;
+    this.writer.notesChanged(this.now());
+    const settings = this.options.settings.get().vault;
+    if (settings.enabled && settings.notes) this.writer.requestPass();
+    this.recountNotes();
+    this.scheduleStatus();
+  }
+
+  /** Cuantas notas de cada otra PC no conoce esta: lo que la solapa ofrece importar. */
+  private recountNotes(): void {
+    const known = this.notes?.store.knownIds() ?? new Set<string>();
+    this.notesElsewhere = this.notesCopies
+      .map((copy) => ({ sourceId: copy.sourceId, host: copy.host, count: unknownNotes(copy, known).length, copiedAt: copy.copiedAt }))
+      .filter((source) => source.count > 0);
+  }
+
+  /**
+   * Mira las listas de las otras PCs ahora y cada `NOTES_SCAN_MS` mientras la
+   * copia esta encendida y hay notas enganchadas; con la copia apagada, nada
+   * (regla de oro del servicio). `now` fuerza una vuelta enseguida.
+   */
+  private syncNotesScan(now = false): void {
+    const on = this.started && !this.disposed && this.notes !== null && this.options.settings.get().vault.enabled;
+    if (!on) {
+      if (this.notesScanTimer !== null) this.timers.clear(this.notesScanTimer);
+      this.notesScanTimer = null;
+      if (this.notesCopies.length > 0 || this.notesElsewhere.length > 0) {
+        this.notesCopies = [];
+        this.notesElsewhere = [];
+        this.scheduleStatus();
+      }
+      return;
+    }
+    if (this.notesScanTimer !== null && !now) return;
+    if (this.notesScanTimer !== null) this.timers.clear(this.notesScanTimer);
+    this.notesScanTimer = null;
+    void this.scanNotesNow().finally(() => {
+      if (this.disposed || this.notesScanTimer !== null) return;
+      if (!this.options.settings.get().vault.enabled) return;
+      this.notesScanTimer = this.timers.set(() => {
+        this.notesScanTimer = null;
+        this.syncNotesScan(true);
+      }, NOTES_SCAN_MS);
+    });
+  }
+
+  /** Una vuelta por las listas de las otras PCs. Dos pedidos a la vez comparten la misma vuelta. */
+  private scanNotesNow(): Promise<void> {
+    if (this.notesScan !== null) return this.notesScan;
+    const notes = this.notes;
+    if (notes === null || !this.options.settings.get().vault.enabled || this.writer.snapshot().activity === 'moving') {
+      return Promise.resolve();
+    }
+    this.notesScan = (async () => {
+      try {
+        this.notesCopies = await listNotesCopies(this.activeDir(), notes.sourceId, this.notesCache);
+      } catch (error) {
+        this.log.warn("[vault] couldn't read the notes of other PCs:", error);
+      }
+      const before = JSON.stringify(this.notesElsewhere);
+      this.recountNotes();
+      if (JSON.stringify(this.notesElsewhere) !== before) this.scheduleStatus();
+    })().finally(() => {
+      this.notesScan = null;
+    });
+    return this.notesScan;
   }
 
   private refuseWhileMoving(): void {

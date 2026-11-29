@@ -13,7 +13,7 @@
  * por su `key`.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerMessage, SessionAgentId, VaultStatus } from '@agent-workbench/shared';
 import type { AgentConnection } from './connection.js';
 import { serverTextMessage } from './i18n/server-text.js';
@@ -25,9 +25,28 @@ export interface VaultExported {
   at: number;
 }
 
+/** Hito 59: lo que contesto el servidor al importar las notas de otra PC. */
+export interface NotesImportOutcome {
+  sourceId: string;
+  imported: number;
+  overLimit: number;
+  incomplete: number;
+}
+
 export interface VaultApi {
   /** null hasta el primer `vault.status` (o con un servidor anterior al hito 28). */
   status: VaultStatus | null;
+  /** Hito 59: la fuente que se esta importando, hasta que conteste el servidor. */
+  importingNotes: string | null;
+  /** Hito 59: la ultima importacion de esta ventana, hasta descartarla. */
+  notesImport: NotesImportOutcome | null;
+  /** Hito 59: por que fallo la ultima importacion, para decirlo en la solapa Notas. */
+  notesImportProblem: string | null;
+  /** Hito 59: la casilla "Incluir las notas". */
+  setNotes: (enabled: boolean) => void;
+  /** Hito 59: importa las notas de otra PC por la carpeta que listo el servidor. */
+  importNotes: (sourceId: string) => void;
+  dismissNotesImport: () => void;
   /** El ultimo pedido que fallo, con el texto del servidor. */
   problem: string | null;
   /** Proyectos exportandose: el pedido salio y la respuesta no llego. */
@@ -52,12 +71,28 @@ export function useVault(connection: AgentConnection): VaultApi {
   const [problem, setProblem] = useState<string | null>(null);
   const [exporting, setExporting] = useState<ReadonlySet<string>>(NONE);
   const [lastExported, setLastExported] = useState<VaultExported | null>(null);
+  const [importingNotes, setImportingNotes] = useState<string | null>(null);
+  const [notesImport, setNotesImport] = useState<NotesImportOutcome | null>(null);
+  const [notesImportProblem, setNotesImportProblem] = useState<string | null>(null);
+  /** Lo mismo que `importingNotes`, para el oyente: un fallo mientras se importa es de la importacion. */
+  const importingRef = useRef<string | null>(null);
 
   useEffect(() => {
     const offMessage = connection.onMessage((message: ServerMessage) => {
       switch (message.type) {
         case 'vault.status':
           setStatus(message.status);
+          break;
+
+        case 'notes.imported':
+          importingRef.current = null;
+          setImportingNotes(null);
+          setNotesImport({
+            sourceId: message.sourceId,
+            imported: message.imported,
+            overLimit: message.overLimit,
+            incomplete: message.incomplete,
+          });
           break;
 
         case 'vault.exported':
@@ -73,10 +108,13 @@ export function useVault(connection: AgentConnection): VaultApi {
         case 'error':
           if (message.code !== 'vault-failed') break;
           setProblem(serverTextMessage(message.text));
+          if (importingRef.current !== null) setNotesImportProblem(serverTextMessage(message.text));
+          importingRef.current = null;
           if (message.detail !== undefined) console.error('[servidor]', message.detail);
           // El error no dice de que pedido es: una exportacion pendiente no
           // puede quedarse diciendo "Exportando…" para siempre.
           setExporting(NONE);
+          setImportingNotes(null);
           break;
 
         default:
@@ -84,7 +122,11 @@ export function useVault(connection: AgentConnection): VaultApi {
       }
     });
     // Lo que estaba en viaje se perdio con el socket; el estado vuelve solo al conectar.
-    const offReopen = connection.onReopen(() => setExporting(NONE));
+    const offReopen = connection.onReopen(() => {
+      setExporting(NONE);
+      importingRef.current = null;
+      setImportingNotes(null);
+    });
     return () => {
       offMessage();
       offReopen();
@@ -131,8 +173,39 @@ export function useVault(connection: AgentConnection): VaultApi {
 
   const dismissProblem = useCallback(() => setProblem(null), []);
 
+  const setNotes = useCallback(
+    (enabled: boolean) => {
+      setProblem(null);
+      connection.send({ type: 'vault.setNotes', enabled });
+    },
+    [connection],
+  );
+
+  const importNotes = useCallback(
+    (sourceId: string) => {
+      setProblem(null);
+      setNotesImport(null);
+      setNotesImportProblem(null);
+      importingRef.current = sourceId;
+      setImportingNotes(sourceId);
+      connection.send({ type: 'notes.import', sourceId });
+    },
+    [connection],
+  );
+
+  const dismissNotesImport = useCallback(() => {
+    setNotesImport(null);
+    setNotesImportProblem(null);
+  }, []);
+
   return {
     status,
+    importingNotes,
+    notesImport,
+    notesImportProblem,
+    setNotes,
+    importNotes,
+    dismissNotesImport,
     problem,
     exporting,
     lastExported,

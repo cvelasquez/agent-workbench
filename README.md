@@ -233,6 +233,9 @@ With the backup on:
 - If two PCs share the backup folder through a sync service, the conversations
   of each one show up in the other's sidebar on their own, and the **↪** button
   continues them there, also with the same CLI.
+- Your notes are copied too (**Include the notes**, on by default), and
+  another PC that shares the backup offers to **Import** them at the top of its
+  **Notes** tab.
 - Any project can be exported to Markdown.
 - With more than one CLI, the sidebar filter can search **In conversations**:
   the text of everything copied, from every CLI.
@@ -271,6 +274,8 @@ the projects.
    the old path. Click **Locate folder…** and pick where you put it. Before
    anything is saved you see how many conversations move (the ones in subfolders
    go with it), and the tabs open in the old folder have to be closed first.
+5. Your notes come with the backup: at the top of the **Notes** tab,
+   **Import** brings in the ones from the old PC.
 
 Nothing is copied or deleted: the conversations stay where they are, and only
 the project's folder changes in this app. The old conversations open as
