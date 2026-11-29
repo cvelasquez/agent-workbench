@@ -24,6 +24,9 @@
  *  - **La status line que falta para programar** (27-10-2026): la casilla de los
  *    mensajes programados nombra solo a la CLI instalada que la necesita y no
  *    la tiene, y el pedido para un agente lleva el fragmento tal cual.
+ *  - **El esfuerzo al abrir** (hito 60, §4.8.2): un nivel escrito a mano que no
+ *    es un nivel no se lee, uno que la CLI no declara no se guarda, y cambiarlo
+ *    no pisa lo demas.
  *
  * Sobre una carpeta temporal propia: no toca la configuracion real, no lanza
  * ninguna consola ni ninguna CLI.
@@ -91,7 +94,8 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
       return true;
     }
   })());
-  check('1.8 los de por defecto', json(defaultAppSettings().console) === '{"shell":"auto"}' && json(defaultAppSettings().agents) === '{"disabled":[]}');
+  // Desde el hito 60 las CLIs traen tambien el esfuerzo al abrir, vacio: ninguna se lanza distinto.
+  check('1.8 los de por defecto', json(defaultAppSettings().console) === '{"shell":"auto"}' && json(defaultAppSettings().agents) === '{"disabled":[],"launchEffort":{}}');
 
   // Hito 51: los mensajes programados, apagados si no se dice otra cosa.
   check('1.9 un settings.json de antes: los mensajes programados apagados',
@@ -196,7 +200,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   const emitted = [];
   service.on('status', (status) => emitted.push(status));
   check('4.1 el estado: la automatica, las instaladas y la apagada del arranque',
-    json(service.status()) === json({ consoleShell: 'auto', consoleShells: [{ id: 'pwsh', label: 'PowerShell 7' }, { id: 'git-bash', label: 'Git Bash' }], shellName: 'PowerShell', disabledAgents: [], disabledAtStart: ['opencode'], scheduledMessages: false }),
+    json(service.status()) === json({ consoleShell: 'auto', consoleShells: [{ id: 'pwsh', label: 'PowerShell 7' }, { id: 'git-bash', label: 'Git Bash' }], shellName: 'PowerShell', disabledAgents: [], disabledAtStart: ['opencode'], scheduledMessages: false, launchEffort: {} }),
     json(service.status()));
   await service.update({ consoleShell: 'git-bash' });
   check('4.2 elegir Git Bash avisa al registro y a todas las ventanas',
@@ -407,6 +411,117 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
       fragment !== null && prompt.includes(fragment) && prompt.includes(settingsPath) && prompt.includes(label), prompt.slice(0, 80));
   }
   check('9.12 sin fragmento posible no hay pedido', statusLineAgentPrompt({ settingsPath: 's', fragment: null }, 'X') === null);
+}
+
+// --- 10. El esfuerzo al abrir (hito 60, §4.8.2) -------------------------------------------
+//
+// Lo que se rompe sin verse: un nivel escrito a mano en `settings.json` que llega
+// a la linea de comandos (con un shim `.cmd` pasa por `cmd /c`), un cambio que
+// pisa lo demas, un nivel que la CLI no declara que se guarda igual, y un
+// servidor anterior que deja a la web sin estado.
+{
+  const warnings = [];
+  const read = (agents) => parseAppSettings({ version: 1, agents }, process.platform, (message) => warnings.push(message));
+  check('10.1 sin el campo: ninguna CLI tiene esfuerzo al abrir',
+    json(parseAppSettings({ version: 1, agents: { disabled: ['codex'] } }, process.platform).agents.launchEffort) === '{}' &&
+      json(parseAppSettings({ version: 1 }, process.platform).agents.launchEffort) === '{}');
+  check('10.2 uno valido se lee', json(read({ launchEffort: { 'claude-code': 'max' } }).agents.launchEffort) === '{"claude-code":"max"}');
+  const odd = read({
+    disabled: ['opencode'],
+    launchEffort: { 'claude-code': 'max&calc', codex: 'MAX', opencode: '', pi: 7, 'gemini-cli': 'max', ['x'.repeat(200)]: 'high', antigravity: 'high' },
+  });
+  check('10.3 un nivel sin forma de nivel o una CLI desconocida se descartan, sin llevarse el resto ni las apagadas',
+    json(odd.agents.launchEffort) === '{"antigravity":"high"}' && json(odd.agents.disabled) === '["opencode"]', json(odd.agents));
+  check('10.4 y se avisa por consola, con el nombre recortado',
+    warnings.length === 1 && warnings[0].includes('"claude-code"') && !warnings[0].includes('x'.repeat(41)), json(warnings));
+  check('10.5 un launchEffort que no es un objeto se ignora entero', json(read({ launchEffort: ['max'] }).agents.launchEffort) === '{}');
+
+  const file = path.join(workDir, 'effort', 'settings.json');
+  const store = new SettingsStore(file, { log: { warn: () => undefined } });
+  await store.load();
+  await store.update({ console: { shell: 'cmd' }, agents: { disabled: ['codex'] } });
+  await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: 'max' } } });
+  let saved = JSON.parse(await readFile(file, 'utf8'));
+  check('10.6 elegirlo se escribe, sin pisar la consola ni las CLIs apagadas',
+    json(saved.agents) === '{"disabled":["codex"],"launchEffort":{"claude-code":"max"}}' && saved.console.shell === 'cmd', json(saved));
+  await store.update({ agents: { disabled: [] } });
+  check('10.7 cambiar las apagadas no lo borra', json(store.get().agents.launchEffort) === '{"claude-code":"max"}');
+  const badLevel = await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: 'max&calc' } } }).then(() => null, (error) => error);
+  const badAgent = await store.update({ agents: { launchEffort: { agent: 'gemini-cli', effort: 'max' } } }).then(() => null, (error) => error);
+  check('10.8 un nivel o una CLI que no sirven no se escriben, y queda lo de antes',
+    badLevel instanceof Error && badAgent instanceof Error && json(store.get().agents.launchEffort) === '{"claude-code":"max"}');
+  check('10.9 lo que devuelve get() no se puede cambiar por afuera', (() => {
+    try {
+      store.get().agents.launchEffort['claude-code'] = 'low';
+      return store.get().agents.launchEffort['claude-code'] === 'max';
+    } catch {
+      return true;
+    }
+  })());
+  await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: null } } });
+  saved = JSON.parse(await readFile(file, 'utf8'));
+  check('10.10 "El de su configuracion" lo quita del archivo', json(saved.agents.launchEffort) === '{}', json(saved.agents));
+
+  // El servicio: solo un nivel que esa CLI declara al arrancar.
+  const serviceStore = new SettingsStore(path.join(workDir, 'effort-service', 'settings.json'), { log: { warn: () => undefined } });
+  await serviceStore.load();
+  const declared = { 'claude-code': { adapter: { capabilities: { launchEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, location: null } };
+  const agents = {
+    disabledIds: () => [],
+    get: (id) => declared[id] ?? (id === 'codex' ? { adapter: { capabilities: {} }, location: null } : null),
+  };
+  const service = new AppSettingsService({ settings: serviceStore, agents, shells: [], onShellChange: () => undefined });
+  const emitted = [];
+  service.on('status', (status) => emitted.push(status));
+  check('10.11 el estado lo trae, vacio al empezar', json(service.status().launchEffort) === '{}');
+  await service.update({ launchEffort: { agent: 'claude-code', effort: 'max' } });
+  check('10.12 elegir Maximo se guarda y avisa a todas las ventanas',
+    serviceStore.get().agents.launchEffort['claude-code'] === 'max' && emitted.at(-1)?.launchEffort['claude-code'] === 'max');
+  const refusals = [];
+  for (const change of [
+    { agent: 'claude-code', effort: 'minimal' },
+    { agent: 'codex', effort: 'max' },
+    { agent: 'opencode', effort: 'max' },
+  ]) {
+    refusals.push(await service.update({ launchEffort: change }).then(() => null, (error) => error?.reason ?? String(error)));
+  }
+  check('10.13 un nivel que la CLI no declara, una CLI sin la capacidad o una que no esta: no se aceptan',
+    json(refusals) === json(['effort-not-offered', 'effort-not-offered', 'effort-not-offered']) &&
+      serviceStore.get().agents.launchEffort['claude-code'] === 'max', json(refusals));
+  await service.update({ launchEffort: { agent: 'codex', effort: null } });
+  check('10.14 quitarlo vale siempre, tambien para una CLI sin la capacidad', json(serviceStore.get().agents.launchEffort) === '{"claude-code":"max"}');
+
+  // El protocolo.
+  const update = (launchEffort) => parseClientMessage(json({ type: 'settings.update', launchEffort }));
+  check('10.15 settings.update con el esfuerzo de una CLI, o null para quitarlo',
+    json(update({ agent: 'claude-code', effort: 'max' })) === json({ type: 'settings.update', launchEffort: { agent: 'claude-code', effort: 'max' } }) &&
+      json(update({ agent: 'claude-code', effort: null })) === json({ type: 'settings.update', launchEffort: { agent: 'claude-code', effort: null } }));
+  check('10.16 con una CLI desconocida, un nivel sin forma de nivel o sin el nivel, no se lee',
+    update({ agent: 'gemini-cli', effort: 'max' }) === null && update({ agent: 'claude-code', effort: 'max&calc' }) === null &&
+      update({ agent: 'claude-code' }) === null && update('max') === null);
+  const base = { consoleShell: 'auto', consoleShells: [], shellName: null, disabledAgents: [], disabledAtStart: [] };
+  const withEffort = parseServerMessage(encodeServerMessage({ type: 'settings.status', settings: { ...base, launchEffort: { 'claude-code': 'max', codex: 'MAX', nadie: 'max' } } }));
+  const older = parseServerMessage(encodeServerMessage({ type: 'settings.status', settings: base }));
+  check('10.17 settings.status: lo que no sirve se descarta, y un servidor anterior no trae ninguno',
+    withEffort?.type === 'settings.status' && json(withEffort.settings.launchEffort) === '{"claude-code":"max"}' &&
+      older?.type === 'settings.status' && json(older.settings.launchEffort) === '{}', json([withEffort, older]));
+  check('10.18 una ventana remota tampoco lo cambia', remoteRefusal('settings.update', true)?.key === 'settingsHostOnly');
+
+  // Ajustes: la fila sale solo para la CLI instalada, prendida y con la capacidad, y se apaga en una ventana remota.
+  const dialog = await readFile(new URL('../../web/src/SettingsDialog.tsx', import.meta.url), 'utf8');
+  check('10.19 la fila solo para las CLIs instaladas y prendidas que declaran launchEfforts',
+    /agent\.available && !shownDisabled\.includes\(agent\.id\) && \(agent\.capabilities\.launchEfforts\?\.length \?\? 0\) > 0/.test(dialog));
+  check('10.20 el menu se apaga donde no se pueden cambiar los ajustes del servidor, y vacio es "El de su configuracion"',
+    /className="agent-select settings-select"[\s\S]{0,120}disabled=\{!serverEditable\}/.test(dialog) &&
+      /<option value="">\{t\('settings\.launchEffort\.cli'\)\}<\/option>/.test(dialog));
+  const named = [];
+  for (const locale of ['en', 'es', 'de', 'fr', 'pt-BR', 'ru', 'ja', 'ko', 'zh-CN']) {
+    const texts = JSON.parse(await readFile(new URL(`../../web/src/i18n/locales/${locale}.json`, import.meta.url), 'utf8'));
+    const own = [texts['settings.launchEffort.hint'], texts['settings.launchEffort.cli'], texts['settings.launchEffort.label']];
+    if (own.some((text) => typeof text !== 'string' || /Antigravity|Claude|Codex|OpenCode|\bPi\b/.test(text))) named.push(locale);
+    if (!texts['settings.launchEffort.label'].includes('{{agent}}')) named.push(`${locale} sin {{agent}}`);
+  }
+  check('10.21 los textos no nombran ninguna CLI: la etiqueta la recibe', named.length === 0, json(named));
 }
 
 await rm(workDir, { recursive: true, force: true });

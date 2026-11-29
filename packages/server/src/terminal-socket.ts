@@ -3817,7 +3817,12 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           const { type: _type, ...change } = message;
           void appSettings.update(change).catch((error: unknown) => {
             if (error instanceof AppSettingsChangeError) {
-              sendError(socket, 'settings-failed', serverText('settingsShellMissing'));
+              // Hito 60: un esfuerzo que esa CLI no acepta solo lo manda una ventana vieja o ajena; basta el aviso general.
+              sendError(
+                socket,
+                'settings-failed',
+                error.reason === 'shell-not-installed' ? serverText('settingsShellMissing') : serverText('settingsFailed'),
+              );
               return;
             }
             const detail = error instanceof Error ? error.message : String(error);

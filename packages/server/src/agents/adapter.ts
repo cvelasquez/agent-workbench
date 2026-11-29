@@ -77,6 +77,12 @@ export interface LaunchInput {
    * que no, lanza como siempre. Ausente, como siempre.
    */
   readOnly?: boolean;
+  /**
+   * Hito 60 (§4.8.2). El esfuerzo con que arranca la CLI, uno de los que declara
+   * en `capabilities.launchEfforts`: el registro lo elige de Ajustes y lo valida
+   * antes. Solo lo usa la que lo declara. Ausente, como siempre.
+   */
+  effort?: string;
 }
 
 export type LaunchSession =

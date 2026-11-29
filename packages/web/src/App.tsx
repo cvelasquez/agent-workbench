@@ -13,6 +13,7 @@ import {
   effectivePanelTab,
   effortCommandFor,
   effortInUse,
+  effortShown,
   instructionsFileFor,
   queueReturnedText,
   stoppedEarlyText,
@@ -118,6 +119,7 @@ import { useTabAttention } from './tab-attention.js';
 import type { ConnectionStatus } from './connection.js';
 import {
   blindToApprovals,
+  launchEffortFor,
   normalizeCwdKey,
   worktreeMoveBlock,
   type AgentId,
@@ -863,7 +865,11 @@ export function App(): JSX.Element {
     informa los valores efectivos. Otras CLIs conservan sus defaults.
   */
   const currentModel = observedModel ?? conversation.defaults.model;
-  const currentEffort = observedEffort ?? conversation.defaults.effort;
+  // Hito 60: antes de la primera respuesta, el esfuerzo con que la app lanzo la CLI gana a su configuracion.
+  const currentEffort = effortShown(observedEffort, activeTerminal?.launchEffort, conversation.defaults.effort);
+  // Con que esfuerzo abren las pestanas siguientes de esta CLI, si Ajustes eligio uno: lo dice el titulo del combo.
+  const nextTabsEffort =
+    activeAgent === null ? null : launchEffortFor(activeCapabilities, appSettings.status?.launchEffort[activeAgent]);
   const modelProvisional = observedModel === null && currentModel !== null;
   const effortProvisional = observedEffort === null && currentEffort !== null;
   const cliUnseen = useCliActivity(connection, activeTerminalId, cliVisible);
@@ -1755,6 +1761,7 @@ export function App(): JSX.Element {
                 modelProvisional={modelProvisional}
                 effortProvisional={effortProvisional}
                 savesChoice={savesModelChoiceFor(activeAgent)}
+                nextTabsEffort={nextTabsEffort}
                 effortCommandName={effortCommandFor(activeAgent)}
                 effortUsesModel={activeAgent === 'codex'}
                 disabled={!activeTerminal.alive}

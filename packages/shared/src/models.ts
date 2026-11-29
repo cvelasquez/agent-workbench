@@ -6,7 +6,7 @@
  * son milisegundos epoch.
  */
 
-import { AGENT_IDS, SESSION_AGENT_IDS, type AgentId, type SessionAgentId } from './agents.js';
+import { AGENT_IDS, SESSION_AGENT_IDS, isEffortLevel, type AgentId, type SessionAgentId } from './agents.js';
 import {
   parseSessionWorktree,
   parseTabWorktree,
@@ -264,6 +264,13 @@ export interface TerminalDescriptor {
    * escrito la corrida anterior. Un servidor que no lo manda equivale a null.
    */
   launchedAt: number | null;
+  /**
+   * Hito 60 (§4.8.2). El esfuerzo con que la app lanzo el proceso que la
+   * pestana tiene **ahora** (`--effort`), o null: lanzado sin el, dormida o
+   * terminada. Antes de la primera respuesta, el combo muestra este y no el de
+   * la configuracion de la CLI. Ausente en un servidor anterior: null.
+   */
+  launchEffort?: string | null;
   /**
    * Hito 48. La rama de la carpeta de la pestana y su carpeta principal, o null
    * fuera de un repositorio de git. Decide el color y el lugar de la pestana, y
@@ -531,6 +538,8 @@ export function parseTerminalDescriptor(value: unknown): TerminalDescriptor | nu
     sleeping: record['sleeping'] === true,
     // Ausente = un servidor anterior: no se sabe cuando arranco el proceso.
     launchedAt: asFiniteNumber(record['launchedAt']),
+    // Hito 60. Ausente = un servidor anterior, o lanzada sin esfuerzo propio.
+    launchEffort: isEffortLevel(record['launchEffort']) ? record['launchEffort'] : null,
     worktree: parseTabWorktree(record['worktree']),
     // Ausente = un servidor anterior al hito 49: no hay pestanas de revision.
     review: kind === 'agent' && record['review'] === true,

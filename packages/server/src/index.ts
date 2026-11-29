@@ -383,6 +383,8 @@ async function main(): Promise<void> {
     store,
     (sessionId) => index.agentOf(sessionId),
     (cwd) => worktreeLinks.tabWorktree(cwd),
+    // Hito 60: el esfuerzo al abrir de Ajustes; el registro lo valida contra la CLI al lanzar.
+    (agent) => settings.get().agents.launchEffort[agent] ?? null,
   );
   const worktrees = new WorktreeService({
     store: worktreeStore,

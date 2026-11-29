@@ -402,6 +402,26 @@ export function effortInUse(
   return null;
 }
 
+/**
+ * Hito 60 (§4.8.2). El esfuerzo que muestra el combo.
+ *
+ *  - Lo observado de este proceso (`effortInUse`) manda, como siempre.
+ *  - Si todavia no hay, el del arranque: la app lanzo la CLI con `--effort`
+ *    (`launchEffort` del descriptor). Sin esto, antes de la primera respuesta
+ *    el combo decia "Muy alto" (la configuracion) con la CLI en Maximo.
+ *  - Si tampoco, el que anuncia la configuracion de la CLI.
+ *
+ * Los dos ultimos son provisionales: quien llama lo marca asi mientras no haya
+ * nada observado.
+ */
+export function effortShown(
+  observed: string | null,
+  launchEffort: string | null | undefined,
+  configured: string | null,
+): string | null {
+  return observed ?? launchEffort ?? configured;
+}
+
 /** El archivo de instrucciones de una CLI, o null si la pestana no tiene. */
 export function instructionsFileFor(agent: AgentId | null): string | null {
   return agent === null ? null : AGENT_UI[agent].instructionsFile;

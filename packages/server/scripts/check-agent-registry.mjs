@@ -1013,6 +1013,116 @@ await adapter.locate();
 }
 
 // ---------------------------------------------------------------------------
+// 60. El esfuerzo al abrir (§4.8.2)
+// ---------------------------------------------------------------------------
+//
+// Lo que se rompe sin verse: una pestana que con el ajuste apagado ya no arranca
+// byte por byte como antes, un nivel que llega a la linea de comandos sin ser
+// uno de los de la CLI (con un shim `.cmd` pasa por `cmd /c`), una CLI anterior
+// a la medida que recibe un argumento que no conoce y no arranca, y el combo que
+// antes de la primera respuesta muestra la configuracion con la CLI en Maximo.
+
+{
+  const { readFile } = await import('node:fs/promises');
+  const claudeModule = await import('../src/agents/claude-code/index.ts');
+  const { claudeCapabilitiesForVersion, supportsClaudeNativeVoiceVersion } = claudeModule;
+  const { launchEffortFor, isEffortLevel } = shared;
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  check('60 claude-code declara los cinco niveles desde la 2.1.332, y no antes ni sin version',
+    sameShape(claudeCapabilitiesForVersion('2.1.332 (Claude Code)').launchEfforts, levels) &&
+      sameShape(claudeCapabilitiesForVersion('2.2.0').launchEfforts, levels) &&
+      sameShape(claudeCapabilitiesForVersion('3.0.1').launchEfforts, levels) &&
+      claudeCapabilitiesForVersion('2.1.331 (Claude Code)').launchEfforts === undefined &&
+      claudeCapabilitiesForVersion('2.0.999').launchEfforts === undefined &&
+      claudeCapabilitiesForVersion(null).launchEfforts === undefined &&
+      claudeCapabilitiesForVersion('desconocida').launchEfforts === undefined);
+  check('60 la voz sigue desde la 2.1.318 con el comparador nuevo',
+    supportsClaudeNativeVoiceVersion('2.1.318') && !supportsClaudeNativeVoiceVersion('2.1.317') &&
+      supportsClaudeNativeVoiceVersion('2.2.0') && supportsClaudeNativeVoiceVersion('v3.0.0') &&
+      !supportsClaudeNativeVoiceVersion('1.9.999') && !supportsClaudeNativeVoiceVersion(null));
+  const { createAgentRegistry } = await import('../src/agents/registry.ts');
+  const appRegistry = createAgentRegistry();
+  check('60 ninguna otra CLI lo declara, y NO_CAPABILITIES tampoco',
+    AGENT_IDS.filter((id) => id !== 'claude-code').every((id) => appRegistry.adapter(id).capabilities.launchEfforts === undefined) &&
+      NO_CAPABILITIES.launchEfforts === undefined);
+  appRegistry.disposeAll();
+  check('60 el parser: una lista buena pasa sin repetir; con un nivel que no tiene forma de nivel, vacia o que no es lista, no se ofrece',
+    sameShape(parseAgentCapabilities({ launchEfforts: ['low', 'max', 'max'] }).launchEfforts, ['low', 'max']) &&
+      parseAgentCapabilities({ launchEfforts: ['max', 'max&calc'] }).launchEfforts === undefined &&
+      parseAgentCapabilities({ launchEfforts: [] }).launchEfforts === undefined &&
+      parseAgentCapabilities({ launchEfforts: 'max' }).launchEfforts === undefined &&
+      parseAgentCapabilities({}).launchEfforts === undefined);
+  check('60 la forma de un nivel: solo minusculas, hasta 16',
+    isEffortLevel('max') && isEffortLevel('xhigh') && !isEffortLevel('MAX') && !isEffortLevel('max&calc') &&
+      !isEffortLevel('max calc') && !isEffortLevel('') && !isEffortLevel('a'.repeat(17)) && !isEffortLevel(5) && !isEffortLevel(null));
+  const caps = { launchEfforts: levels };
+  check('60 launchEffortFor: solo un nivel que la CLI declara ahora',
+    launchEffortFor(caps, 'max') === 'max' && launchEffortFor(caps, 'minimal') === null && launchEffortFor(caps, 'max&calc') === null &&
+      launchEffortFor(caps, null) === null && launchEffortFor(caps, undefined) === null &&
+      launchEffortFor({}, 'max') === null && launchEffortFor({ launchEfforts: undefined }, 'max') === null);
+
+  const measured = createClaudeCodeAdapter({
+    locate: async () => ({ resolvedPath: 'C:\\claude\\claude.exe', file: 'C:\\claude\\claude.exe', prefixArgs: [], version: '2.1.332' }),
+  });
+  await measured.locate();
+  const location = { resolvedPath: '/bin/claude', file: '/bin/claude', prefixArgs: [], version: '2.1.332' };
+  const run = (target, over = {}) =>
+    [...target.launch({ location, cwd: '/p', resumeSessionId: null, proposedSessionId: 'nuevo', launchToken: 't', ...over }).args];
+  check('60 sin el ajuste, los argumentos son los de siempre: nueva, reanudar y revision',
+    sameShape(run(measured), ['--permission-mode', 'auto', '--session-id', 'nuevo']) &&
+      sameShape(run(measured, { resumeSessionId: 'viejo' }), ['--permission-mode', 'auto', '--resume', 'viejo']) &&
+      sameShape(run(measured, { readOnly: true }), ['--permission-mode', 'plan', '--session-id', 'nuevo']),
+    JSON.stringify(run(measured)));
+  check('60 con Maximo: --effort max despues del modo y antes de la sesion, tambien al reanudar y en la de revision',
+    sameShape(run(measured, { effort: 'max' }), ['--permission-mode', 'auto', '--effort', 'max', '--session-id', 'nuevo']) &&
+      sameShape(run(measured, { effort: 'max', resumeSessionId: 'viejo' }), ['--permission-mode', 'auto', '--effort', 'max', '--resume', 'viejo']) &&
+      sameShape(run(measured, { effort: 'low', readOnly: true }), ['--permission-mode', 'plan', '--effort', 'low', '--session-id', 'nuevo']),
+    JSON.stringify(run(measured, { effort: 'max' })));
+  const strays = ['maximo', 'max&calc', 'MAX', 'max calc', '', 'minimal'];
+  check('60 un nivel que no es de la CLI nunca llega a la linea de comandos',
+    strays.every((effort) => !run(measured, { effort }).includes('--effort')),
+    JSON.stringify(strays.map((effort) => run(measured, { effort }))));
+  check('60 con una CLI anterior a la 2.1.332, el adaptador tampoco lo pasa aunque se lo pidan',
+    !run(adapter, { effort: 'max' }).includes('--effort'), JSON.stringify(run(adapter, { effort: 'max' })));
+  const shimmed = [...measured.launch({
+    location: { resolvedPath: 'C:\\x.cmd', file: 'cmd.exe', prefixArgs: ['/c', 'x.cmd'], version: '2.1.332' },
+    cwd: '/p', resumeSessionId: null, proposedSessionId: 'nuevo', launchToken: 't', effort: 'max',
+  }).args];
+  check('60 con un shim: el interprete primero, y nada de lo que suma lleva espacios ni comillas',
+    sameShape(shimmed, ['/c', 'x.cmd', '--permission-mode', 'auto', '--effort', 'max', '--session-id', 'nuevo']) &&
+      shimmed.every((arg) => !/[\s"&|<>^]/.test(arg)), JSON.stringify(shimmed));
+  measured.dispose();
+
+  // El descriptor: el esfuerzo del proceso de ahora viaja, y uno sin forma de nivel no.
+  const tab = { terminalId: 't', kind: 'agent', agent: 'claude-code', cwd: '/p', sessionId: 's', label: '', resumed: false, createdAt: 1, alive: true };
+  check('60 el descriptor lleva el esfuerzo del arranque; ausente o sin forma de nivel es null',
+    shared.parseTerminalDescriptor({ ...tab, launchEffort: 'max' })?.launchEffort === 'max' &&
+      shared.parseTerminalDescriptor({ ...tab, launchEffort: 'max&calc' })?.launchEffort === null &&
+      shared.parseTerminalDescriptor(tab)?.launchEffort === null);
+
+  // El registro de terminales carga node-pty: se mira su fuente, como el resto de los chequeos.
+  const registrySource = await readFile(new URL('../src/terminal-registry.ts', import.meta.url), 'utf8');
+  const spawnBody = registrySource.match(/private async spawn\([\s\S]*?\r?\n {2}\}\r?\n/)?.[0] ?? '';
+  check('60 spawn valida el nivel contra la CLI de ahora y lo pasa solo si sirve',
+    /launchEffort = agent === null \? null : launchEffortFor\(adapter\.capabilities, this\.launchEffortOf\(agent\)\)/.test(spawnBody) &&
+      /\.\.\.\(launchEffort !== null \? \{ effort: launchEffort \} : \{\}\)/.test(spawnBody));
+  check('60 el descriptor lo anota al lanzar y lo vuelve a null cuando el proceso sale',
+    /launchedAt,\s*\/\/[^\n]*\r?\n\s*launchEffort,/.test(spawnBody) && /launchedAt: null,\s*launchEffort: null,/.test(spawnBody));
+  const indexSource = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
+  check('60 index.ts le pasa al registro lo que guardo Ajustes', /\(agent\) => settings\.get\(\)\.agents\.launchEffort\[agent\] \?\? null/.test(indexSource));
+
+  // El combo: lo observado, despues el arranque, despues la configuracion.
+  const { effortShown } = await import('../../web/src/agent-ui.ts');
+  check('60 el combo: lo observado gana al arranque, y el arranque a la configuracion',
+    effortShown('high', 'max', 'xhigh') === 'high' && effortShown(null, 'max', 'xhigh') === 'max' &&
+      effortShown(null, null, 'xhigh') === 'xhigh' && effortShown(null, undefined, 'xhigh') === 'xhigh' && effortShown(null, null, null) === null);
+  const appSource = await readFile(new URL('../../web/src/App.tsx', import.meta.url), 'utf8');
+  check('60 App muestra el del arranque de la pestana activa antes de la primera respuesta',
+    /effortShown\(observedEffort, activeTerminal\?\.launchEffort, conversation\.defaults\.effort\)/.test(appSource) &&
+      /effortProvisional = observedEffort === null && currentEffort !== null/.test(appSource));
+}
+
+// ---------------------------------------------------------------------------
 // 2. Las pestanas guardadas (workspace.json)
 // ---------------------------------------------------------------------------
 

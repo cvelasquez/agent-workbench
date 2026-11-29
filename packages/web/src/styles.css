@@ -5150,6 +5150,12 @@ kbd {
   white-space: nowrap;
 }
 
+/* Hito 60: el esfuerzo al abrir, con el estilo de los combos del cuadro y el ancho de su texto. */
+.settings-select {
+  max-width: none;
+  min-width: 0;
+}
+
 .settings-restart {
   margin: 6px 0;
   font-size: 12px;

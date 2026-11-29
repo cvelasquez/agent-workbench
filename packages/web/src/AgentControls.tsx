@@ -50,9 +50,14 @@ const EFFORT_KEYS: Readonly<Record<string, MessageKey>> = {
   max: 'controls.effort.max',
 };
 
+/** Un nivel por su valor, en el idioma de la app; uno que la tabla no conoce, con `fallback`. Tambien lo usa Ajustes (hito 60). */
+export function effortLevelLabel(value: string, fallback: string = value): string {
+  const key = EFFORT_KEYS[value];
+  return key === undefined ? fallback : t(key);
+}
+
 function effortLabel(entry: EffortOption): string {
-  const key = EFFORT_KEYS[entry.value];
-  return key === undefined ? entry.label : t(key);
+  return effortLevelLabel(entry.value, entry.label);
 }
 
 /** "Por defecto" es la unica opcion de modelo que no es un nombre propio. */
@@ -82,6 +87,12 @@ interface AgentControlsProps {
    */
   savesChoice?: boolean;
   /**
+   * Hito 60 (§4.8.2). Con que esfuerzo abre la app las pestanas siguientes de
+   * esta CLI, si Ajustes eligio uno: el titulo lo dice en vez de "la CLI lo
+   * guarda como predeterminado", que con el ajuste puesto no es lo que pasa.
+   */
+  nextTabsEffort?: string | null;
+  /**
    * Como llama la CLI de la pestana al comando de esfuerzo (`effortCommandFor`).
    * Ausente: `/effort`.
    */
@@ -101,6 +112,7 @@ export function AgentControls({
   modelProvisional = false,
   effortProvisional = false,
   savesChoice = false,
+  nextTabsEffort = null,
   effortCommandName = DEFAULT_EFFORT_COMMAND,
   effortUsesModel = false,
   disabled,
@@ -167,9 +179,11 @@ export function AgentControls({
               ? t('controls.effort.noData')
               : effortProvisional
                 ? t('controls.effort.provisional', { effort })
-                : savesChoice
-                  ? t('controls.effort.inUseSaved', { effort, command: effortCommandName })
-                  : t('controls.effort.inUse', { effort, command: effortCommandName })
+                : nextTabsEffort !== null
+                  ? t('controls.effort.inUseLaunch', { effort, command: effortCommandName, launch: nextTabsEffort })
+                  : savesChoice
+                    ? t('controls.effort.inUseSaved', { effort, command: effortCommandName })
+                    : t('controls.effort.inUse', { effort, command: effortCommandName })
           }
         >
           {effort === null && <option value="">{t('controls.effort.placeholder')}</option>}

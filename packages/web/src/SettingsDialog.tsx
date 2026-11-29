@@ -13,8 +13,8 @@
  *
  *  - **De esta ventana** (el idioma, el tema de la terminal, los paneles): se
  *    guardan con las preferencias de la ventana (§6.26) y valen enseguida.
- *  - **Del servidor** (la consola, las CLIs y, desde el hito 51, los mensajes
- *    programados): van a `settings.json`. Una ventana remota los ve pero no los
+ *  - **Del servidor** (la consola, las CLIs, desde el hito 51 los mensajes
+ *    programados y desde el 60 el esfuerzo al abrir): van a `settings.json`. Una ventana remota los ve pero no los
  *    cambia, y con un servidor anterior no aparecen. Las CLIs valen al
  *    reiniciar, y la ventana lo dice mientras falte.
  *
@@ -24,6 +24,7 @@
 import { useEffect, useState } from 'react';
 import type { AgentId, AgentInfo, ConsoleShellId } from '@agent-workbench/shared';
 import { scheduledNeedsStatusLine } from './agent-ui.js';
+import { effortLevelLabel } from './AgentControls.js';
 import { t, type MessageKey } from './i18n/index.js';
 import { LocaleMenu } from './LocaleMenu.js';
 import { NarratorSettings } from './NarratorControls.js';
@@ -105,14 +106,22 @@ export function SettingsDialog({
   const [pendingShell, setPendingShell] = useState<ConsoleShellId | null>(null);
   const [pendingDisabled, setPendingDisabled] = useState<AgentId[] | null>(null);
   const [pendingScheduled, setPendingScheduled] = useState<boolean | null>(null);
+  const [pendingEffort, setPendingEffort] = useState<{ agent: AgentId; effort: string | null } | null>(null);
   useEffect(() => {
     setPendingShell(null);
     setPendingDisabled(null);
     setPendingScheduled(null);
+    setPendingEffort(null);
   }, [status, appSettings.problem]);
   const shownShell = pendingShell ?? status?.consoleShell ?? 'auto';
   const shownDisabled = pendingDisabled ?? status?.disabledAgents ?? [];
   const shownScheduled = pendingScheduled ?? status?.scheduledMessages ?? false;
+  // Hito 60 (§4.8.2): las CLIs instaladas y prendidas que aceptan el esfuerzo al arrancar.
+  const launchEffortAgents = agents.filter(
+    (agent) => agent.available && !shownDisabled.includes(agent.id) && (agent.capabilities.launchEfforts?.length ?? 0) > 0,
+  );
+  const shownEffort = (agent: AgentId): string =>
+    (pendingEffort?.agent === agent ? pendingEffort.effort : status?.launchEffort[agent]) ?? '';
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -290,6 +299,38 @@ export function SettingsDialog({
               </ul>
               <p className="modal-hint">{t('settings.cli.hint')}</p>
               {restartPending && <p className="settings-restart">{t('settings.cli.restart')}</p>}
+
+              {/*
+                Hito 60 (§4.8.2): con que esfuerzo abre la app cada CLI que lo acepta
+                al arrancar. Viene en "El de su configuracion", que la lanza como
+                siempre. Vale en las pestanas que se abran o despierten desde ahora.
+              */}
+              {launchEffortAgents.map((agent) => (
+                <div key={agent.id} className="settings-row">
+                  <label className="settings-label" htmlFor={`launch-effort-${agent.id}`}>
+                    {t('settings.launchEffort.label', { agent: agent.label })}
+                  </label>
+                  <select
+                    id={`launch-effort-${agent.id}`}
+                    className="agent-select settings-select"
+                    value={shownEffort(agent.id)}
+                    disabled={!serverEditable}
+                    onChange={(event) => {
+                      const effort = event.target.value.length > 0 ? event.target.value : null;
+                      setPendingEffort({ agent: agent.id, effort });
+                      appSettings.setLaunchEffort(agent.id, effort);
+                    }}
+                  >
+                    <option value="">{t('settings.launchEffort.cli')}</option>
+                    {(agent.capabilities.launchEfforts ?? []).map((level) => (
+                      <option key={level} value={level}>
+                        {effortLevelLabel(level)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+              {launchEffortAgents.length > 0 && <p className="modal-hint">{t('settings.launchEffort.hint')}</p>}
 
               {/*
                 Hito 51 (§6.39): viene apagado, porque no es un uso comun. Apagarlo

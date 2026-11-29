@@ -277,6 +277,13 @@ export interface AgentCapabilities {
   models: readonly ModelOption[] | null;
   /** Niveles que acepta el comando de esfuerzo con argumento, o null. */
   efforts: readonly EffortOption[] | null;
+  /**
+   * Hito 60 (§4.8.2). Los niveles de esfuerzo que la CLI acepta al arrancar:
+   * con Claude Code, `--effort <nivel>`, medido con la 2.1.332. Ausente, la app
+   * no elige el esfuerzo al lanzar, Ajustes no lo ofrece y la CLI arranca con el
+   * de su configuracion, como siempre.
+   */
+  launchEfforts?: readonly string[];
   /** Las preguntas de eleccion se contestan desde la tarjeta. */
   questionCards: boolean;
   /** Dictado o voz en vivo que la CLI ya implementa. Ausente: no se ofrece. */
@@ -396,6 +403,29 @@ export function launchModeFor(
   if (cycle === null) return null;
   const readOnly = review ? (capabilities.readOnlyLaunch?.mode ?? null) : null;
   return readOnly !== null && cycle.modes.includes(readOnly) ? readOnly : cycle.launchMode;
+}
+
+/**
+ * La forma de un nivel de esfuerzo que puede llegar a la linea de comandos:
+ * solo minusculas, hasta 16. Con un shim `.cmd` la linea pasa por `cmd /c`
+ * (§3.1), y un `max&calc` escrito a mano en `settings.json` se ejecutaria.
+ */
+export function isEffortLevel(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z]{1,16}$/.test(value);
+}
+
+/**
+ * Con que esfuerzo se lanza una CLI (hito 60, §4.8.2), o null para lanzarla
+ * como siempre. Solo un nivel que la CLI declara **ahora** en
+ * `launchEfforts`: lo guardado pudo quedar de otra version de la CLI, o
+ * escribirlo cualquiera en `settings.json`.
+ */
+export function launchEffortFor(
+  capabilities: Pick<AgentCapabilities, 'launchEfforts'>,
+  stored: string | null | undefined,
+): string | null {
+  if (!isEffortLevel(stored)) return null;
+  return capabilities.launchEfforts?.includes(stored) === true ? stored : null;
 }
 
 /** Una CLI tal como la ve el cliente. */
@@ -624,6 +654,9 @@ export function parseAgentCapabilities(value: unknown): AgentCapabilities {
   };
   const nativeVoice = parseNativeVoiceCapability(record['nativeVoice']);
   if (nativeVoice !== null) parsed.nativeVoice = nativeVoice;
+  // Hito 60. Ausente en un servidor anterior, o con un nivel que no tiene forma de nivel: no se ofrece.
+  const launchEfforts = parseOptions(record['launchEfforts'], (item) => (isEffortLevel(item) ? item : null));
+  if (launchEfforts !== null) parsed.launchEfforts = [...new Set(launchEfforts)];
   return parsed;
 }
 

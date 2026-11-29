@@ -1726,9 +1726,9 @@ const agentsWith = (agent, history) => ({
   const { SettingsStore, defaultAppSettings, parseAppSettings } = settingsModule;
   // Los ajustes traen ademas el acceso remoto (hito 37), apagado: lo cubre `check-remote-access.mjs`.
   const REMOTE_OFF = { enabled: false, port: 24837 };
-  // Y desde el hito 41 la consola de las nuevas y las CLIs apagadas: lo cubre `check-settings.mjs`.
+  // Y desde el hito 41 la consola de las nuevas y las CLIs apagadas, y desde el 60 el esfuerzo al abrir: lo cubre `check-settings.mjs`.
   const CONSOLE_AUTO = { shell: 'auto' };
-  const NONE_DISABLED = { disabled: [] };
+  const NONE_DISABLED = { disabled: [], launchEffort: {} };
   // Y desde el hito 51 los mensajes programados, apagados: tambien en `check-settings.mjs`.
   const SCHEDULED_OFF = { enabled: false };
   const folder = path.join(root, 'ajustes');

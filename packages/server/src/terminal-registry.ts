@@ -16,6 +16,7 @@ import { EventEmitter } from 'node:events';
 import { stat } from 'node:fs/promises';
 import {
   insertionIndex,
+  launchEffortFor,
   serverText,
   type AgentId,
   type SessionId,
@@ -26,7 +27,7 @@ import {
   type TerminalOfflineReason,
   type TabWorktree,
 } from '@agent-workbench/shared';
-import type { AgentAdapter, CliLocation, LaunchHook, LaunchPlan } from './agents/adapter.js';
+import type { AgentAdapter, CliLocation, LaunchHook, LaunchInput, LaunchPlan } from './agents/adapter.js';
 import {
   resolveAgentForOpen,
   type AgentRegistry,
@@ -219,6 +220,11 @@ export class TerminalRegistry extends EventEmitter {
     private readonly sessionAgentOf: SessionAgentLookup = () => null,
     /** Hito 48. Sin quien conteste, ninguna pestana sabe su rama: la barra es la de siempre. */
     private readonly tabWorktreeOf: TabWorktreeLookup = () => Promise.resolve(null),
+    /**
+     * Hito 60 (§4.8.2). El esfuerzo al abrir que Ajustes guardo para una CLI, sin
+     * validar. Sin quien conteste, toda CLI se lanza como siempre.
+     */
+    private readonly launchEffortOf: (agent: AgentId) => string | null = () => null,
   ) {
     super();
   }
@@ -620,6 +626,7 @@ export class TerminalRegistry extends EventEmitter {
     let launch: LaunchSpec;
     let adapter: AgentAdapter | null = null;
     let launchedSessionId = sessionId;
+    let launchEffort: string | null = null;
     const env = this.agents.composedEnvironment(process.env);
     // Uno por proceso: con el, el adaptador casa lo que preparo al lanzar con su gancho.
     const launchToken = randomUUID();
@@ -627,7 +634,12 @@ export class TerminalRegistry extends EventEmitter {
       adapter = launcher.agent.adapter;
       const { location } = launcher.agent;
       const launching = adapter;
-      const launchInput = {
+      /*
+        Hito 60: el esfuerzo de Ajustes, solo si la CLI lo declara **ahora**: lo
+        guardado pudo quedar de otra version, o escribirlo cualquiera a mano.
+      */
+      launchEffort = agent === null ? null : launchEffortFor(adapter.capabilities, this.launchEffortOf(agent));
+      const launchInput: LaunchInput = {
           location,
           cwd,
           resumeSessionId: options.resume ? sessionId : null,
@@ -635,6 +647,8 @@ export class TerminalRegistry extends EventEmitter {
           launchToken,
           // Hito 49: la de revision, en su modo de solo lectura. Solo va si es de revision: el resto lanza igual que antes.
           ...(review ? { readOnly: true } : {}),
+          // Hito 60: lo mismo con el esfuerzo. Sin el ajuste, la CLI se lanza como antes.
+          ...(launchEffort !== null ? { effort: launchEffort } : {}),
       };
       const plan: LaunchPlan = await resolveLaunchPlan(async () => {
         await launching.beforeLaunch?.(launchInput, env);
@@ -685,6 +699,7 @@ export class TerminalRegistry extends EventEmitter {
               exitCode,
               sleeping: false,
               launchedAt: null,
+              launchEffort: null,
             };
             target.stopWatchingActivity?.();
             target.stopWatchingActivity = null;
@@ -718,6 +733,8 @@ export class TerminalRegistry extends EventEmitter {
       sleeping: false,
       // El mismo instante contra el que el hub mide lo que es de este proceso.
       launchedAt,
+      // Hito 60: con que esfuerzo arranco este proceso, para el combo antes de la primera respuesta.
+      launchEffort,
     };
     this.watchActivity(entry);
 

@@ -10,7 +10,7 @@
  * servidor encontro instaladas.
  */
 
-import { isAgentId, type AgentId } from './agents.js';
+import { isAgentId, isEffortLevel, type AgentId } from './agents.js';
 import { asArrayFiltered, asLiteral, asNonEmptyString, asRecord } from './validation.js';
 
 /**
@@ -58,6 +58,30 @@ export interface AppSettingsStatus {
    * anterior no lo manda: la web lo lee como apagado.
    */
   scheduledMessages: boolean;
+  /**
+   * Hito 60 (§4.8.2): con que esfuerzo abre la app cada CLI que lo acepta al
+   * arrancar. Una CLI que no esta, "el de su configuracion". Un servidor
+   * anterior no lo manda: vacio.
+   */
+  launchEffort: LaunchEffortSettings;
+}
+
+/** El esfuerzo al abrir de cada CLI que lo tiene elegido (hito 60). */
+export type LaunchEffortSettings = Partial<Record<AgentId, string>>;
+
+/**
+ * Los niveles guardados de cada CLI, sin los que no sirven. Una CLI que esta
+ * build no conoce, o un nivel sin forma de nivel (`max&calc`, `MAX`), se
+ * descarta solo, sin llevarse el resto. null si no es un objeto.
+ */
+export function parseLaunchEffortSettings(value: unknown): LaunchEffortSettings | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const parsed: LaunchEffortSettings = {};
+  for (const [agent, effort] of Object.entries(record)) {
+    if (isAgentId(agent) && isEffortLevel(effort)) parsed[agent] = effort;
+  }
+  return parsed;
 }
 
 function asConsoleShellId(value: unknown): ConsoleShellId | null {
@@ -95,7 +119,28 @@ export function parseAppSettingsStatus(value: unknown): AppSettingsStatus | null
   if (rawShellName !== null && shellName === null) return null;
   // Ausente en un servidor anterior al hito 51: apagado, y no se ofrece nada.
   const scheduledMessages = record['scheduledMessages'] === true;
-  return { consoleShell, consoleShells, shellName, disabledAgents, disabledAtStart, scheduledMessages };
+  // Ausente en un servidor anterior al hito 60: ninguna CLI tiene esfuerzo al abrir.
+  const launchEffort = parseLaunchEffortSettings(record['launchEffort']) ?? {};
+  return { consoleShell, consoleShells, shellName, disabledAgents, disabledAtStart, scheduledMessages, launchEffort };
+}
+
+/**
+ * Hito 60: el esfuerzo al abrir de una CLI. `effort` null vuelve a "el de su
+ * configuracion": la app la lanza sin `--effort`.
+ */
+export interface LaunchEffortChange {
+  agent: AgentId;
+  effort: string | null;
+}
+
+function parseLaunchEffortChange(value: unknown): LaunchEffortChange | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const agent = record['agent'];
+  const effort = record['effort'];
+  if (typeof agent !== 'string' || !isAgentId(agent)) return null;
+  if (effort !== null && !isEffortLevel(effort)) return null;
+  return { agent, effort };
 }
 
 /** El cambio que pide Ajustes: al menos uno. */
@@ -104,20 +149,27 @@ export interface AppSettingsChange {
   disabledAgents?: AgentId[];
   /** Hito 51: encender o apagar "Mensajes programados". */
   scheduledMessages?: boolean;
+  /** Hito 60: el esfuerzo al abrir de una CLI. */
+  launchEffort?: LaunchEffortChange;
 }
 
 export function parseAppSettingsChange(record: Record<string, unknown>): AppSettingsChange | null {
   const rawShell = record['consoleShell'];
   const rawAgents = record['disabledAgents'];
   const rawScheduled = record['scheduledMessages'];
+  const rawEffort = record['launchEffort'];
   const consoleShell = rawShell === undefined ? undefined : asConsoleShellId(rawShell);
   const disabledAgents = rawAgents === undefined ? undefined : asAgentIdList(rawAgents);
   const scheduledMessages = rawScheduled === undefined ? undefined : typeof rawScheduled === 'boolean' ? rawScheduled : null;
-  if (consoleShell === null || disabledAgents === null || scheduledMessages === null) return null;
-  if (consoleShell === undefined && disabledAgents === undefined && scheduledMessages === undefined) return null;
+  const launchEffort = rawEffort === undefined ? undefined : parseLaunchEffortChange(rawEffort);
+  if (consoleShell === null || disabledAgents === null || scheduledMessages === null || launchEffort === null) return null;
+  if (consoleShell === undefined && disabledAgents === undefined && scheduledMessages === undefined && launchEffort === undefined) {
+    return null;
+  }
   return {
     ...(consoleShell !== undefined ? { consoleShell } : {}),
     ...(disabledAgents !== undefined ? { disabledAgents } : {}),
     ...(scheduledMessages !== undefined ? { scheduledMessages } : {}),
+    ...(launchEffort !== undefined ? { launchEffort } : {}),
   };
 }

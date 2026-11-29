@@ -2,8 +2,9 @@
  * Ajustes de la app, en `<carpeta de configuracion>/settings.json`.
  *
  * Los de la copia propia (hito 28), los del acceso remoto (hito 37), desde el
- * Hito 41 la consola que abre una nueva y las CLIs apagadas (§6.32), y desde el
- * 51 si se programan mensajes (§6.39). Archivo aparte de
+ * Hito 41 la consola que abre una nueva y las CLIs apagadas (§6.32), desde el
+ * 51 si se programan mensajes (§6.39) y desde el 60 con que esfuerzo se abre
+ * cada CLI (§4.8.2). Archivo aparte de
  * `workspace.json` por lo de siempre: ese se reescribe entero en cada cambio de
  * pestanas y dos instancias se lo pisan (CLAUDE.md 6.5).
  *
@@ -35,9 +36,13 @@ import {
   asBoolean,
   asLiteral,
   asRecord,
+  isAgentId,
+  isEffortLevel,
   isRemotePort,
+  parseLaunchEffortSettings,
   type AgentId,
   type ConsoleShellId,
+  type LaunchEffortSettings,
 } from '@agent-workbench/shared';
 import { appSettingsPath } from './paths.js';
 import { writeFileAtomic } from './vault/write.js';
@@ -89,6 +94,19 @@ export interface ConsoleSettings {
  */
 export interface AgentsSettings {
   disabled: AgentId[];
+  /**
+   * Hito 60 (§4.8.2): con que esfuerzo abre la app cada CLI, por ejemplo
+   * `{ "claude-code": "max" }`. Sin entrada, la CLI arranca con el de su
+   * configuracion. Vale en las pestanas que se abran o despierten desde ahora, y
+   * el registro lo vuelve a validar contra la CLI al lanzar.
+   */
+  launchEffort: LaunchEffortSettings;
+}
+
+/** Hito 60: el esfuerzo al abrir de una CLI; `effort` null lo quita. */
+export interface LaunchEffortPatch {
+  agent: AgentId;
+  effort: string | null;
 }
 
 /**
@@ -113,7 +131,7 @@ export interface SettingsPatch {
   vault?: Partial<VaultSettings>;
   remote?: Partial<RemoteSettings>;
   console?: Partial<ConsoleSettings>;
-  agents?: Partial<AgentsSettings>;
+  agents?: Partial<Omit<AgentsSettings, 'launchEffort'>> & { launchEffort?: LaunchEffortPatch };
   scheduledMessages?: Partial<ScheduledMessagesSettings>;
 }
 
@@ -123,7 +141,7 @@ export function defaultAppSettings(): AppSettings {
     vault: { enabled: false, dir: null, toolResultMaxChars: VAULT_TOOL_RESULT_DEFAULT_CHARS, notes: true },
     remote: { enabled: false, port: REMOTE_DEFAULT_PORT },
     console: { shell: 'auto' },
-    agents: { disabled: [] },
+    agents: { disabled: [], launchEffort: {} },
     scheduledMessages: { enabled: false },
   };
 }
@@ -169,6 +187,17 @@ export function parseAppSettings(
   const agentsRecord = asRecord(record['agents']);
   const disabled = agentsRecord === null ? null : asAgentIdList(agentsRecord['disabled']);
   if (disabled !== null) settings.agents.disabled = disabled;
+  // Hito 60. Un nivel sin forma de nivel se descarta y se avisa: nunca llega a la linea de comandos.
+  const rawEfforts = agentsRecord === null ? undefined : agentsRecord['launchEffort'];
+  const launchEffort = parseLaunchEffortSettings(rawEfforts);
+  if (launchEffort !== null) {
+    settings.agents.launchEffort = launchEffort;
+    const dropped = Object.keys(asRecord(rawEfforts) ?? {}).filter((agent) => !(agent in launchEffort));
+    if (dropped.length > 0) {
+      const named = dropped.map((agent) => JSON.stringify(agent.slice(0, 40))).join(', ');
+      warn(`[settings] ignoring the launch effort of ${named}: unknown CLI or level`);
+    }
+  }
   // Hito 51, tambien antes de la copia.
   const scheduledRecord = asRecord(record['scheduledMessages']);
   settings.scheduledMessages.enabled = (scheduledRecord === null ? null : asBoolean(scheduledRecord['enabled'])) ?? false;
@@ -201,7 +230,10 @@ function frozen(settings: AppSettings): AppSettings {
     vault: Object.freeze({ ...settings.vault }),
     remote: Object.freeze({ ...settings.remote }),
     console: Object.freeze({ ...settings.console }),
-    agents: Object.freeze({ disabled: Object.freeze([...settings.agents.disabled]) as AgentId[] }),
+    agents: Object.freeze({
+      disabled: Object.freeze([...settings.agents.disabled]) as AgentId[],
+      launchEffort: Object.freeze({ ...settings.agents.launchEffort }),
+    }),
     scheduledMessages: Object.freeze({ ...settings.scheduledMessages }),
   });
 }
@@ -319,7 +351,7 @@ export class SettingsStore {
         vault: { ...this.current.vault },
         remote: { ...this.current.remote },
         console: { ...this.current.console },
-        agents: { disabled: [...this.current.agents.disabled] },
+        agents: { disabled: [...this.current.agents.disabled], launchEffort: { ...this.current.agents.launchEffort } },
         scheduledMessages: { ...this.current.scheduledMessages },
       };
       const vault = patch.vault ?? {};
@@ -336,6 +368,14 @@ export class SettingsStore {
       if (vault.notes !== undefined) next.vault.notes = vault.notes;
       if (patch.console?.shell !== undefined) next.console.shell = patch.console.shell;
       if (patch.agents?.disabled !== undefined) next.agents.disabled = [...new Set(patch.agents.disabled)];
+      const effort = patch.agents?.launchEffort;
+      if (effort !== undefined) {
+        if (!isAgentId(effort.agent) || (effort.effort !== null && !isEffortLevel(effort.effort))) {
+          throw new Error(`The launch effort isn't valid: ${JSON.stringify(effort)}`);
+        }
+        if (effort.effort === null) delete next.agents.launchEffort[effort.agent];
+        else next.agents.launchEffort[effort.agent] = effort.effort;
+      }
       if (patch.scheduledMessages?.enabled !== undefined) next.scheduledMessages.enabled = patch.scheduledMessages.enabled;
       const remote = patch.remote ?? {};
       if (remote.enabled !== undefined) next.remote.enabled = remote.enabled;

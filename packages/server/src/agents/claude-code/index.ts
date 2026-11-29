@@ -19,6 +19,7 @@ import {
   LAUNCH_PERMISSION_MODE,
   MODEL_OPTIONS,
   PERMISSION_MODE_CYCLE,
+  launchEffortFor,
   type AgentCapabilities,
   type NativeVoiceCapability,
   type StatusLineSetupInfo,
@@ -141,19 +142,41 @@ export const CLAUDE_CODE_VOICE_DICTATION: NativeVoiceDictation = {
   clearKeys: CLEAR_LINE,
 };
 
-export function supportsClaudeNativeVoiceVersion(version: string | null): boolean {
+/** true si la version tiene la tripleta minima pedida. Una version que no se lee no la tiene. */
+function versionAtLeast(version: string | null, minimum: readonly [number, number, number]): boolean {
   const match = /(?:^|[^\d])v?(\d+)\.(\d+)\.(\d+)/i.exec(version?.trim() ?? '');
   if (match === null) return false;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 318)));
+  const found = [Number(match[1]), Number(match[2]), Number(match[3])];
+  for (let index = 0; index < 3; index += 1) {
+    const part = found[index] ?? 0;
+    const floor = minimum[index] ?? 0;
+    if (part !== floor) return part > floor;
+  }
+  return true;
+}
+
+export function supportsClaudeNativeVoiceVersion(version: string | null): boolean {
+  return versionAtLeast(version, [2, 1, 318]);
+}
+
+/**
+ * Hito 60 (§4.8.2). `--effort <nivel>` medido con la 2.1.332: vale en una sesion
+ * nueva y al reanudar, con Opus, Sonnet y Haiku, no escribe en `settings.json`
+ * y deja cambiarlo despues con `/effort`. Con una CLI anterior no se ofrece: si
+ * no conociera el argumento, la pestana no arrancaria.
+ */
+export const CLAUDE_CODE_LAUNCH_EFFORTS: readonly string[] = EFFORT_OPTIONS.map((option) => option.value);
+
+export function supportsClaudeLaunchEffortVersion(version: string | null): boolean {
+  return versionAtLeast(version, [2, 1, 332]);
 }
 
 export function claudeCapabilitiesForVersion(version: string | null): AgentCapabilities {
-  return supportsClaudeNativeVoiceVersion(version)
-    ? { ...CLAUDE_CODE_CAPABILITIES, nativeVoice: CLAUDE_CODE_NATIVE_VOICE }
-    : CLAUDE_CODE_CAPABILITIES;
+  return {
+    ...CLAUDE_CODE_CAPABILITIES,
+    ...(supportsClaudeNativeVoiceVersion(version) ? { nativeVoice: CLAUDE_CODE_NATIVE_VOICE } : {}),
+    ...(supportsClaudeLaunchEffortVersion(version) ? { launchEfforts: CLAUDE_CODE_LAUNCH_EFFORTS } : {}),
+  };
 }
 
 /**
@@ -289,12 +312,19 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions = {}):
       const sessionId = input.resumeSessionId ?? input.proposedSessionId;
       // Una pestana de revision (hito 49) arranca en el modo que declara la capacidad, y despierta igual.
       const readOnlyMode = input.readOnly === true ? CLAUDE_CODE_CAPABILITIES.readOnlyLaunch?.mode : null;
+      /*
+        Hito 60: el esfuerzo de Ajustes, solo si esta CLI lo declara. El registro
+        ya lo valido; se valida otra vez porque esta linea puede pasar por
+        `cmd /c` (shim de npm, §3.1). Sin el, los argumentos son los de siempre.
+      */
+      const effort = launchEffortFor(claudeCapabilitiesForVersion(locatedVersion), input.effort);
       return {
         file: input.location.file,
         args: [
           ...input.location.prefixArgs,
           '--permission-mode',
           readOnlyMode ?? LAUNCH_PERMISSION_MODE,
+          ...(effort !== null ? ['--effort', effort] : []),
           ...(input.resumeSessionId !== null
             ? ['--resume', input.resumeSessionId]
             : ['--session-id', input.proposedSessionId]),

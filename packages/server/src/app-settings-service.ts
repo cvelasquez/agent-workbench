@@ -12,17 +12,27 @@
  *  - **"Mensajes programados" vale enseguida** (hito 51, §6.39), tambien si lo
  *    cambia la otra instancia que comparte la carpeta: el reloj lo relee en
  *    cada vuelta (`refreshScheduledMessages`).
+ *  - **El esfuerzo al abrir vale en las pestanas que se abran o despierten
+ *    desde ahora** (hito 60, §4.8.2), como la consola: las vivas siguen con el
+ *    suyo. Se acepta solo un nivel que esa CLI declara en `launchEfforts`.
  */
 
 import { EventEmitter } from 'node:events';
-import type { AgentId, AppSettingsChange, AppSettingsStatus, ConsoleShellId } from '@agent-workbench/shared';
+import {
+  launchEffortFor,
+  type AgentId,
+  type AppSettingsChange,
+  type AppSettingsStatus,
+  type ConsoleShellId,
+} from '@agent-workbench/shared';
 import type { AgentRegistry } from './agents/registry.js';
 import type { SettingsStore } from './settings-store.js';
 import { pickShell, type ShellCandidate, type ShellLocation } from './shell-locator.js';
 
 export interface AppSettingsServiceOptions {
   settings: SettingsStore;
-  agents: Pick<AgentRegistry, 'disabledIds'>;
+  /** `get`, desde el hito 60: el esfuerzo al abrir se acepta solo si esa CLI lo declara. */
+  agents: Pick<AgentRegistry, 'disabledIds' | 'get'>;
   /** Las consolas instaladas, del arranque. */
   shells: readonly ShellCandidate[];
   /** A quien avisar que cambio la consola de las nuevas: el registro de terminales. */
@@ -31,7 +41,7 @@ export interface AppSettingsServiceOptions {
 
 /** Por que no se acepto un cambio. Lo traduce el socket. */
 export class AppSettingsChangeError extends Error {
-  constructor(readonly reason: 'shell-not-installed') {
+  constructor(readonly reason: 'shell-not-installed' | 'effort-not-offered') {
     super(reason);
   }
 }
@@ -58,6 +68,7 @@ export class AppSettingsService extends EventEmitter {
       disabledAgents: [...settings.agents.disabled],
       disabledAtStart: [...this.disabledAtStart],
       scheduledMessages: settings.scheduledMessages.enabled,
+      launchEffort: { ...settings.agents.launchEffort },
     };
   }
 
@@ -76,10 +87,22 @@ export class AppSettingsService extends EventEmitter {
     if (change.consoleShell !== undefined && !this.offered(change.consoleShell)) {
       throw new AppSettingsChangeError('shell-not-installed');
     }
+    // Hito 60: solo un nivel que esa CLI acepta al arrancar. Quitarlo (null) vale siempre.
+    const effort = change.launchEffort;
+    if (effort !== undefined && effort.effort !== null) {
+      const capabilities = this.options.agents.get(effort.agent)?.adapter.capabilities ?? null;
+      if (capabilities === null || launchEffortFor(capabilities, effort.effort) === null) {
+        throw new AppSettingsChangeError('effort-not-offered');
+      }
+    }
     const before = this.currentShell();
+    const agents = {
+      ...(change.disabledAgents !== undefined ? { disabled: change.disabledAgents } : {}),
+      ...(effort !== undefined ? { launchEffort: effort } : {}),
+    };
     await this.options.settings.update({
       ...(change.consoleShell !== undefined ? { console: { shell: change.consoleShell } } : {}),
-      ...(change.disabledAgents !== undefined ? { agents: { disabled: change.disabledAgents } } : {}),
+      ...(Object.keys(agents).length > 0 ? { agents } : {}),
       ...(change.scheduledMessages !== undefined ? { scheduledMessages: { enabled: change.scheduledMessages } } : {}),
     });
     const after = this.currentShell();
