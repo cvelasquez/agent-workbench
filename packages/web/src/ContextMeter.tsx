@@ -34,6 +34,7 @@ import {
   meterSetupTitle,
   meterWindowOrigin,
 } from './agent-ui.js';
+import { CompactSlot, type CompactAction } from './CompactSlot.js';
 import { formatNumber } from './i18n/format.js';
 import { t } from './i18n/index.js';
 import { MeterSetupButton } from './MeterSetupButton.js';
@@ -43,19 +44,12 @@ const WARN_RATIO = 0.75;
 const DANGER_RATIO = 0.9;
 
 /**
- * Desde aca "Compactar" queda siempre visible (hito 47, §6.37). Por debajo,
- * tambien se ofrece al pasar el mouse por el contexto o enfocarlo con teclado.
+ * Desde aca "Compactar" se ofrece solo, si se puede compactar (hito 47, §6.37).
+ * Por debajo, al pasar el mouse por el contexto o enfocarlo con el teclado.
  */
 export const COMPACT_RATIO = 0.7;
 
-/** El boton "Compactar": que comando manda, y por que esta apagado si lo esta. */
-export interface CompactAction {
-  /** El comando de la CLI, para el titulo (`/compact`). */
-  command: string;
-  /** Por que no se puede ahora, o null si se puede. */
-  blockedReason: string | null;
-  onCompact: () => void;
-}
+export type { CompactAction };
 
 function formatTokens(value: number): string {
   if (value < 1_000) return String(value);
@@ -104,9 +98,9 @@ interface ContextMeterProps {
   /** Abre el dialogo de configurar la status line. */
   onConfigure?: () => void;
   /**
-   * "Compactar", al pasar el mouse o enfocar el medidor, y siempre visible
-   * desde el 70 %. Solo en la version de una linea; null o ausente, la CLI no
-   * tiene el comando y no se ofrece.
+   * "Compactar", en el lugar de la palabra del medidor: al pasar el mouse o
+   * enfocarlo, y alternando con ella desde el 70 %. Solo en la version de una
+   * linea; null o ausente, la CLI no tiene el comando y no se ofrece.
    */
   compactAction?: CompactAction | null;
 }
@@ -125,18 +119,24 @@ export function ContextMeter({
   const ratio = source !== null && meterMeasured(source, usage) && contextWindow !== null && contextWindow > 0
     ? Math.min(lastRequestTokens / contextWindow, 1)
     : null;
-  const compactButton = compact && compactAction !== null ? (
-    <button
-      className={`icon-button meter-compact-button${ratio !== null && ratio >= COMPACT_RATIO ? '' : ' meter-compact-button-on-hover'}`}
-      onClick={compactAction.onCompact}
-      disabled={compactAction.blockedReason !== null}
-      title={compactAction.blockedReason ?? t('meter.compactTitle', { command: compactAction.command })}
-    >
-      {t('meter.compact')}
-    </button>
-  ) : null;
-  // El medidor recibe Tab para revelar el boton que todavia esta oculto.
-  const compactTabIndex = compactButton !== null && (ratio === null || ratio < COMPACT_RATIO) ? 0 : undefined;
+  const word = <span className="meter-label">{t('meter.label')}</span>;
+  /*
+    "Compactar" va en el lugar de la palabra (`CompactSlot`). Con el umbral
+    pasado alternan, solo si se puede compactar: un boton que aparece solo y no
+    se deja apretar molesta sin servir.
+  */
+  const label =
+    compact && compactAction !== null ? (
+      <CompactSlot
+        word={word}
+        action={compactAction}
+        offered={compactAction.blockedReason === null && ratio !== null && ratio >= COMPACT_RATIO}
+      />
+    ) : (
+      word
+    );
+  // El medidor recibe Tab (y el toque, sin mouse) para revelar el boton escondido.
+  const compactTabIndex = compact && compactAction !== null ? 0 : undefined;
 
   if (
     onConfigure !== undefined &&
@@ -149,11 +149,10 @@ export function ContextMeter({
         title={meterSetupTitle(statusLineState)}
         tabIndex={compactTabIndex}
       >
-        <span className="meter-label">{t('meter.label')}</span>
+        {label}
         <span className={`meter-bar${compact ? ' meter-bar-inline' : ''}`} />
         <span className="meter-value">{t('meter.unmeasured')}</span>
         <MeterSetupButton onClick={onConfigure} />
-        {compactButton}
       </div>
     );
   }
@@ -165,10 +164,9 @@ export function ContextMeter({
         title={t('meter.noTokensTitle')}
         tabIndex={compactTabIndex}
       >
-        <span className="meter-label">{t('meter.label')}</span>
+        {label}
         <span className={`meter-bar${compact ? ' meter-bar-inline' : ''}`} />
         <span className="meter-value">{t('meter.noTokens')}</span>
-        {compactButton}
       </div>
     );
   }
@@ -190,7 +188,7 @@ export function ContextMeter({
 
     return (
       <div className={`meter meter-idle${compact ? ' meter-compact' : ''}`} title={detail} tabIndex={compactTabIndex}>
-        <span className="meter-label">{t('meter.label')}</span>
+        {label}
         <span className={`meter-bar${compact ? ' meter-bar-inline' : ''}`} />
         <span className="meter-value">
           {t('meter.unmeasured')}
@@ -198,7 +196,6 @@ export function ContextMeter({
             <span className="meter-dim"> / {formatTokens(idleWindow)}</span>
           )}
         </span>
-        {compactButton}
       </div>
     );
   }
@@ -241,16 +238,9 @@ export function ContextMeter({
       .filter((piece): piece is string => piece !== null)
       .join(' · ');
 
-    /*
-      "Compactar" va en la fila, despues del numero, con la forma de los otros
-      botones de la fila (22-10-2026, pedido del usuario). Hasta entonces
-      colgaba debajo del medidor, sobre la esquina del hilo, y se veia fuera de
-      sitio. En la fila no empuja la conversacion: la fila no cambia de alto, y
-      lo unico que se mueve al aparecer es el medidor, hacia la izquierda.
-    */
     return (
       <div className="meter meter-compact" title={detail} tabIndex={compactTabIndex}>
-        <span className="meter-label">{t('meter.label')}</span>
+        {label}
         {ratio !== null && (
           <span className="meter-bar meter-bar-inline">
             <span
@@ -263,7 +253,6 @@ export function ContextMeter({
           {formatTokens(lastRequestTokens)}
           {window.length > 0 && <span className="meter-dim">{window}</span>}
         </span>
-        {compactButton}
       </div>
     );
   }
@@ -271,7 +260,7 @@ export function ContextMeter({
   return (
     <div className="meter">
       <div className="meter-row">
-        <span className="meter-label">{t('meter.label')}</span>
+        {word}
         <span className="meter-value">
           {formatTokens(lastRequestTokens)}
           {contextWindow !== null && (

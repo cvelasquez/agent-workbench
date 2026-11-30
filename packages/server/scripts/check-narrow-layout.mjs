@@ -60,6 +60,14 @@ import {
   threadToolsStorageKey,
   threadToolsValue,
 } from '../../web/src/thread-tools.ts';
+import {
+  NARROW_THREAD_BAR_STEPS,
+  SEARCHING_THREAD_BAR_STEPS,
+  THREAD_BAR_CUTS,
+  THREAD_BAR_STEPS,
+  fitThreadBar,
+  threadBarSteps,
+} from '../../web/src/thread-bar-fit.ts';
 import { setLocale, t } from '../../web/src/i18n/index.ts';
 
 // Los textos de la interfaz salen de `t()` (§6.23): se comparan con el español.
@@ -465,20 +473,100 @@ const json = (value) => JSON.stringify(value);
       /setCompact\(\s*nextCompactSearch\(field === null, \{/.test(measureBody));
   check('al quedarse sin lugar con algo buscado, el cuadro sigue abierto con su texto',
     /if \(compact && query\.trim\(\)\.length > 0\) setSearchOpen\(true\);/.test(view));
-  check('los cortes del medidor del plan miran si la fila lleva el cuadro o los botones (`thread-bar-busy`)',
-    /\$\{bar\.searchField \|\| bar\.toolButtons \? ' thread-bar-busy' : ''\}/.test(view));
 
   const css = readFileSync(join(WEB, 'src', 'styles.css'), 'utf8');
-  // `flex: 1 1 0` y no `auto`: con `container-type: inline-size` su ancho propio es 0.
+  // `flex: 1 1 0` y no `auto`: con su ancho propio la línea se partiría en vez de achicarse.
   check('en el teléfono, la primera línea no se parte: el contexto se achica a la derecha en vez de bajar',
-    /\n {2}\.app-narrow \.thread-meters \{[^}]*flex: 1 1 0;[^}]*min-width: 0;[^}]*justify-content: flex-end;[^}]*container-type: inline-size;/.test(css) &&
-      /@container thread-context \(max-width: \d+px\) \{\s*\.app-narrow \.thread-meters \.meter-label \{\s*display: none;/.test(css));
+    /\n {2}\.app-narrow \.thread-meters \{[^}]*flex: 1 1 0;[^}]*min-width: 0;[^}]*justify-content: flex-end;/.test(css));
   check('en el teléfono, los botones y el medidor de la semana ocupan cada uno su línea, alineados a la izquierda',
     /\n {2}\.app-narrow \.thread-tool-buttons \{[^}]*flex: 0 0 100%;[^}]*justify-content: flex-start;/.test(css) &&
       /\n {2}\.app-narrow \.thread-plan-line \{[^}]*flex: 0 0 100%;/.test(css) &&
       /\n {2}\.app-narrow \.thread-plan-line:empty \{\s*display: none;/.test(css));
   check('en el escritorio el envoltorio de los botones no es una caja: quedan como estaban',
     /\n\.thread-tool-buttons \{\s*display: contents;\s*\}/.test(css));
+}
+
+// --- 7b. La barra del hilo no se sale de su columna (30-11-2026) -----------------------
+// Cuatro anchos fijos del CSS decían qué se escondía, medidos cuando la fila tenía
+// menos botones: con "Compactar" a la vista se pintaba encima de la columna de al
+// lado. Ahora la fila se mide y prueba pasos, en orden, hasta que cabe.
+{
+  /** Qué pasos probó y con cuál se quedó, si cabe desde el paso `from` (o ninguno). */
+  const run = (steps, from) => {
+    const tried = [];
+    const kept = fitThreadBar(steps, (cuts) => {
+      tried.push(json(cuts));
+      return from !== null && tried.length > from;
+    });
+    return { tried, kept: json(kept) };
+  };
+  const steps = THREAD_BAR_STEPS;
+  const all = steps.map(json);
+  check('con lugar no suelta nada, y no prueba más', json(run(steps, 0)) === json({ tried: [all[0]], kept: '[]' }));
+  check('sin lugar prueba en orden y se queda con el primero que cabe',
+    json(run(steps, 3)) === json({ tried: all.slice(0, 4), kept: all[3] }));
+  check('si ninguno alcanza, el último, después de probarlos todos',
+    json(run(steps, null)) === json({ tried: all, kept: all[all.length - 1] }));
+
+  /** En qué orden aparece cada cosa que se suelta. */
+  const order = (list) => list.flat().filter((cut, index, flat) => flat.indexOf(cut) === index);
+  check('en la PC ceden en orden: las barritas se acortan, la otra ventana del plan, su palabra, su barra, la del contexto, los textos de CLI y Rama, el plan, los botones y el texto sin medir',
+    json(order(steps)) ===
+      json(['short-bars', 'no-extra', 'no-plan-word', 'no-plan-bar', 'no-context-bar', 'no-tool-text', 'no-plan', 'no-tools', 'short-text']));
+  check('antes de esconder una palabra con las dos ventanas o con una, las barritas se acortan',
+    json(steps[1]) === json(['short-bars']) && json(steps[2]) === json(['no-extra']) && json(steps[3]) === json(['no-extra', 'short-bars']) &&
+      steps.findIndex((cuts) => cuts.includes('no-plan-word')) === 4);
+  // Lo que se escondió no vuelve en un paso posterior: si no, un paso más angosto ocuparía más.
+  const implied = { 'no-plan': ['no-extra', 'no-plan-word', 'no-plan-bar'], 'no-tools': ['no-tool-text'] };
+  const hidden = (cuts) => new Set(cuts.filter((cut) => cut !== 'short-bars').flatMap((cut) => [cut, ...(implied[cut] ?? [])]));
+  check('lo que se esconde en un paso sigue escondido en los siguientes',
+    steps.every((cuts, index) => index === 0 || [...hidden(steps[index - 1])].every((cut) => hidden(cuts).has(cut))));
+  check('en el teléfono ceden la barra del contexto y su texto sin medir: nunca la semana ni los botones, que tienen su línea',
+    json(NARROW_THREAD_BAR_STEPS) === json([[], ['short-bars'], ['no-context-bar'], ['no-context-bar', 'short-text']]) &&
+      [true, false].every((searching) => threadBarSteps({ narrow: true, searching }) === NARROW_THREAD_BAR_STEPS) &&
+      threadBarSteps({ narrow: false, searching: false }) === THREAD_BAR_STEPS);
+  const searchSteps = threadBarSteps({ narrow: false, searching: true });
+  check('buscando en la PC, lo mismo y un paso más: si ni así alcanza, el cuadro toma el lugar de los medidores',
+    searchSteps === SEARCHING_THREAD_BAR_STEPS && json(searchSteps.slice(0, -1)) === json(steps) && json(searchSteps[searchSteps.length - 1]) === json(['no-meters', 'no-tools']));
+
+  const css = readFileSync(join(WEB, 'src', 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const named = [...new Set([...css.matchAll(/\[data-fit~='([a-z-]+)'\]/g)].map((match) => match[1]))].sort();
+  check('cada cosa que se suelta tiene su regla, y ninguna regla nombra otra',
+    json(named) === json([...THREAD_BAR_CUTS].sort()) && json(order(searchSteps).sort()) === json([...THREAD_BAR_CUTS].sort()), json(named));
+  // El contexto es lo que siempre se ve (pedido del usuario): su palabra, "Compactar" y su número no se sueltan.
+  // Buscando sí, con los dos medidores enteros, y solo ahí: el cuadro toma su lugar.
+  const fitRules = [...css.matchAll(/\n([^{}]*\[data-fit~=[^{}]*)\{([^}]*)\}/g)];
+  const hides = fitRules.filter((rule) => /display: none/.test(rule[2])).flatMap((rule) => rule[1].split(',').map((selector) => selector.trim()));
+  check('la palabra del contexto, "Compactar" y el número no se esconden nunca sin estar buscando',
+    ![...steps, ...NARROW_THREAD_BAR_STEPS].flat().includes('no-meters') && hides.length >= THREAD_BAR_CUTS.length - 2 &&
+      hides.every((selector) => !/meter-slot|meter-compact-button/.test(selector) && (!/meter-label|meter-value/.test(selector) || /\.plan-meter /.test(selector))),
+    json(hides));
+  check('lo que se acorta con puntos suspensivos es el texto de un contexto sin medir, nunca un número',
+    fitRules.filter((rule) => /short-text/.test(rule[1])).length === 2 && fitRules.filter((rule) => /short-text/.test(rule[1])).every((rule) => /\.meter-idle(?: \.meter-value)?\s*$/.test(rule[1])) &&
+      /text-overflow: ellipsis;/.test(fitRules.find((rule) => /short-text'\] \.thread-meters \.meter-idle \.meter-value/.test(rule[1]))?.[2] ?? ''));
+  check('el plan solo se suelta al lado del contexto: en el teléfono tiene su línea y no pierde la semana',
+    hides.filter((selector) => /plan-/.test(selector)).length > 0 && hides.filter((selector) => /plan-/.test(selector)).every((selector) => /\.thread-meters \.plan-/.test(selector)), json(hides));
+  check('ningún corte por un ancho fijo, y pase lo que pase la fila no pinta encima de la columna de al lado',
+    !/container-name: thread/.test(css) && !/@container[^{]*\{[^}]*\.(?:plan|meter|thread|conversation)-/.test(css) &&
+      /\n\.conversation-search \{[^}]*overflow-x: clip;/.test(css));
+  check('el cuadro que abrió la lupa no se queda sin ancho por los medidores: en la PC ceden ellos; en el teléfono, como estaba',
+    /\n\.conversation-search-field-closable \{\s*min-width: 140px;\s*\}/.test(css) &&
+      /\n {2}\.app-narrow \.conversation-search-field-closable \{\s*min-width: 0;\s*\}/.test(css) && SEARCH_FIELD_MIN_PX === 140);
+
+  const view = readFileSync(join(WEB, 'src', 'ConversationView.tsx'), 'utf8');
+  const hook = readFileSync(join(WEB, 'src', 'useThreadBarFit.ts'), 'utf8');
+  check('la vista mide su barra, y sabe cuándo se está buscando; sin los cortes viejos',
+    /useThreadBarFit\(barRef, \{ narrow, searching: bar\.searchField && bar\.searchClosable \}\);/.test(view) &&
+      /\}, \[rowRef, narrow, searching\]\);/.test(hook) && !/thread-bar-busy/.test(view + css));
+  check('se vuelve a medir al cambiar el ancho de la fila o lo que tiene adentro, pero no por su propio `data-fit`: sería un bucle',
+    /new ResizeObserver\(fit\)/.test(hook) && /sizes\?\.observe\(row\);/.test(hook) && /changes\.observe\(row, \{ subtree: true, childList: true, characterData: true \}\);/.test(hook) &&
+      !/attributes: true|attributeFilter/.test(hook));
+  check('y no toca el estado de React: la ventana en negro del 29-11 salió de medir adentro de un set',
+    !/useState|setState/.test(hook) && /row\.dataset\.fit = /.test(hook));
+  // El cuadro o la lupa se decide con la fila entera: si lo que suelta le devolviera lugar, irían y vendrían.
+  const measureBody = view.match(/const measureCompact = useCallback\(\(\) => \{([\s\S]*?)\n {2}\}, \[\]\);/)?.[1] ?? '';
+  check('la lupa se decide con la fila entera, y después vuelve lo que había soltado',
+    /const fitted = element\.dataset\.fit;\s*if \(fitted !== undefined\) element\.dataset\.fit = '';[\s\S]*getBoundingClientRect[\s\S]*if \(fitted !== undefined\) element\.dataset\.fit = fitted;\s*$/.test(measureBody));
 }
 
 // --- 8. Los botones fuera del cuadro de escritura (16-11-2026) ------------------------

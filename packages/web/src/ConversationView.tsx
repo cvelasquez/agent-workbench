@@ -93,6 +93,7 @@ import {
 import type { ThreadFontState } from './useThreadFont.js';
 import type { ThreadToolsState } from './useThreadTools.js';
 import { nextCompactSearch, threadBarLayout } from './thread-tools.js';
+import { useThreadBarFit } from './useThreadBarFit.js';
 import { effortShownIds } from './turn-effort.js';
 import { ContinueButton, ContinueIcon } from './ContinueButton.js';
 import { MoveBranchIcon } from './BranchIcon.js';
@@ -455,7 +456,7 @@ interface ConversationViewProps {
   planSetupState?: StatusLineState | null;
   /** Abre el dialogo de esa status line desde el medidor del plan. */
   onConfigurePlanLimits?: () => void;
-  /** "Compactar" al lado del medidor de contexto, o null si la CLI no tiene el comando. */
+  /** "Compactar" en el medidor de contexto, o null si la CLI no tiene el comando. */
   compactAction?: CompactAction | null;
   /**
    * Los mensajes programados de esta conversacion (hito 51, §6.39), al final del
@@ -557,6 +558,8 @@ export function ConversationView({
   const [compact, setCompact] = useState(false);
   const barRef = useRef<HTMLDivElement | null>(null);
   const bar = threadBarLayout({ narrow, compact, toolsOpen, searchOpen });
+  // Lo que la fila suelta para caber en su columna (30-11-2026, §6.37).
+  useThreadBarFit(barRef, { narrow, searching: bar.searchField && bar.searchClosable });
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const focusSearch = useRef(false);
   /*
@@ -599,6 +602,13 @@ export function ConversationView({
   const measureCompact = useCallback(() => {
     const element = barRef.current;
     if (element === null) return;
+    /*
+      Con la fila entera, sin lo que haya soltado para caber (`useThreadBarFit`):
+      si el lugar que deja lo soltado contara, el cuadro volveria, la fila dejaria
+      de caber y los dos irian y vendrian. El cuadro es lo primero que cede.
+    */
+    const fitted = element.dataset.fit;
+    if (fitted !== undefined) element.dataset.fit = '';
     const widthOf = (selector: string): number =>
       element.querySelector<HTMLElement>(selector)?.getBoundingClientRect().width ?? 0;
     const field = element.querySelector<HTMLElement>('.conversation-search-field');
@@ -617,6 +627,7 @@ export function ConversationView({
         freeWidth: widthOf('.conversation-spacer') + widthOf('.thread-search-button'),
       }),
     );
+    if (fitted !== undefined) element.dataset.fit = fitted;
   }, []);
   useLayoutEffect(() => {
     if (measuring) measureCompact();
@@ -1252,10 +1263,7 @@ export function ConversationView({
   return (
     <FileLinksContext.Provider value={fileLinks}>
     <div className="conversation-pane">
-      <div
-        ref={barRef}
-        className={`conversation-search${toolsOpen ? '' : ' thread-tools-closed'}${bar.searchField || bar.toolButtons ? ' thread-bar-busy' : ''}`}
-      >
+      <div ref={barRef} className={`conversation-search${toolsOpen ? '' : ' thread-tools-closed'}`}>
         {/*
           Plegar la barra (29-10-2026), como la cinta de opciones de un
           procesador de texto. Desde el 16-11-2026 la flecha y la lupa son dos
@@ -1348,10 +1356,10 @@ export function ConversationView({
         {/*
           Los limites del plan de la cuenta (hito 47), antes del de contexto:
           el de contexto queda en su lugar de siempre, al borde, con "Compactar"
-          despues del numero. En el escritorio el envoltorio no existe para el
-          layout. En la vista angosta (16-11-2026) lleva solo el de contexto, en
-          la primera linea; el del plan baja a su linea con la barra desplegada,
-          y se achica segun lo que mide ella (§6.37).
+          en el lugar de su palabra. En el escritorio el envoltorio no existe
+          para el layout. En la vista angosta (16-11-2026) lleva solo el de
+          contexto, en la primera linea; el del plan baja a su linea con la barra
+          desplegada. Lo que suelta la fila si no cabe, `useThreadBarFit` (§6.37).
         */}
         {(bar.context || bar.plan === 'beside-context') && (
           <div className="thread-meters">

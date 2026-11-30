@@ -7,9 +7,9 @@
  * solo se dibuja, y se redibuja solo cada medio minuto: el tiempo que falta
  * corre aunque no llegue nada nuevo, y una ventana que se reinicio desaparece.
  *
- * Cuando falta sitio lo resuelve el CSS (`@container thread-toolbar`): primero
- * se va la ventana que no es la prioritaria, despues la palabra y la barra, y
- * queda `11 % · 5d 10h`.
+ * Cuando falta sitio, la fila se mide y suelta en orden (`thread-bar-fit.ts`):
+ * las barritas se acortan, se va la ventana que no es la prioritaria, despues la
+ * palabra y la barra, y queda `11 % · 5d 10h`.
  */
 
 import { useEffect, useState } from 'react';

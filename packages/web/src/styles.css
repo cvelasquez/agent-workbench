@@ -2123,9 +2123,8 @@ kbd {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
-  /* El medidor del plan se achica segun el ancho de esta fila (hito 47, §6.37). */
-  container-type: inline-size;
-  container-name: thread-toolbar;
+  /* Lo que suelta para caber va en `data-fit`. Pase lo que pase, no pinta encima de la columna de al lado (§6.37). */
+  overflow-x: clip;
 }
 
 /*
@@ -2223,6 +2222,11 @@ kbd {
   display: flex;
   /* En una columna angosta se achica como antes, sin meterse debajo del boton de al lado. */
   overflow: hidden;
+}
+
+/* El que abrio la lupa no se queda sin ancho por los medidores: ceden ellos (`SEARCH_FIELD_MIN_PX`). */
+.conversation-search-field-closable {
+  min-width: 140px;
 }
 
 .conversation-search-icon {
@@ -3454,21 +3458,121 @@ kbd {
 }
 
 /*
-  "Compactar", en la fila, despues del numero del medidor de contexto, con la
-  ventana al 70 % o mas, o al pasar el mouse o enfocar el medidor. Es un
-  `icon-button` con la letra de "CLI": un boton mas de la fila. Hasta el 22-10-2026 colgaba debajo del
-  medidor, flotando sobre la esquina del hilo, y se veia fuera de sitio.
+  "Compactar" en el lugar de la palabra del medidor de contexto (30-11-2026,
+  pedido del usuario, §6.37). Los dos van en la misma celda, del ancho del mas
+  ancho: cambiar uno por otro no mueve nada de la fila. La palabra queda contra
+  su barra, y el aire que sobra la separa del medidor del plan.
 */
-.meter-compact-button {
-  margin-left: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
+.meter-slot {
+  display: inline-grid;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-items: end;
 }
 
-.meter-compact-button-on-hover {
-  display: none;
+.meter-slot > * {
+  grid-area: 1 / 1;
+}
+
+/* Transparente, la palabra queda igual encima del boton: el clic es del boton. */
+.meter-slot .meter-label {
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.meter-slot .meter-compact-button {
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s ease, visibility 0s linear 0.15s;
+}
+
+/* Revelado, uno apagado se ve como todo boton apagado (`button:disabled`). */
+.meter-compact-button:disabled {
+  --meter-button-shown: 0.4;
+}
+
+/*
+  Se ofrece: 70 % o mas, y se puede compactar. Sin un mouse que lo revele, o con
+  menos movimiento pedido en el sistema, el boton queda fijo en lugar de la
+  palabra.
+*/
+.meter-slot-offered .meter-label {
+  opacity: 0;
+}
+
+.meter-slot-offered .meter-compact-button {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/*
+  Con mouse alternan despacio (pedido del usuario: que no moleste). El turno lo
+  pone `CompactSlot`; aca, el fundido: uno se va antes de que entre el otro, para
+  que los dos textos no se pisen.
+*/
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .meter-slot-offered .meter-label {
+    opacity: 1;
+    transition: opacity 0.4s ease 0.4s;
+  }
+
+  .meter-slot-offered .meter-compact-button {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.4s ease, visibility 0s linear 0.4s;
+  }
+
+  .meter-slot-turn .meter-label {
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+
+  .meter-slot-turn .meter-compact-button {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 0.4s ease 0.4s, visibility 0s linear 0.4s, pointer-events 0s linear 0.6s allow-discrete;
+  }
+}
+
+/*
+  El mouse encima del medidor, o el foco (el teclado, y el toque donde no hay
+  mouse): el boton, quieto. Aparece debajo del mouse y compactar no pide
+  confirmacion, asi que el clic se acepta 0,2 s despues de aparecer: si ya se
+  veia, enseguida. Con `:hover` solo donde hay mouse: en tactil el toque que lo
+  revela seria el mismo que lo aprieta.
+*/
+@media (hover: hover) {
+  .meter-compact:hover .meter-slot .meter-label {
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  .meter-compact:hover .meter-compact-button {
+    opacity: var(--meter-button-shown, 1);
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 0.15s ease, visibility 0s, pointer-events 0s linear 0.2s allow-discrete;
+  }
+}
+
+.meter-compact:focus-within .meter-slot .meter-label {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.meter-compact:focus-within .meter-compact-button {
+  opacity: var(--meter-button-shown, 1);
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.15s ease, visibility 0s, pointer-events 0s linear 0.2s allow-discrete;
 }
 
 /*
@@ -3485,11 +3589,6 @@ kbd {
 .meter-setup-mark {
   color: var(--warning);
   font-weight: 700;
-}
-
-.meter-compact:hover > .meter-compact-button-on-hover,
-.meter-compact:focus-within > .meter-compact-button-on-hover {
-  display: inline-flex;
 }
 
 .meter-compact:focus-visible {
@@ -3525,40 +3624,41 @@ kbd {
 }
 
 /*
-  Sin sitio para todo: primero se va la ventana que no es la prioritaria (la de
-  5 horas queda, salvo que otra este al 90 %), y despues la palabra y la barra,
-  hasta `11 % · 5d 10h`. El titulo dice siempre todas.
-
-  Sin el cuadro de busqueda ni los botones (la barra plegada, 29-10-2026) la
-  fila es la flecha, la lupa y los medidores, y los cortes bajan: lo que piden
-  los medidores solos (566 y 390 px, medidos en el idioma mas largo) mas los
-  dos botones. Con el cuadro o los botones a la vista (`thread-bar-busy`)
-  valen los de la barra desplegada.
+  Sin sitio para todo, la fila suelta en orden (`THREAD_BAR_STEPS`,
+  `thread-bar-fit.ts`), y el titulo del medidor dice siempre todo. Hasta el
+  30-11-2026 eran cuatro anchos fijos, que quedaban cortos con cada boton nuevo:
+  ahora la fila se mide, y `data-fit` dice que soltar. Del plan, solo al lado
+  del contexto: en el telefono tiene su linea (§6.25).
 */
-@container thread-toolbar (max-width: 760px) {
-  .thread-bar-busy .plan-meter .plan-window-extra {
-    display: none;
-  }
+.conversation-search[data-fit~='short-bars'] .thread-meters .meter-bar-inline {
+  width: 32px;
 }
 
-@container thread-toolbar (max-width: 560px) {
-  .thread-bar-busy .plan-meter .plan-label,
-  .thread-bar-busy .plan-meter .plan-bar {
-    display: none;
-  }
+.conversation-search[data-fit~='short-bars'] .thread-meters .plan-bar {
+  width: 22px;
 }
 
-@container thread-toolbar (max-width: 640px) {
-  .conversation-search:not(.thread-bar-busy) .plan-meter .plan-window-extra {
-    display: none;
-  }
+.conversation-search[data-fit~='no-extra'] .thread-meters .plan-window-extra,
+.conversation-search[data-fit~='no-plan-word'] .thread-meters .plan-meter .meter-label,
+.conversation-search[data-fit~='no-plan-bar'] .thread-meters .plan-bar,
+.conversation-search[data-fit~='no-context-bar'] .thread-meters .meter-compact > .meter-bar,
+.conversation-search[data-fit~='no-tool-text'] .conversation-continue > span,
+.conversation-search[data-fit~='no-plan'] .thread-meters .plan-meter,
+.conversation-search[data-fit~='no-tools'] .thread-tool-buttons,
+.conversation-search[data-fit~='no-meters'] .thread-meters {
+  display: none;
 }
 
-@container thread-toolbar (max-width: 470px) {
-  .conversation-search:not(.thread-bar-busy) .plan-meter .plan-label,
-  .conversation-search:not(.thread-bar-busy) .plan-meter .plan-bar {
-    display: none;
-  }
+/* El de un contexto sin medir: un numero no se corta nunca. */
+.conversation-search[data-fit~='short-text'] .thread-meters .meter-idle {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.conversation-search[data-fit~='short-text'] .thread-meters .meter-idle .meter-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Los dos medidores juntos: en el escritorio no es una caja, la vista angosta la usa. */
@@ -7289,8 +7389,11 @@ kbd {
   .app-narrow .conversation-search {
     flex-wrap: wrap;
     row-gap: 6px;
-    /* El medidor del plan no se mide contra la fila entera: abajo, contra su linea. */
-    container-type: normal;
+  }
+
+  /* Ocupa la linea: no hay medidores al lado que le quiten el ancho. */
+  .app-narrow .conversation-search-field-closable {
+    min-width: 0;
   }
 
   .app-narrow .conversation-spacer {
@@ -7298,8 +7401,8 @@ kbd {
   }
 
   /*
-    El de contexto, a la derecha de la primera linea. No baja: si no cabe, se
-    va la palabra antes que el numero.
+    El de contexto, a la derecha de la primera linea. No baja: si no cabe, cede
+    su barrita (`NARROW_THREAD_BAR_STEPS`).
   */
   .app-narrow .thread-meters {
     display: flex;
@@ -7308,14 +7411,6 @@ kbd {
     justify-content: flex-end;
     align-items: center;
     gap: 4px;
-    container-type: inline-size;
-    container-name: thread-context;
-  }
-
-  @container thread-context (max-width: 230px) {
-    .app-narrow .thread-meters .meter-label {
-      display: none;
-    }
   }
 
   .app-narrow .thread-tool-buttons {
@@ -7340,6 +7435,9 @@ kbd {
   }
 
   .app-narrow .thread-plan-line .plan-meter {
+    /* Sin esto mide lo que sus dos ventanas y se sale de la pantalla en vez de bajar la segunda. */
+    flex: 0 1 auto;
+    min-width: 0;
     flex-wrap: wrap;
     row-gap: 4px;
   }

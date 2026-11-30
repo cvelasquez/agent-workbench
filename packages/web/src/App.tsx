@@ -1174,9 +1174,9 @@ export function App(): JSX.Element {
   );
 
   /*
-    "Compactar" al lado del medidor de contexto, con la ventana al 70 % (hito
-    47, §6.37). Es un comando de barra mas, por el mismo camino que los combos:
-    el borrador del cuadro no se toca. Apagado sin CLI abierta, y con el agente
+    "Compactar" en el medidor de contexto, en el lugar de su palabra (hito 47,
+    §6.37). Es un comando de barra mas, por el mismo camino que los combos: el
+    borrador del cuadro no se toca. Apagado sin CLI abierta, y con el agente
     trabajando o esperando: ahi el comando quedaria en la cola de la CLI, o
     caeria sobre un menu.
   */

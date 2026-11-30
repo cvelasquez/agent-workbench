@@ -15,7 +15,9 @@
  *    PowerShell, que es como lo corre la CLI en Windows (medido con la 2.1.303).
  *  - **Que se dibuja.** Las dos ventanas si caben; si cabe una, la de 5 horas,
  *    salvo que otra este al 90 %; el numero en rojo desde el 90 %; "Compactar"
- *    desde el 70 % del contexto o al pasar el mouse, con el comando de cada CLI.
+ *    en el lugar de la palabra del contexto: al pasar el mouse, y alternando con
+ *    ella desde el 70 % si se puede compactar, con el comando de cada CLI. Que
+ *    suelta la fila cuando no cabe lo mira `check-narrow-layout` (7b).
  *
  * Trabaja con `HOME`, `USERPROFILE`, `APPDATA` y las `XDG_*` en una carpeta
  * temporal propia, fijadas **antes** de importar nada: no lee ni escribe el
@@ -558,12 +560,17 @@ const limits = (fiveHour, sevenDay) => ({
   const renderMeter = (props = {}) => renderToStaticMarkup(ContextMeter({
     compact: true, source: 'token-count', instructionsFile: null, usage: measuredUsage, compactAction: action, ...props,
   }));
-  const hoverOnly = (markup) => markup.includes('meter-compact-button-on-hover');
-  check('6.12 "Compactar" queda visible desde el 70 % de la ventana, y solo con la accion de la CLI',
-    COMPACT_RATIO === 0.7 && hoverOnly(renderMeter({ usage: { ...measuredUsage, lastRequestTokens: 699999 } })) &&
-    !hoverOnly(renderMeter({ usage: { ...measuredUsage, lastRequestTokens: 700000 } })) &&
-    !renderMeter({ compactAction: null }).includes('meter-compact-button') &&
-    !renderMeter({ compact: false }).includes('meter-compact-button'));
+  // 30-11-2026: el boton va en el lugar de la palabra "Contexto". Desde el umbral, y si se puede compactar, se ofrece.
+  const offered = (markup) => markup.includes('meter-slot-offered');
+  check('6.12 "Compactar" se ofrece desde el 70 % de la ventana, y solo con la accion de la CLI',
+    COMPACT_RATIO === 0.7 && !offered(renderMeter({ usage: { ...measuredUsage, lastRequestTokens: 699999 } })) &&
+    offered(renderMeter({ usage: { ...measuredUsage, lastRequestTokens: 700000 } })) &&
+    !offered(renderMeter({ usage: { ...measuredUsage, contextWindow: null } })) &&
+    !/meter-slot|meter-compact-button/.test(renderMeter({ compactAction: null })) &&
+    !/meter-slot|meter-compact-button/.test(renderMeter({ compact: false })));
+  check('6.12 mientras no se puede compactar no se ofrece: la palabra se queda, y el boton apagado espera al mouse',
+    !offered(renderMeter({ compactAction: { ...action, blockedReason: 'Espera al agente.' } })) &&
+    renderMeter({ compactAction: { ...action, blockedReason: 'Espera al agente.' } }).includes('class="icon-button meter-compact-button" disabled=""'));
 
   // Despues de compactar, sin medir hasta la respuesta siguiente: el boton sigue disponible al pasar el mouse.
   const ui = await import('../../web/src/agent-ui.ts');
@@ -589,27 +596,8 @@ const limits = (fiveHour, sevenDay) => ({
     /activeActivity === 'busy' \|\| activeActivity === 'waiting'/.test(appSource) &&
     /onCompact: \(\) => sendCommand\(activeCompactCommand\)/.test(appSource));
 
-  // El CSS: la fila es el contenedor, y lo que se esconde al achicarse.
+  // El CSS de la fila. Que se esconde al achicarse lo decide la medida (`thread-bar-fit.ts`, `check-narrow-layout` 7b).
   const css = await readFile(path.join(WEB_SRC, 'styles.css'), 'utf8');
-  check('6.13 la fila del buscador es el contenedor del medidor del plan',
-    /\.conversation-search \{[^}]*container-type: inline-size;[^}]*container-name: thread-toolbar;/.test(css));
-  const toolbarCut = (selector, what) =>
-    Number(css.match(new RegExp(`@container thread-toolbar \\(max-width: (\\d+)px\\) \\{\\s*${selector} \\.plan-meter \\.${what}[ ,]`))?.[1] ?? NaN);
-  // Desde el 16-11-2026 lo que cuenta es si la fila lleva el cuadro de busqueda o los botones (`thread-bar-busy`).
-  const OPEN = '\\.thread-bar-busy';
-  const CLOSED = '\\.conversation-search:not\\(\\.thread-bar-busy\\)';
-  const cuts = {
-    openExtra: toolbarCut(OPEN, 'plan-window-extra'), openLabel: toolbarCut(OPEN, 'plan-label'),
-    closedExtra: toolbarCut(CLOSED, 'plan-window-extra'), closedLabel: toolbarCut(CLOSED, 'plan-label'),
-  };
-  check('6.13 sin sitio se va primero la ventana que no es la prioritaria, y despues la palabra y la barra',
-    cuts.openExtra === 760 && cuts.openLabel === 560 && cuts.closedExtra > cuts.closedLabel, JSON.stringify(cuts));
-  // Plegada (29-10-2026, §6.22.1) la fila es la flecha, la lupa (16-11-2026) y
-  // los medidores: los cortes bajan, pero no por debajo de lo que piden los
-  // medidores solos (566 y 390, en el idioma mas largo) mas los dos botones.
-  check('6.13 con la barra plegada los cortes bajan, sin llegar a lo que piden los medidores solos',
-    cuts.closedExtra < cuts.openExtra && cuts.closedLabel < cuts.openLabel && cuts.closedExtra >= 566 + 60 && cuts.closedLabel >= 390 + 60,
-    JSON.stringify(cuts));
   // En el telefono el del plan baja a su linea: contra la fila entera quedaba en
   // su forma corta con la linea casi vacia (19-10-2026). Desde el 16-11-2026 esa
   // linea es solo suya, y aparece con la barra desplegada.
@@ -617,22 +605,20 @@ const limits = (fiveHour, sevenDay) => ({
   check('6.14 en el escritorio los dos medidores van juntos en un envoltorio que no es una caja',
     /<div className="thread-meters">\s*\{bar\.plan === 'beside-context' && <PlanMeter[\s\S]*?<ContextMeter[\s\S]*?\/>\s*\)\}\s*<\/div>/.test(conversationSource) &&
     /\.thread-meters \{\s*display: contents;\s*\}/.test(css));
-  check('6.14 en la vista angosta el del plan va en su propia linea, entera, y la fila deja de ser contenedor',
-    /\.app-narrow \.conversation-search \{[^}]*container-type: normal;/.test(css) &&
+  check('6.14 en la vista angosta el del plan va en su propia linea, entera',
     /<div className="thread-plan-line">\s*<PlanMeter/.test(conversationSource) &&
     /\.app-narrow \.thread-plan-line \{[^}]*flex: 0 0 100%;/.test(css));
   // 16-11-2026, al probarlo en su telefono: la linea es solo del plan, y la semana
   // tiene que verse como en la PC. Nada la esconde; si las dos no caben, la segunda baja.
   check('6.14 en el telefono se ven las dos ventanas: ninguna regla esconde la segunda, y si no caben, baja de linea',
-    /\.app-narrow \.thread-plan-line \.plan-meter \{[^}]*flex-wrap: wrap;/.test(css) &&
+    /\.app-narrow \.thread-plan-line \.plan-meter \{[^}]*flex: 0 1 auto;\s*min-width: 0;\s*flex-wrap: wrap;/.test(css) &&
       !/\.app-narrow[^{}]*\.plan-window-extra/.test(css) && !/@container thread-plan-line/.test(css));
   check('6.13 el numero en rojo', /\.plan-danger \{[^}]*color: var\(--danger\);/.test(css));
-  // Hasta el 22-10-2026 "Compactar" colgaba debajo del medidor, sobre el hilo, y se
-  // veia fuera de sitio: ahora es un boton mas de la fila, despues del numero.
-  check('6.13 "Compactar" va en la fila, despues del numero, con la forma de los botones de al lado, y no flota',
-    renderMeter().indexOf('<button class="icon-button meter-compact-button"') > renderMeter().indexOf('class="meter-value"') &&
-    /\.meter-compact-button \{/.test(css) && !/\.meter-compact-button \{[^}]*position:/.test(css) && !/meter-anchor/.test(css + meterSource));
-  const hoverStates = [
+  // Hasta el 22-10-2026 "Compactar" colgaba debajo del medidor, sobre el hilo; hasta el
+  // 30-11-2026 iba despues del numero, y en una columna angosta se pintaba encima de la
+  // de al lado. Ahora comparte el lugar de la palabra: no suma ancho y nada se mueve.
+  const compactStates = [
+    { usage: measuredUsage },
     { usage: { ...measuredUsage, lastRequestTokens: 10000 } },
     { usage: { ...measuredUsage, contextWindow: null } },
     { usage: shared.EMPTY_CONTEXT_USAGE },
@@ -640,13 +626,96 @@ const limits = (fiveHour, sevenDay) => ({
     { source: null },
     { source: null, statusLineState: 'missing', onConfigure() {} },
   ];
-  check('6.16 sin el umbral, "Compactar" se puede revelar con mouse o teclado en todos los estados del medidor',
-    /\.meter-compact-button-on-hover \{\s*display: none;/.test(css) &&
-    /\.meter-compact:hover > \.meter-compact-button-on-hover,\s*\.meter-compact:focus-within > \.meter-compact-button-on-hover \{\s*display: inline-flex;/.test(css) &&
-    hoverStates.every((props) => {
+  const SLOT = /<span class="meter-slot(?: meter-slot-offered)?"><span class="meter-label">[^<]+<\/span><button class="icon-button meter-compact-button"[^>]*>[^<]+<\/button><\/span>/g;
+  check('6.13 "Compactar" va en el lugar de la palabra, en todos los estados del medidor, y no flota',
+    compactStates.every((props) => {
       const markup = renderMeter(props);
-      return hoverOnly(markup) && markup.includes('tabindex="0"');
+      return (markup.match(SLOT) ?? []).length === 1 && (markup.match(/meter-compact-button/g) ?? []).length === 1 &&
+        (markup.match(/meter-label/g) ?? []).length === 1 && markup.indexOf('meter-slot') < markup.indexOf('meter-value');
+    }) &&
+    !/\.meter-compact-button \{[^}]*position:/.test(css) && !/meter-anchor|meter-compact-button-on-hover/.test(css + meterSource));
+  check('6.13 solo en la version de una linea: la apilada lleva su palabra y nada mas, en todos sus estados',
+    compactStates.every((props) => {
+      const markup = renderMeter({ ...props, compact: false });
+      return !/meter-slot|meter-compact-button|tabindex/.test(markup) && (markup.match(/meter-label/g) ?? []).length === 1;
     }));
+  check('6.13 la palabra y el boton ocupan la misma celda, del ancho del mas ancho: cambiar uno por otro no mueve la fila',
+    /\n\.meter-slot \{[^}]*display: inline-grid;/.test(css) && /\n\.meter-slot > \* \{\s*grid-area: 1 \/ 1;\s*\}/.test(css));
+
+  /** El cuerpo de un bloque `@media` o `@keyframes`, por conteo de llaves. */
+  const blockOf = (head) => {
+    const at = css.indexOf(`${head} {`);
+    if (at === -1 || css.indexOf(`${head} {`, at + 1) !== -1) return '';
+    let depth = 0;
+    for (let i = css.indexOf('{', at); i < css.length; i++) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}' && --depth === 0) return css.slice(css.indexOf('{', at) + 1, i);
+    }
+    return '';
+  };
+  const ruleIn = (body, selector) => body.match(new RegExp(`(?:^|[\\r\\n}])\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+  const hoverBlock = blockOf('@media (hover: hover)');
+  // El fundido propio de la palabra: con el del turno tardaria, y se veria encima del boton.
+  const revealed = (body, how) =>
+    /opacity: 0;\s*transition: opacity 0\.15s ease;/.test(ruleIn(body, `.meter-compact:${how} .meter-slot .meter-label`)) &&
+    /visibility: visible;/.test(ruleIn(body, `.meter-compact:${how} .meter-compact-button`));
+  const hiddenButton = ruleIn(css, '.meter-slot .meter-compact-button');
+  check('6.16 "Compactar" se revela con mouse o teclado en todos los estados del medidor, en lugar de la palabra',
+    /opacity: 0;/.test(hiddenButton) && /visibility: hidden;/.test(hiddenButton) &&
+    revealed(hoverBlock, 'hover') && revealed(css, 'focus-within') &&
+    compactStates.every((props) => renderMeter(props).includes('tabindex="0"')));
+  // El boton aparece debajo del mouse y compactar no pide confirmacion: no acepta el clic que ya venia.
+  // En tactil no hay mouse: ahi el toque que lo revela tampoco puede compactar (`:hover` no vale).
+  const lateClick = (rule) => /pointer-events: auto;/.test(rule) && /transition:[^;]*pointer-events 0s linear 0\.2s allow-discrete;/.test(rule);
+  check('6.16 el clic se acepta 0,2 s despues de aparecer, cae en el boton y no en la palabra, y sin mouse `:hover` no lo revela',
+    lateClick(ruleIn(hoverBlock, '.meter-compact:hover .meter-compact-button')) &&
+    lateClick(ruleIn(css, '.meter-compact:focus-within .meter-compact-button')) &&
+    /pointer-events: none;/.test(hiddenButton) && /pointer-events: none;/.test(ruleIn(css, '.meter-slot .meter-label')) &&
+    !/\.meter-compact:hover/.test(css.replace(hoverBlock, '')));
+  check('6.16 apagado se ve como todo boton apagado, tambien revelado',
+    /--meter-button-shown: 0\.4;/.test(ruleIn(css, '.meter-compact-button:disabled')) && /opacity: 0\.4;/.test(ruleIn(css, 'button:disabled')) &&
+    /opacity: var\(--meter-button-shown, 1\);/.test(ruleIn(hoverBlock, '.meter-compact:hover .meter-compact-button')) &&
+    /opacity: var\(--meter-button-shown, 1\);/.test(ruleIn(css, '.meter-compact:focus-within .meter-compact-button')));
+
+  // Alternan (30-11-2026, pedido del usuario: lento y que no moleste), solo con mouse y sin
+  // pedir menos movimiento. Sin eso (el telefono, o las animaciones apagadas) el boton queda fijo.
+  const alternatingHead = '@media (hover: hover) and (prefers-reduced-motion: no-preference)';
+  const alternating = blockOf(alternatingHead);
+  const turns = {
+    word: { label: ruleIn(alternating, '.meter-slot-offered .meter-label'), button: ruleIn(alternating, '.meter-slot-offered .meter-compact-button') },
+    button: { label: ruleIn(alternating, '.meter-slot-turn .meter-label'), button: ruleIn(alternating, '.meter-slot-turn .meter-compact-button') },
+  };
+  const opacityOf = (rule) => Number(rule.match(/(?:^|\s)opacity: ([\d.]+);/)?.[1] ?? NaN);
+  /** Lo que tarda y lo que espera una propiedad en la `transition` de una regla, en segundos. */
+  const timing = (rule, property) => {
+    const piece = (rule.match(/transition: ([^;]*);/)?.[1] ?? '').split(',').map((part) => part.trim()).find((part) => part.startsWith(`${property} `)) ?? '';
+    const times = [...piece.matchAll(/([\d.]+)s\b/g)].map((match) => Number(match[1]));
+    return { duration: times[0] ?? NaN, delay: times[1] ?? 0 };
+  };
+  check('6.18 en cada turno se ve uno solo, y el que entra espera a que el otro se haya ido, con un fundido suave',
+    opacityOf(turns.word.label) === 1 && opacityOf(turns.word.button) === 0 && opacityOf(turns.button.label) === 0 && opacityOf(turns.button.button) === 1 &&
+    timing(turns.word.label, 'opacity').delay >= timing(turns.word.button, 'opacity').duration &&
+    timing(turns.button.button, 'opacity').delay >= timing(turns.button.label, 'opacity').duration &&
+    Object.values(turns).every((turn) => timing(turn.label, 'opacity').duration >= 0.3 && timing(turn.button, 'opacity').duration >= 0.3));
+  // El clic que llega con el boton ya a la vista no espera: la espera sale de este `pointer-events`.
+  check('6.18 el boton no existe para el clic en el turno de la palabra, y en el suyo lo acepta 0,2 s despues de empezar a verse',
+    /visibility: hidden;\s*pointer-events: none;/.test(turns.word.button) && timing(turns.word.button, 'visibility').delay === timing(turns.word.button, 'opacity').duration &&
+    /visibility: visible;\s*pointer-events: auto;/.test(turns.button.button) && timing(turns.button.button, 'visibility').delay === timing(turns.button.button, 'opacity').delay &&
+    Math.abs(timing(turns.button.button, 'pointer-events').delay - timing(turns.button.button, 'opacity').delay - 0.2) < 1e-9 && /pointer-events 0s linear [\d.]+s allow-discrete/.test(turns.button.button));
+  check('6.18 sin mouse, o con menos movimiento, el boton queda fijo en lugar de la palabra',
+    opacityOf(ruleIn(css, '.meter-slot-offered .meter-label')) === 0 && opacityOf(ruleIn(css, '.meter-slot-offered .meter-compact-button')) === 1 &&
+    /visibility: visible;\s*pointer-events: auto;/.test(ruleIn(css, '.meter-slot-offered .meter-compact-button')) &&
+    css.indexOf('.meter-slot-offered .meter-label') < css.indexOf(alternatingHead) && !css.replace(alternating, '').includes('meter-slot-turn'));
+  // El turno lo lleva un temporizador: una animacion infinita gasta sin parar, y con ella en
+  // curso el navegador no aplica la espera del clic (medido el 30-11-2026: compactaba).
+  const { COMPACT_TURN_MS } = await tsImport('../../web/src/CompactSlot.tsx', { parentURL: import.meta.url, tsconfig: path.join(WEB_SRC, '../tsconfig.json') });
+  const slotSource = await readFile(path.join(WEB_SRC, 'CompactSlot.tsx'), 'utf8');
+  check('6.18 despacio: 5 s cada uno, con un temporizador que existe solo mientras se ofrece, sin animaciones infinitas',
+    COMPACT_TURN_MS === 5000 && /if \(!offered\) return;\s*const timer = window\.setInterval\(\(\) => setButtonTurn\(\(current\) => !current\), COMPACT_TURN_MS\);\s*return \(\) => window\.clearInterval\(timer\);\s*\}, \[offered\]\);/.test(slotSource) &&
+    !/@keyframes meter/.test(css) && !/animation/.test(alternating + hoverBlock + hiddenButton));
+  check('6.18 empieza por la palabra, y el turno del boton solo vale mientras se ofrece',
+    /useState\(false\);[\s\S]*useEffect\(\(\) => \{\s*setButtonTurn\(false\);/.test(slotSource) && /offered && buttonTurn \? ' meter-slot-turn' : ''/.test(slotSource) &&
+    !compactStates.some((props) => renderMeter(props).includes('meter-slot-turn')));
   // 21-11-2026: "Configurar" es un boton de la fila con los colores de siempre; solo el "!" va en el color de aviso.
   const setupMarkup = renderMeter({ source: null, statusLineState: 'missing', onConfigure() {} });
   check('6.17 "Configurar" sin status line: un boton de la fila con el "!" de aviso, no texto suelto',
