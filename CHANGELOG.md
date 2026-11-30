@@ -3,6 +3,43 @@
 All notable changes to Agent Workbench. Versions follow
 [semantic versioning](https://semver.org).
 
+## 1.2.0 - 2026-11-30
+
+### Added
+
+- **Notes travel with the backup.** **Include the notes** copies this PC's notes,
+  with their images and files, to the backup folder, and another PC that shares
+  it offers to **Import** them at the top of its **Notes** tab. Importing only
+  adds: nothing is overwritten, and a note you closed doesn't come back. It's on
+  by default: **if your backup is already on, your notes start being copied when
+  you update.** To leave them out, uncheck it in the backup dialog.
+- **Choose the effort Claude Code opens with.** **Effort when opening Claude
+  Code**, in Settings, starts every tab that opens or wakes up at the level you
+  pick, including Max, which the CLI doesn't let you save as its default. The
+  CLI's own settings aren't touched, and nothing changes until you pick one.
+  Needs Claude Code 2.1.332 or later.
+
+### Changed
+
+- **The + for a new tab asks which branch.** In a project with separate
+  branches, **+**, **Alt+T** and **New tab** on a phone show a menu with the main
+  folder first, then the tab's own branch and the others, so a session doesn't
+  open in the wrong one. In any other project they open right away, as before.
+- Shared memory asks agents to write paths inside the home folder as `~` or
+  `%USERPROFILE%`, without the user name, so notes work on another PC. Projects
+  that already have it show an outdated block in **Memory**, where **Update the
+  bridge** replaces it.
+- The guide to moving to another PC covers separate branches, dependencies,
+  credentials and your notes, and the READMEs say what a paired device can't do
+  and what the backup does with the notes, in all nine languages.
+- The Chinese interface and README call the AI agent 智能体.
+- The privacy policy names files among what the Android app shares, as it does
+  since 1.0.0.
+
+### Fixed
+
+- Dragging the divider of the right column no longer leaves the window blank.
+
 ## 1.1.2 - 2026-11-23
 
 ### Changed
