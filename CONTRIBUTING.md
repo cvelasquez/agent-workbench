@@ -24,10 +24,11 @@ reason.
 ## The four non-negotiable rules
 
 1. **The app doesn't touch any CLI's credentials.** `~/.claude/.credentials.json`
-   isn't read, copied or forwarded, nor are the credentials of Codex, OpenCode
-   or Antigravity, nor any token: the list of what is never opened, per CLI, is
-   in `ARCHITECTURE.md`, section 4. There's no login in the interface. No authentication
-   variables are injected into the environment of the processes it launches.
+   isn't read, copied or forwarded, nor are the credentials of Codex, OpenCode,
+   Antigravity or Pi, nor any token: the list of what is never opened, per CLI,
+   is in `ARCHITECTURE.md`, section 4. There's no login in the interface. No
+   authentication variables are injected into the environment of the processes it
+   launches.
 
 2. **The CLI binaries are used unmodified and unbundled.** They're looked up in
    the `PATH`. They aren't included in the repository, aren't downloaded, and
@@ -41,13 +42,13 @@ reason.
    the logo, nor any feature carries the name of a CLI or its maker. In the
    code, neutral identifiers (`agentCli`, `cliBinary`, `sessionIndex`). The
    README may say in plain text that it works with the Claude Code, Codex,
-   OpenCode and Antigravity CLIs: that's compatibility, not endorsement.
+   OpenCode, Antigravity and Pi CLIs: that's compatibility, not endorsement.
 
    By the same logic, a CLI's name may appear in the code in two places, as
    compatibility data: its adapter id (`AGENT_IDS` in
    `packages/shared/src/agents.ts`) and that adapter's folder
    (`packages/server/src/agents/claude-code/`, `codex/`, `opencode/`,
-   `antigravity/`), where identifiers do name it
+   `antigravity/`, `pi/`), where identifiers do name it
    (`createClaudeCodeAdapter`). Outside those folders it's named by the
    adapter registry and by two modules that work with the files of specific
    CLIs: the shared memory (`memory-bridge.ts`, which knows Claude Code's slug
@@ -74,8 +75,9 @@ before anything else.
   the line below it, it's redundant. If it documents a pitfall, it's worth its
   weight in gold.
 - **No unnecessary dependencies.** Each new package is justified in one line in
-  the pull request. Today the full list is: express, ws, node-pty and chokidar
-  on the server; react, xterm and highlight.js in the interface.
+  the pull request. Today the full list is: express, ws, node-pty, chokidar,
+  fzstd and @xterm/headless on the server; react, xterm, highlight.js and
+  qrcode-generator in the interface.
 - Small commits with descriptive messages. One branch per topic, started from
   `develop`, and the pull request against `develop`: `main` is the version
   that's on npm.
@@ -120,7 +122,7 @@ responding:
 
 `pnpm demo` starts the app with made-up projects and conversations, without
 touching your history or your configuration: a fake home with made-up histories
-for all four CLIs, the four simulated CLIs first in the `PATH` —the demo won't
+for all five CLIs, the five simulated CLIs first in the `PATH` —the demo won't
 start if it finds a real one— and, on Windows, a `W:` drive mounted with
 `subst` so no path contains your user name. It's useful for working on the
 interface with stable data and for showing it without exposing anything of your
@@ -184,9 +186,9 @@ Three rules on top of the ones above:
 - **The app's texts go in the nine languages**, in
   `app/src/main/res/values*/strings.xml`, English first, like the
   interface's.
-- **The web and the app know each other through three things**: the
-  `AgentWorkbenchAndroid/` user-agent token, `window.agentWorkbenchBack()` and
-  the `agentworkbench://settings` link
+- **The web and the app know each other through four things**: the
+  `AgentWorkbenchAndroid/` user-agent token, `window.agentWorkbenchBack()`, the
+  `agentworkbench://` links and the address of a note's attachment
   ([`ARCHITECTURE.md`](ARCHITECTURE.md#7-the-android-app)). A change to one
   side needs the other.
 

@@ -2,7 +2,7 @@
 
 This policy covers Agent Workbench: the app you run on your computer (the npm
 package) and its Android app, published on Google Play by Axialab. Effective
-2026-10-27.
+2026-11-30.
 
 **Agent Workbench collects nothing.** There are no accounts, no analytics, no
 ads, no crash reports and no third-party SDKs. Neither the app nor its
@@ -18,9 +18,11 @@ maintainers receive any data from you.
   served by your computer, and what you type in it goes to your computer. A
   link to another site opens in your browser, not in the app.
 - **When you share something with the Android app** from another app, only
-  what you share (images and text) is sent, to a note on your computer. The
-  phone keeps no copy: if your computer doesn't answer, nothing is kept for
+  what you share (files, images and text) is sent, to a note on your computer.
+  The phone keeps no copy: if your computer doesn't answer, nothing is kept for
   later.
+- **When you download a note's attachment** with the Android app, it comes from
+  your computer and is saved only where you choose.
 
 ## What the Android app keeps on the phone
 
@@ -54,7 +56,8 @@ none of this is copied off the phone.
 It asks for nothing else: no location, contacts, microphone, phone or storage.
 When you attach a file in the interface, Android's own file picker opens, and
 only the file you pick is sent, to your computer. Sharing with the app needs no
-permission either: Android lets it read only what you share.
+permission either: Android lets it read only what you share. Nor does
+downloading a note's attachment: Android's own dialog asks where to save it.
 
 ## Children
 

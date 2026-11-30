@@ -49,7 +49,7 @@ Das Terminal bleibt das Terminal: Alles, was Sie tippen, geht direkt an die CLI.
 | **Unterhaltung** | Die Nachrichten als Karten, live, mit eingeklappten Tool-Aufrufen. Ältere Nachrichten werden beim Hochscrollen geladen. Sie können suchen, jede Nachricht und jeden Codeblock kopieren und zu Ihrer vorherigen Nachricht (↑) oder ans Ende (↓) springen. Eine Zeile unten zeigt, wann Ihre Nachricht bei der CLI angekommen ist und ob der Agent noch arbeitet. Je nach CLI können Sie die Fragen des Agenten direkt dort beantworten. Eine Datei des Projekts, die der Agent nennt, öffnet sich mit einem Klick im Tab „Dateien“, ein Ordner im Dateiexplorer des Systems. Mit Claude Code kommt eine Nachricht, die Sie anhalten, bevor der Agent beginnt, zum Korrigieren ins Eingabefeld zurück, und **↩** an einer Nachricht geht zurück vor sie: die Unterhaltung und, wenn Sie wollen, der Code. Eine Nachricht, die Sie senden, während der Agent arbeitet, wartet am Ende als eingereiht; je nach CLI lässt **Senden jetzt erzwingen** den Agenten sie sofort lesen, und **Bearbeiten** (oder ↑ im leeren Feld) holt sie zum Korrigieren ins Eingabefeld zurück. |
 | **Eingabefeld** | Platz zum Schreiben, zum Einfügen von Bildern und zum Anhängen von Dateien; langer eingefügter Text wird zu einem übersichtlichen Chip. Was Sie gerade tippen, übersteht das Schließen der App und erscheint live in jedem offenen Fenster. Umschalt+Eingabe setzt eine nummerierte Liste oder eine Aufzählung fort. Native Sprachfunktionen bieten Diktieren mit Claude Code, Live-Gespräche mit Codex und beides mit Antigravity CLI, abhängig von der installierten CLI-Version. Diktierter Text kommt zum Prüfen und Senden ins Eingabefeld zurück. Die Uhr schickt das Geschriebene von selbst an dem Tag und zu der Uhrzeit, die Sie wählen, in dieselbe Unterhaltung; einschalten lässt sie sich in den Einstellungen (Antigravity CLI braucht dafür seine Statuszeile). |
 | **Kontextanzeige** | Wie viel vom Kontextfenster des Modells die Unterhaltung belegt. Tokens, nie Geld. Bewegen Sie den Mauszeiger auf die Anzeige oder fokussieren Sie sie, um **Kompaktieren** einzublenden; ab 70 % bleibt die Schaltfläche sichtbar. Sie bittet die CLI, die Unterhaltung zu kompaktieren. Daneben steht bei Claude Code, Codex und Antigravity CLI, wie viel Sie von den Nutzungslimits Ihres Plans verbraucht haben und wann sie zurückgesetzt werden. |
-| **Änderungen** | Der Branch, die geänderten Dateien und ihr Diff. **Orchestriert Agenten parallel**: Öffnen Sie das Projekt in einem neuen Branch, in einem eigenen Ordner, und mehrere Agenten arbeiten gleichzeitig, ohne sich gegenseitig die Änderungen zu überschreiben. Auch eine laufende Unterhaltung lässt sich mit ihrem ganzen Kontext in einen neuen Branch verschieben (mit Claude Code, Codex und OpenCode). „Änderungen“ zeigt jeden Branch: was noch nicht committet ist, wie viele Commits er hat und ob er schon integriert ist. Eine andere CLI prüft einen Branch, ohne ihn zu ändern, und Sie integrieren ihn mit einem Klick in main. |
+| **Änderungen** | Der Branch, die geänderten Dateien und ihr Diff. **Orchestriert Agenten parallel**: Öffnen Sie das Projekt in einem neuen Branch, in einem eigenen Ordner, und mehrere Agenten arbeiten gleichzeitig, ohne sich gegenseitig die Änderungen zu überschreiben. Hat ein Projekt eigene Branches, fragt das `+` für einen neuen Tab, in welchem er sich öffnen soll, mit dem Hauptordner an erster Stelle. Auch eine laufende Unterhaltung lässt sich mit ihrem ganzen Kontext in einen neuen Branch verschieben (mit Claude Code, Codex und OpenCode). „Änderungen“ zeigt jeden Branch: was noch nicht committet ist, wie viele Commits er hat und ob er schon integriert ist. Eine andere CLI prüft einen Branch, ohne ihn zu ändern, und Sie integrieren ihn mit einem Klick in main. |
 | **Dateien** | Der Dateibaum des Projekts, mit Suche und einer Vorschau mit Syntaxhervorhebung. Öffnen Sie mehrere Dateien gleichzeitig, jede in ihrem eigenen Tab; Markdown-Dateien öffnen sich formatiert. Ein Klick fügt den Pfad einer Datei in Ihre Nachricht ein. Bearbeiten Sie eine Textdatei, etwa eine `.env`, und speichern Sie sie direkt dort: Hat der Agent sie inzwischen geändert, wird nichts überschrieben, und Sie übernehmen Ihre Änderungen in die neue Version. |
 | **Pläne** | Die Pläne und `.md`-Dokumente, die die Unterhaltung geschrieben hat, formatiert dargestellt. Ein Klick fügt den Pfad eines Dokuments in Ihre Nachricht ein. |
 | **Notizen** | Ein Notizblock im letzten Tab des Seitenbereichs, mit Bildern und Dateianhängen, die Sie herunterladen können. Umschalt+Eingabe setzt eine nummerierte Liste oder eine Aufzählung fort. **Ins Eingabefeld** übernimmt die Notiz samt Anhängen in das Eingabefeld, um sie an die aktuelle Unterhaltung zu senden; mit Claude Code schickt ein Klick sie an eine neue. |
@@ -57,7 +57,7 @@ Das Terminal bleibt das Terminal: Alles, was Sie tippen, geht direkt an die CLI.
 | **Fortsetzen mit…** | Mit mehr als einer CLI setzen Sie eine Unterhaltung mit einer anderen CLI im selben Ordner fort. Der neue Agent startet mit einem Transkript der letzten Runden und Anweisungen, um abgeschlossene Arbeit, referenzierte Pläne und ausstehende Freigaben zu bewahren. Die Fortsetzung bleibt im Eingabefeld bearbeitbar, damit Sie vor dem Senden Anweisungen ergänzen und das Modell wählen können. Unterhaltungen, die nur noch in der Sicherung liegen oder zu einem verschobenen Projekt gehören, lassen sich auch mit derselben CLI in einer neuen Sitzung fortsetzen. |
 | **Benachrichtigungen** | Ein Ton und auf Wunsch Systembenachrichtigungen, wenn ein Agent fertig ist oder auf Sie wartet. |
 | **Vorleser** | Der Lautsprecher in der Leiste der Unterhaltung liest vor, was der Agent dieses Tabs schreibt und fragt, und meldet je nach CLI, wenn er auf Sie wartet, damit Sie ihm folgen können, während Sie etwas anderes ansehen. Immer nur ein Tab; Werkzeuge und Code werden übersprungen. Stimme und Tempo wählen Sie in den Einstellungen. Es werden nur Stimmen verwendet, die auf Ihrem Computer installiert sind, der Text verlässt ihn also nicht. In der Android-App nicht verfügbar. |
-| **Einstellungen** | ⚙ in der Kopfzeile: die Sprache, das Design des Terminals, welche Bereiche angezeigt werden, welche Konsole sich öffnet, welche CLIs die App verwendet, ob sich Nachrichten planen lassen, und die Stimme des Vorlesers. |
+| **Einstellungen** | ⚙ in der Kopfzeile: die Sprache, das Design des Terminals, welche Bereiche angezeigt werden, welche Konsole sich öffnet, welche CLIs die App verwendet, der Aufwand beim Öffnen von Claude Code (ab 2.1.332), ob sich Nachrichten planen lassen, und die Stimme des Vorlesers. |
 | **Neun Sprachen** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français und Deutsch. Die App folgt der Sprache Ihres Browsers. |
 | **Design** | Hell, dunkel oder wie das System. Das Terminal bleibt standardmäßig dunkel, damit die Farben der CLIs lesbar bleiben. |
 
@@ -183,7 +183,7 @@ Für den täglichen Gebrauch ist die globale Installation besser.
 
 | Tasten | Aktion |
 |---|---|
-| `Alt+T` | Neuer Tab |
+| `Alt+T` | Neuer Tab (bei eigenen Branches wird gefragt, in welchem) |
 | `Alt+W` | Tab schließen |
 | `Alt+←` / `Alt+→` (oder `Alt+PgUp` / `Alt+PgDn`) | Vorheriger / nächster Tab |
 | `Alt+P` | Rechtes Panel ein- oder ausblenden |
@@ -227,7 +227,7 @@ Die Historie gehört der jeweiligen CLI, und die CLI kann ihr Format ändern, si
 kürzen oder deinstalliert werden. Die Sicherung bewahrt eine Kopie Ihrer
 Unterhaltungen – Nachrichten, Tool-Aufrufe und -Ergebnisse, Bilder und das
 Gedächtnis jedes Projekts – in einem Ordner Ihrer Wahl auf, in Dateien, die Sie
-auch ohne die App lesen können.
+auch ohne die App lesen können. Die Sicherung kann auch Ihre Notizen enthalten.
 
 **Standardmäßig ist sie ausgeschaltet.** Sie öffnen sie über die Schaltfläche der
 Sicherung oben in der Projektliste oder über ⚙ Einstellungen, und
@@ -235,7 +235,7 @@ Sicherung oben in der Projektliste oder über ⚙ Einstellungen, und
 enthält, etwa die eines anderen PCs über einen Sync-Dienst, schaltet sie sich
 von selbst ein. Ab dann kopiert sie alles in der Seitenleiste, was
 nicht archiviert ist, und kopiert eine Unterhaltung erneut, eine Minute nachdem
-sie sich nicht mehr ändert. Aus diesem Ordner löscht sie nie etwas.
+sie sich nicht mehr ändert. Aus diesem Ordner löscht sie nie eine Datei.
 
 Bei eingeschalteter Sicherung:
 
@@ -247,7 +247,9 @@ Bei eingeschalteter Sicherung:
   CLI.
 - Auch Ihre Notizen werden kopiert (**Notizen einschließen**, standardmäßig
   an), und ein anderer PC mit derselben Sicherung bietet oben in seinem Tab
-  **Notizen** an, sie zu **Importieren**.
+  **Notizen** an, sie zu **Importieren**. Die Kopie folgt Ihren Notizen: Eine
+  Notiz, die Sie schließen, verschwindet daraus, ihre Bilder und Dateien bleiben
+  aber im Ordner.
 - Jedes Projekt lässt sich als Markdown exportieren.
 - Mit mehr als einer CLI kann der Filter der Seitenleiste **In Unterhaltungen**
   suchen: im Text von allem, was kopiert wurde, aus allen CLIs.
@@ -259,7 +261,7 @@ Standardmäßig liegt sie im Konfigurationsordner der App
 in einen anderen – einen synchronisierten Ordner, ein anderes Laufwerk –, ohne
 etwas zu überschreiben, und lässt den alten unverändert. Wenn Sie sie in einen
 synchronisierten Ordner oder ein Repository legen, wandern Ihre Unterhaltungen
-mit.
+und Notizen mit.
 
 <details>
 <summary>Auf einen anderen PC umziehen</summary>
@@ -446,11 +448,13 @@ Neustart der App. Der Dialog listet die gekoppelten Geräte auf, und
 **Widerrufen** sperrt eines sofort aus.
 
 Ein gekoppeltes Gerät kann die ganze App nutzen, außer den Fernzugriff zu
-verwalten und die wenigen Dinge, die ein Fenster auf dem Computer mit der App
-öffnen würden, etwa *Mit der Standard-App öffnen*. Ein **Remote**-Badge in der
-Kopfzeile zeigt das an. Bedenken Sie, dass die App eine Konsole enthält und
-Agenten startet: Ein gekoppeltes Gerät kann also Befehle auf Ihrem Computer
-ausführen, genau wie Sie. **Koppeln Sie nur Geräte, die Ihnen gehören.**
+verwalten, die eigenen Einstellungen des Computers mit der App zu ändern, den
+Ordner eines Projekts zuzuordnen, die Sprachsteuerung zu nutzen und die wenigen
+Dinge zu tun, die dort ein Fenster öffnen würden, etwa *Mit der Standard-App
+öffnen*. Ein **Remote**-Badge in der Kopfzeile zeigt das an. Bedenken Sie, dass
+die App eine Konsole enthält und Agenten startet: Ein gekoppeltes Gerät kann
+also Befehle auf Ihrem Computer ausführen, genau wie Sie. **Koppeln Sie nur
+Geräte, die Ihnen gehören.**
 
 **Auf einem Telefon oder Tablet.** Über denselben Tunnel bekommt der Browser
 eines Telefons ein einspaltiges Layout: Die Projektliste gleitet von der Seite
@@ -641,8 +645,11 @@ Umgebungsvariable `PI_TELEMETRY=0`.
 
 **Was die App schreibt:**
 
-- **In ihren eigenen Konfigurationsordner:** die offenen Tabs, den Index-Cache,
-  die Notizen, die archivierten Sitzungen, ungesendete und geplante Nachrichten (und, solange sie läuft, eine Datei mit ihrer Prozessnummer, damit zwei offene Kopien keine Nachricht doppelt senden), die
+- **In ihren eigenen Konfigurationsordner:** die offenen Tabs, die
+  Einstellungen, den Index-Cache, die Notizen, die archivierten Sitzungen, den
+  jetzigen Ordner jedes verschobenen Projekts, ungesendete und geplante
+  Nachrichten (und, solange sie läuft, eine Datei mit ihrer Prozessnummer, damit
+  zwei offene Kopien keine Nachricht doppelt senden), die
   Statuszeilen-Skripte für Claude Code und Antigravity mit dem, was sie
   speichern, die eigenen Branches, die die App erstellt hat, mit einer Kopie
   jeder Textnotiz, die sie hineinkopiert hat (um die Notizen später

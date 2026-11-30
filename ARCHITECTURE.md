@@ -96,10 +96,12 @@ What it adds, off by default:
 - The server can't tell a remote client by its address — everything is
   loopback — so it tells it **by the credential it came in with**
   (`remoteRefusal`). A paired device can't manage remote access (enable, pair,
-  revoke), so a stolen device cookie can't mint more devices, and it isn't
-  served what would open a window on the host's desktop (`files.reveal`,
-  `vault.reveal`, `vault.openSession`, `vault.exportProject`). The UI hides
-  those; the server is what refuses them.
+  revoke), so a stolen device cookie can't mint more devices. It can't change
+  the server's settings (`settings.update`), relocate a project (`location.*`)
+  or use a CLI's voice, which runs on the host's microphone (`agent.voice`), and
+  it isn't served what would open a window on the host's desktop
+  (`files.reveal`, `vault.reveal`, `vault.openSession`, `vault.exportProject`).
+  The UI hides or disables those; the server is what refuses them.
 - Turning it **on** needs a restart (the port); turning it **off**, or revoking
   a device, takes effect at once and closes that device's sockets with a code
   that tells the page to stop reconnecting.
@@ -153,9 +155,12 @@ packages/
       live-question.ts        a question read from the CLI's screen, before its history has it
       plan-limits-board.ts    the account's plan limits, from every CLI that publishes them
       scheduled-messages/     messages scheduled for a day and time, and which instance sends each one
+      project-locations.ts    where a project whose folder moved is now, on this PC
+      native-voice.ts         a CLI's own voice, started from the message box
+      narrator-state.ts       the one tab read aloud, and the window that reads it
       handoff/                continue a conversation with another CLI
       global-search.ts        search across the text of every conversation
-      vault/                  the app's own copy of the history
+      vault/                  the app's own copy of the history, and of this PC's notes
     scripts/                  the checks run by `pnpm check`
   web/        Vite, React 18, xterm.js, highlight.js
     src/i18n/   the interface texts, nine languages
@@ -228,7 +233,7 @@ and the socket talk only to that interface.
 | The generic code asks… | Member |
 |---|---|
 | where the binary is, and what to say if it's missing | `locate()`, `missingMessage()` |
-| with which arguments it's launched | `launch()` → `LaunchPlan` (or a promise of one) |
+| with which arguments it's launched: read-only for a review, the effort chosen in Settings | `launch()` → `LaunchPlan` (or a promise of one) |
 | how a message is written into the pty | `input` |
 | with which environment | `environment()` — may remove, never add |
 | what to do once the process is running | `onSpawned()` → `LaunchHook` |
@@ -237,7 +242,12 @@ and the socket talk only to that interface.
 | how a question card is answered | `questions`, or absent |
 | which sent messages the CLI handed back to its own editor on interrupt | `queuedSubmits`, or absent |
 | how its queue is taken back to the message box to edit it | `queueEdit`, or absent |
+| how its rewind menu is driven | `rewind`, or absent |
 | a question that is still only on its screen | `screenQuestions`, or absent |
+| the suggestion it draws in its empty box | `promptSuggestion`, or absent |
+| how dictated text is collected from its box | `nativeVoiceDictation`, or absent |
+| how a scheduled message is sent when it doesn't say it's ready | `scheduled`, or absent |
+| what moving its conversation to a separate branch needs | `sessionMove`, or absent |
 | the account's plan limits it publishes | `planLimits`, or absent |
 | which folders the folder picker must never list | `protectedDirs()` |
 
@@ -269,6 +279,11 @@ cycle?", "does it publish tokens?", "can it take images by path?".
 - **The parser never fails on a capability.** An unknown field falls back to
   "off"; an unknown CLI in a list is dropped alone. A newer server hides a
   control, it doesn't break the screen.
+- **A capability can depend on the CLI's version.** Voice and the effort at
+  launch (`launchEfforts`) are declared only from the version they were measured
+  on: an older CLI that doesn't know the argument wouldn't start. The level is
+  checked by shape and against that list before it reaches the command line,
+  which can go through `cmd /c`.
 - The mapping from capabilities to controls lives in one file without JSX,
   `web/src/agent-ui.ts`, so the checks can import it.
 
@@ -319,17 +334,27 @@ touch credentials.
 ### Where the app writes
 
 - Its own configuration directory: tabs, index cache, notes, archived
-  sessions, settings, scheduled messages (`scheduled-messages.json`) and the
-  claim each instance takes before sending one (`scheduled-claims/`, so two
-  instances never send it twice), a file per running instance with its pid
-  (`instances/`, removed on shutdown), the paired devices of remote access (hashes only), the
-  separate branches it created and the conversations it moved to each
-  (`worktrees.json`) with a copy of each text
-  note copied into them (`worktree-notes/`, to merge it later), the status line
-  scripts of Claude Code and Antigravity CLI (`integrations/`) and what they
-  publish (`agent-status/`), and the history copy (or the folder the user
-  picks). The user pastes each status line into the CLI's settings; the app
-  only shows the snippet.
+  sessions, settings, unsent drafts (`composer-drafts.json`), scheduled messages
+  (`scheduled-messages.json`) and the claim each instance takes before sending
+  one (`scheduled-claims/`, so two instances never send it twice), a file per
+  running instance with its pid (`instances/`, removed on shutdown), where each
+  relocated project is now (`project-locations.json`, which never travels with
+  the backup), the paired devices of remote access (hashes only), the separate
+  branches it created and the conversations it moved to each (`worktrees.json`)
+  with a copy of each text note copied into them (`worktree-notes/`, to merge it
+  later), the status line scripts of Claude Code and Antigravity CLI
+  (`integrations/`) and what they publish (`agent-status/`), and the history
+  copy (or the folder the user picks). The user pastes each status line into the
+  CLI's settings, or asks an agent to; the app never edits them.
+- In the history copy, besides the conversations and each project's memory, this
+  PC's notes, unless the user turns that off: a list per PC
+  (`notes/<host>-<hash>/notes.json`, so two PCs that share the folder never
+  write the same one) and each image or file once, named by its content
+  (`notes/assets/`). The list follows the notes, so a closed one leaves it;
+  images and files are never deleted. Another PC's notes are validated whole and
+  imported only when the user asks: importing only adds, skips what this PC
+  already has or closed, and leaves for later a note whose files haven't all
+  arrived. The client names that PC by an id the server listed, never by a path.
 - The system temp folder: pasted images and attachments, per-tab CLI logs,
   temporary database copies, and the object folder of a branch's conflict
   check (`git merge-tree` writes its objects there instead of the repository,
@@ -413,7 +438,10 @@ back to the message box (against measured screens of each CLI), scheduled
 messages (what happens at the time in each state of the tab, against a fake
 clock and fake tabs, two instances that never send one twice, and, for the CLIs
 that don't say when they're ready, their measured ready screens and the check
-that the message showed up in the conversation), and the nine
+that the message showed up in the conversation), relocating a project, the CLIs'
+own voice (against measured screens), the narrator, the notes in the backup (a
+tampered copy, a file that hasn't arrived yet), the effort a CLI is launched
+with (no level that isn't its own reaches the command line), and the nine
 locale files. The Android app has its own tests, on the JVM (section 7).
 
 Two rules for writing one:
@@ -458,7 +486,7 @@ The shell adds what a browser tab can't do on a phone.
   which save it only after the pinned host answers there.
 - **The viewer** (`ui/MainActivity.kt`). A WebView on
   `http://127.0.0.1:<port>/`, with the device credential set as its cookie. The
-  web and the shell know each other through three things, and a change to one
+  web and the shell know each other through four things, and a change to one
   side needs the other:
   - the user-agent token `AgentWorkbenchAndroid/`, which the web reads
     (`insidePhoneApp`) and the server turns into the device's name;
@@ -466,8 +494,11 @@ The shell adds what a browser tab can't do on a phone.
     shell calls for Android's Back: it closes a dialog, the sheet or the
     drawer, or goes back to the chat, and returns false when nothing is left,
     so the app goes to the background;
-  - the link `agentworkbench://settings`, which the web shows only inside the
-    app and the shell opens as its settings screen.
+  - the `agentworkbench://` links, which the web shows only inside the app:
+    `settings` opens the shell's settings screen, `disconnect` closes the tunnel
+    and `chime` says whether the page or the system makes the sound;
+  - the address of a note's attachment, `/api/notes/files/<id>`, which the shell
+    downloads itself.
 - **The activity watcher** (`watch/`). A second WebSocket, from OkHttp with the
   same credential, that reads only `hello`, `terminal.list` and
   `terminal.activity`. It applies the notification sound's rule —"is waiting
@@ -476,12 +507,15 @@ The shell adds what a browser tab can't do on a phone.
   quiet while the viewer is on screen, where the interface itself chimes.
 - **Sharing to a note** (`ui/ShareActivity.kt`, `watch/NoteUpload.kt`). The one
   screen of its own that shows something from the computer: Android's share
-  sheet opens it with images or text, and a third WebSocket lists the notes and
-  sends what was shared with the same messages the web uses to paste an image
-  into a note (`notes.create`, `notes.update`, `notes.addImage`), so the server
-  didn't change. It reads only `content://` addresses of other apps, checks
-  every image before sending the first, and waits for each one's
-  acknowledgement. Nothing is kept on the phone.
+  sheet opens it with files, images or text, and a third WebSocket lists the
+  notes and sends what was shared with the same messages the web uses
+  (`notes.create`, `notes.update`, `notes.addImage`, `notes.addFile`). It reads
+  only `content://` addresses of other apps, checks every attachment before
+  sending the first, and waits for each one's acknowledgement. Nothing is kept
+  on the phone.
+- **Saving an attachment** (`core/NoteDownloads.kt`). A note's attachment is
+  downloaded only from the paired computer's port, after Android's own dialog
+  asks where to save it, and written nowhere else.
 - **Storage** (`store/`). The SSH key's seed and the credential are encrypted
   with AES-GCM under a key from the Android Keystore; the rest is plain
   preferences. Backups are off.

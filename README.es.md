@@ -48,7 +48,7 @@ La terminal sigue siendo la terminal: todo lo que escribes va directo a la CLI.
 | **Conversación** | Los mensajes como tarjetas, en vivo, con las llamadas a herramientas plegadas. Los mensajes anteriores se cargan a medida que subes. Busca, copia cualquier mensaje o bloque de código, y salta a tu mensaje anterior (↑) o al final (↓). Una fila al pie dice cuándo llegó tu mensaje a la CLI y si el agente sigue trabajando. Según la CLI, puedes contestar ahí mismo las preguntas del agente. Un archivo del proyecto que el agente nombra se abre en la solapa Archivos con un clic, y una carpeta, en el explorador del sistema. Con Claude Code, un mensaje que detienes antes de que el agente empiece vuelve al cuadro para corregirlo, y **↩** en un mensaje vuelve a antes de él: la conversación y, si quieres, el código. Un mensaje que mandas con el agente trabajando espera al final, marcado en cola; según la CLI, **Forzar envío ahora** hace que el agente lo lea ya, y **Editar** (o ↑ con el cuadro vacío) lo devuelve al cuadro para corregirlo. |
 | **Cuadro de escritura** | Espacio para escribir, pegar imágenes y adjuntar archivos, y el texto largo que pegas queda como una ficha compacta. Lo que estás escribiendo no se pierde si cierras la app, y aparece en vivo en todas las ventanas abiertas. Shift+Enter sigue una lista numerada o con viñetas. Los controles de voz nativos ofrecen dictado con Claude Code, conversación en vivo con Codex y ambas funciones con Antigravity CLI, según la versión de la CLI instalada. El texto dictado vuelve al cuadro para que lo revises y envíes. El reloj manda solo lo que escribiste, el día y a la hora que elijas, en la misma conversación; se enciende en Ajustes (Antigravity CLI necesita su status line). |
 | **Medidor de contexto** | Cuánto de la ventana de contexto del modelo usa la conversación. Tokens, nunca dinero. Pasa el mouse por el medidor o dale foco con el teclado para mostrar **Compactar**; desde el 70 % queda visible. Le pide a la CLI que compacte la conversación. A su lado, con Claude Code, Codex y Antigravity CLI, cuánto llevas usado de los límites de tu plan y cuándo se reinician. |
-| **Cambios** | La rama, los archivos cambiados y su diff. **Orquesta agentes en paralelo**: abre el proyecto en una rama nueva, en su propia carpeta, y varios agentes trabajan a la vez sin pisarse los cambios. Una conversación ya empezada también se pasa a una rama nueva, con todo su contexto (con Claude Code, Codex y OpenCode). Cambios muestra cada rama: lo que falta commitear, cuántos commits lleva y si ya está integrada. Otra CLI revisa una rama sin tocarla, y la integras en main con un clic. |
+| **Cambios** | La rama, los archivos cambiados y su diff. **Orquesta agentes en paralelo**: abre el proyecto en una rama nueva, en su propia carpeta, y varios agentes trabajan a la vez sin pisarse los cambios. Cuando un proyecto tiene ramas aparte, el `+` para una pestaña nueva pregunta en cuál abrirla, con la carpeta principal primero. Una conversación ya empezada también se pasa a una rama nueva, con todo su contexto (con Claude Code, Codex y OpenCode). Cambios muestra cada rama: lo que falta commitear, cuántos commits lleva y si ya está integrada. Otra CLI revisa una rama sin tocarla, y la integras en main con un clic. |
 | **Archivos** | El árbol de archivos del proyecto, con búsqueda y vista previa con resaltado de sintaxis. Abre varios archivos a la vez, cada uno en su solapa; los archivos Markdown se abren con formato. Un clic pone la ruta de un archivo en tu mensaje. Edita un archivo de texto, un `.env` por ejemplo, y guárdalo ahí mismo: si el agente lo cambió mientras lo editabas, no se pisa nada, y pasas tus cambios a la versión nueva. |
 | **Planes** | Los planes y los documentos `.md` que escribió la conversación, con formato. Un clic pone la ruta de un documento en tu mensaje. |
 | **Notas** | Un bloc de notas en la última solapa del panel lateral, con imágenes y archivos adjuntos que puedes descargar. Shift+Enter sigue una lista numerada o con viñetas. **Al cuadro** pone la nota y sus adjuntos en el cuadro de escritura, para mandarlos a la conversación en la que estás; con Claude Code, un clic la manda a una nueva. |
@@ -56,7 +56,7 @@ La terminal sigue siendo la terminal: todo lo que escribes va directo a la CLI.
 | **Continuar con…** | Con más de una CLI, sigue una conversación con otra CLI en la misma carpeta. El agente nuevo arranca de un transcript de los últimos turnos, con instrucciones para conservar el trabajo terminado, los planes mencionados y las aprobaciones pendientes. La continuación queda editable en el cuadro de escritura para agregar instrucciones y elegir el modelo antes de enviarla. Las conversaciones que solo quedan en el respaldo o pertenecen a un proyecto reubicado también pueden continuar con la misma CLI en una sesión nueva. |
 | **Notificaciones** | Un sonido, y notificaciones del sistema opcionales, cuando un agente termina o te está esperando. |
 | **Narrador** | El parlante de la barra de la conversación lee en voz alta lo que el agente de esa pestaña escribe y pregunta y, según la CLI, te avisa cuando te espera, para que lo sigas mientras miras otra cosa. Una pestaña a la vez; las herramientas y el código se saltan. Elige la voz y la velocidad en Ajustes. Solo usa las voces instaladas en tu equipo, así que el texto no sale de él. No está disponible dentro de la app de Android. |
-| **Ajustes** | ⚙ en la cabecera: el idioma, el tema de la terminal, qué paneles se ven, qué consola se abre, qué CLIs usa la app, si se pueden programar mensajes y la voz del narrador. |
+| **Ajustes** | ⚙ en la cabecera: el idioma, el tema de la terminal, qué paneles se ven, qué consola se abre, qué CLIs usa la app, el esfuerzo al abrir Claude Code (2.1.332 o posterior), si se pueden programar mensajes y la voz del narrador. |
 | **Nueve idiomas** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français y Deutsch. Sigue el idioma de tu navegador. |
 | **Tema** | Claro, oscuro o el del sistema. La terminal queda oscura por defecto, para que los colores de las CLIs se sigan leyendo bien. |
 
@@ -180,7 +180,7 @@ diario, es mejor la instalación global.
 
 | Teclas | Acción |
 |---|---|
-| `Alt+T` | Nueva pestaña |
+| `Alt+T` | Nueva pestaña (con ramas aparte, pregunta en cuál) |
 | `Alt+W` | Cerrar la pestaña |
 | `Alt+←` / `Alt+→` (o `Alt+PgUp` / `Alt+PgDn`) | Pestaña anterior / siguiente |
 | `Alt+P` | Mostrar u ocultar el panel derecho |
@@ -222,13 +222,14 @@ Cada CLI es dueña de su historial: puede cambiarle el formato o recortarlo, y
 también se puede desinstalar. El respaldo guarda una copia de tus conversaciones
 —mensajes, llamadas a herramientas y sus resultados, imágenes, y la memoria de
 cada proyecto— en una carpeta tuya, en archivos que puedes leer sin la app.
+También puede incluir tus notas.
 
 **Está apagado por defecto.** Ábrelo con el botón del respaldo, arriba en la
 barra de proyectos, o desde ⚙ Ajustes, y **Activar** lo pone en marcha. Si
 eliges una carpeta que ya tiene un respaldo, como el de otra PC por un servicio
-de sincronización, se enciende solo. Desde ese momento copia todo lo que está en la barra y no está archivado, y vuelve a
-copiar una conversación un minuto después de que deja de cambiar. Nunca borra
-nada de esa carpeta.
+de sincronización, se enciende solo. Desde ese momento copia todo lo que está en
+la barra y no está archivado, y vuelve a copiar una conversación un minuto
+después de que deja de cambiar. Nunca borra un archivo de esa carpeta.
 
 Con el respaldo encendido:
 
@@ -239,7 +240,8 @@ Con el respaldo encendido:
   la otra, y el botón **↪** las continúa ahí, también con la misma CLI.
 - También copia tus notas (**Incluir las notas**, marcada por defecto), y
   otra PC que comparte el respaldo las ofrece con **Importar** arriba de su
-  solapa **Notas**.
+  solapa **Notas**. La copia sigue a tus notas: una que cierras sale de ella,
+  pero sus imágenes y archivos se quedan en la carpeta.
 - Cualquier proyecto se puede exportar a Markdown.
 - Con más de una CLI, el filtro de la barra puede buscar **En conversaciones**:
   el texto de todo lo copiado, de todas las CLIs.
@@ -250,7 +252,7 @@ Por defecto vive en la carpeta de configuración de la app
 (`%APPDATA%\agent-workbench\vault` en Windows). **Cambiar carpeta…** lo copia a
 otra —una carpeta sincronizada, otro disco— sin sobrescribir nada, y deja la
 anterior como estaba. Si lo pones en una carpeta sincronizada o en un
-repositorio, tus conversaciones viajan con él.
+repositorio, tus conversaciones y notas viajan con él.
 
 <details>
 <summary>Mudarte a otra PC</summary>
@@ -425,12 +427,13 @@ abre `http://localhost:24837`, incluso después de que la app se reinicie. El
 diálogo lista los equipos emparejados, y **Revocar** le corta el acceso a uno
 en el acto.
 
-Un equipo emparejado puede usar toda la app, salvo administrar el acceso remoto
-y las pocas cosas que abrirían una ventana en el equipo donde corre la app, como
-*Abrir con la app del sistema*. Lo indica una insignia **Remoto** en la
-cabecera. Ten en cuenta que la app incluye una consola y lanza agentes, así que
-un equipo emparejado puede correr comandos en tu equipo, igual que tú.
-**Empareja solo equipos que sean tuyos.**
+Un equipo emparejado puede usar toda la app, salvo administrar el acceso remoto,
+cambiar los ajustes propios del equipo donde corre la app, ubicar la carpeta de
+un proyecto, usar los controles de voz y las pocas cosas que abrirían una
+ventana en ese equipo, como *Abrir con la app del sistema*. Lo indica una
+insignia **Remoto** en la cabecera. Ten en cuenta que la app incluye una consola
+y lanza agentes, así que un equipo emparejado puede correr comandos en tu
+equipo, igual que tú. **Empareja solo equipos que sean tuyos.**
 
 **En un teléfono o una tableta.** Por el mismo túnel, el navegador de un
 teléfono muestra un diseño de una columna: la barra de proyectos entra
@@ -608,12 +611,15 @@ entorno `PI_TELEMETRY=0`.
 
 **Lo que escribe la app:**
 
-- **En su propia carpeta de configuración:** las pestañas abiertas, la caché
-  del índice, las notas, las sesiones archivadas, los mensajes sin enviar y los programados (y, mientras corre, un archivo con su número de proceso, para que dos copias abiertas no manden uno dos veces), los
-  scripts de las status lines de Claude Code y Antigravity con lo que guardan,
-  las ramas aparte que creó, con una copia de cada nota de texto que copió en
-  ellas (para juntar las notas después) y, si lo enciendes, el respaldo (o en
-  la carpeta que elijas). Con el acceso remoto encendido, también la lista de
+- **En su propia carpeta de configuración:** las pestañas abiertas, los ajustes,
+  la caché del índice, las notas, las sesiones archivadas, dónde está ahora cada
+  proyecto reubicado, los mensajes sin enviar y los programados (y, mientras
+  corre, un archivo con su número de proceso, para que dos copias abiertas no
+  manden uno dos veces), los scripts de las status lines de Claude Code y
+  Antigravity con lo que guardan, las ramas aparte que creó, con una copia de
+  cada nota de texto que copió en ellas (para juntar las notas después) y, si lo
+  enciendes, el respaldo (o en la carpeta que elijas). Con el acceso remoto
+  encendido, también la lista de
   equipos emparejados: un nombre, dos fechas y un hash de la credencial de cada
   uno — nunca la credencial en sí.
 - **En la carpeta temporal:** las imágenes y los archivos que pegas o adjuntas;

@@ -49,7 +49,7 @@ Le terminal reste le terminal : tout ce que vous tapez va directement à la CLI.
 | **Conversation** | Les messages sous forme de cartes, en direct, avec les appels d'outils repliés. Les messages plus anciens se chargent quand vous remontez. Recherchez, copiez n'importe quel message ou bloc de code, et revenez à votre message précédent (↑) ou allez à la fin (↓). Une ligne en bas indique quand votre message a été remis à la CLI et si l'agent travaille encore. Selon la CLI, vous pouvez répondre aux questions de l'agent directement dans la conversation. Un fichier du projet que l'agent mentionne s'ouvre dans l'onglet Fichiers en un clic, et un dossier, dans l'explorateur de fichiers du système. Avec Claude Code, un message que vous arrêtez avant que l'agent commence revient dans la zone de saisie pour le corriger, et **↩** sur un message revient avant lui : la conversation et, si vous le voulez, le code. Un message envoyé pendant que l'agent travaille attend à la fin, marqué en file d'attente ; selon la CLI, **Forcer l'envoi maintenant** le fait lire tout de suite à l'agent, et **Modifier** (ou ↑ dans la zone de saisie vide) le ramène dans la zone de saisie pour le corriger. |
 | **Zone de saisie** | De la place pour écrire, coller des images, joindre des fichiers, et les longs textes collés rangés dans une pastille compacte. Ce que vous êtes en train d'écrire survit à la fermeture de l'application et s'affiche en direct dans toutes les fenêtres ouvertes. Maj+Entrée continue une liste numérotée ou à puces. Les commandes vocales natives proposent la dictée avec Claude Code, la conversation en direct avec Codex, et les deux avec Antigravity CLI, selon la version de la CLI installée. Le texte dicté revient dans la zone de saisie pour que vous puissiez le relire et l'envoyer. L'horloge envoie toute seule ce que vous avez écrit, au jour et à l'heure de votre choix, dans la même conversation ; elle s'active dans les Réglages (Antigravity CLI a besoin de sa status line). |
 | **Jauge de contexte** | La part de la fenêtre de contexte du modèle qu'occupe la conversation. En tokens, jamais en argent. Survolez la jauge ou donnez-lui le focus pour afficher **Compacter** ; à partir de 70 %, le bouton reste visible. Il demande à la CLI de compacter la conversation. À côté, avec Claude Code, Codex et Antigravity CLI, la part des limites d'utilisation de votre forfait que vous avez consommée et quand elles se réinitialisent. |
-| **Modifications** | La branche, les fichiers modifiés et leur diff. **Orchestre des agents en parallèle** : ouvrez le projet sur une nouvelle branche, dans son propre dossier, et plusieurs agents travaillent en même temps sans se marcher sur leurs modifications. Une conversation déjà commencée passe aussi sur une nouvelle branche, avec tout son contexte (avec Claude Code, Codex et OpenCode). Modifications montre chaque branche : ce qui n'est pas encore commité, combien de commits elle a et si elle est déjà intégrée. Une autre CLI relit une branche sans la toucher, et vous l'intégrez dans main en un clic. |
+| **Modifications** | La branche, les fichiers modifiés et leur diff. **Orchestre des agents en parallèle** : ouvrez le projet sur une nouvelle branche, dans son propre dossier, et plusieurs agents travaillent en même temps sans se marcher sur leurs modifications. Dès qu'un projet a des branches à part, le bouton `+` d'un nouvel onglet demande dans laquelle l'ouvrir, avec le dossier principal en premier. Une conversation déjà commencée passe aussi sur une nouvelle branche, avec tout son contexte (avec Claude Code, Codex et OpenCode). Modifications montre chaque branche : ce qui n'est pas encore commité, combien de commits elle a et si elle est déjà intégrée. Une autre CLI relit une branche sans la toucher, et vous l'intégrez dans main en un clic. |
 | **Fichiers** | L'arborescence du projet, avec une recherche et un aperçu avec coloration syntaxique. Ouvrez plusieurs fichiers à la fois, chacun dans son onglet ; les fichiers Markdown s'ouvrent mis en forme. Un clic place le chemin d'un fichier dans votre message. Modifiez un fichier texte, un `.env` par exemple, et enregistrez-le sur place : si l'agent l'a changé pendant que vous le modifiiez, rien n'est écrasé, et vous reportez vos modifications dans la nouvelle version. |
 | **Plans** | Les plans et les documents `.md` que la conversation a écrits, mis en forme. Un clic place le chemin d'un document dans votre message. |
 | **Notes** | Un bloc-notes dans le dernier onglet du panneau latéral, avec des images et des fichiers joints que vous pouvez télécharger. Maj+Entrée continue une liste numérotée ou à puces. **Vers la saisie** place la note et ses pièces jointes dans la zone de saisie, pour les envoyer à la conversation où vous êtes ; avec Claude Code, un clic l'envoie dans une nouvelle. |
@@ -57,7 +57,7 @@ Le terminal reste le terminal : tout ce que vous tapez va directement à la CLI.
 | **Continuer avec…** | Avec plus d'une CLI, poursuivez une conversation avec une autre CLI, dans le même dossier. Le nouvel agent repart d'une transcription des derniers tours, avec des instructions pour préserver le travail terminé, les plans référencés et les approbations en attente. La continuation reste modifiable dans la zone de saisie pour ajouter des instructions et choisir le modèle avant l'envoi. Les conversations conservées uniquement dans la sauvegarde, ou appartenant à un projet déplacé, peuvent aussi continuer avec la même CLI dans une nouvelle session. |
 | **Notifications** | Un son, et en option des notifications système, quand un agent a terminé ou vous attend. |
 | **Narrateur** | Le haut-parleur de la barre de la conversation lit à voix haute ce que l'agent de cet onglet écrit et demande et, selon la CLI, vous prévient quand il vous attend, pour le suivre pendant que vous regardez autre chose. Un onglet à la fois ; les outils et le code sont sautés. Choisissez la voix et la vitesse dans Réglages. Seules les voix installées sur votre ordinateur sont utilisées : le texte n'en sort pas. Non disponible dans l'application Android. |
-| **Réglages** | ⚙ dans l'en-tête : la langue, le thème du terminal, les panneaux affichés, la console qui s'ouvre, les CLI qu'utilise l'application, la programmation des messages et la voix du narrateur. |
+| **Réglages** | ⚙ dans l'en-tête : la langue, le thème du terminal, les panneaux affichés, la console qui s'ouvre, les CLI qu'utilise l'application, l'effort à l'ouverture de Claude Code (version 2.1.332 ou ultérieure), la programmation des messages et la voix du narrateur. |
 | **Neuf langues** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français et Deutsch. L'interface suit la langue de votre navigateur. |
 | **Thème** | Clair, sombre ou celui du système. Le terminal reste sombre par défaut, pour que les couleurs des CLI restent lisibles. |
 
@@ -183,7 +183,7 @@ un usage quotidien, l'installation globale est préférable.
 
 | Touches | Action |
 |---|---|
-| `Alt+T` | Nouvel onglet |
+| `Alt+T` | Nouvel onglet (avec des branches à part, demande laquelle) |
 | `Alt+W` | Fermer l'onglet |
 | `Alt+←` / `Alt+→` (ou `Alt+PgUp` / `Alt+PgDn`) | Onglet précédent / suivant |
 | `Alt+P` | Afficher ou masquer le panneau de droite |
@@ -227,14 +227,15 @@ Chaque CLI gère son propre historique : elle peut en changer le format,
 l'élaguer ou être désinstallée. La sauvegarde conserve une copie de vos
 conversations — messages, appels d'outils et leurs résultats, images, et la
 mémoire de chaque projet — dans un dossier à vous, dans des fichiers lisibles
-sans l'application.
+sans l'application. Elle peut aussi inclure vos notes.
 
 **Elle est désactivée par défaut.** Ouvrez-la avec le bouton de la sauvegarde,
 en haut de la barre latérale des projets, ou depuis ⚙ Réglages, et **Activer**
 la démarre. Choisir un dossier qui contient déjà une sauvegarde, comme celle
-d'un autre PC via un service de synchronisation, l'active toute seule. Dès lors, elle copie tout ce qui figure dans la barre
-latérale sans être archivé, et recopie une conversation une minute après
-qu'elle a cessé de changer. Elle ne supprime jamais rien dans ce dossier.
+d'un autre PC via un service de synchronisation, l'active toute seule. Dès lors,
+elle copie tout ce qui figure dans la barre latérale sans être archivé, et
+recopie une conversation une minute après qu'elle a cessé de changer. Elle ne
+supprime jamais un fichier de ce dossier.
 
 Avec la sauvegarde activée :
 
@@ -246,7 +247,8 @@ Avec la sauvegarde activée :
   avec la même CLI.
 - Vos notes sont copiées aussi (**Inclure les notes**, cochée par défaut), et
   un autre PC qui partage la sauvegarde propose de les **Importer** en haut de
-  son onglet **Notes**.
+  son onglet **Notes**. La copie suit vos notes : celle que vous fermez en sort,
+  mais ses images et ses fichiers restent dans le dossier.
 - N'importe quel projet peut être exporté en Markdown.
 - Avec plus d'une CLI, le filtre de la barre latérale peut chercher
   **Dans les conversations** : le texte de tout ce qui a été copié, de toutes
@@ -258,7 +260,7 @@ Par défaut, elle se trouve dans le dossier de configuration de l'application
 (`%APPDATA%\agent-workbench\vault` sous Windows). **Changer de dossier…** la
 copie dans un autre — un dossier synchronisé, un autre disque — sans rien
 écraser, et laisse l'ancien tel quel. Si vous la placez dans un dossier
-synchronisé ou dans un dépôt, vos conversations voyagent avec elle.
+synchronisé ou dans un dépôt, vos conversations et vos notes voyagent avec elle.
 
 <details>
 <summary>Changer de PC</summary>
@@ -444,11 +446,12 @@ l'application. La boîte de dialogue liste les appareils associés, et
 **Révoquer** en coupe un immédiatement.
 
 Un appareil associé peut utiliser toute l'application, sauf la gestion de
-l'accès à distance et les quelques actions qui ouvriraient une fenêtre sur
-l'ordinateur hôte, comme *Ouvrir avec l'application par défaut*. Un badge
-**À distance** dans l'en-tête le signale. Gardez à l'esprit que l'application
-inclut une console et lance des agents : un appareil associé peut donc
-exécuter des commandes sur votre ordinateur, tout comme vous.
+l'accès à distance, les réglages propres à l'ordinateur hôte, la localisation du
+dossier d'un projet, les commandes vocales et les quelques actions qui
+ouvriraient une fenêtre sur cet ordinateur, comme *Ouvrir avec l'application par
+défaut*. Un badge **À distance** dans l'en-tête le signale. Gardez à l'esprit
+que l'application inclut une console et lance des agents : un appareil associé
+peut donc exécuter des commandes sur votre ordinateur, tout comme vous.
 **N'associez que vos propres appareils.**
 
 **Sur un téléphone ou une tablette.** Par le même tunnel, le navigateur d'un
@@ -645,8 +648,11 @@ variable d'environnement `PI_TELEMETRY=0`.
 
 **Ce que l'application écrit :**
 
-- **Dans son propre dossier de configuration :** les onglets ouverts, le cache
-  de l'index, les notes, les sessions archivées, les messages non envoyés et programmés (et, tant qu'elle tourne, un fichier avec son numéro de processus, pour que deux copies ouvertes n'en envoient pas un deux fois), les
+- **Dans son propre dossier de configuration :** les onglets ouverts, les
+  réglages, le cache de l'index, les notes, les sessions archivées, l'emplacement
+  actuel de chaque projet déplacé, les messages non envoyés et programmés (et,
+  tant qu'elle tourne, un fichier avec son numéro de processus, pour que deux
+  copies ouvertes n'en envoient pas un deux fois), les
   scripts des status lines de Claude Code et d'Antigravity avec ce qu'ils
   enregistrent, les branches à part qu'elle a créées avec une copie de chaque
   note texte qu'elle y a copiée (pour combiner les notes plus tard) et, si vous

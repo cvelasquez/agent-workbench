@@ -49,7 +49,7 @@ CLI.
 | **Conversation** | The messages as cards, live, with tool calls folded. Older messages load as you scroll up. Search, copy any message or code block, and jump back to your previous message (↑) or to the end (↓). A row at the bottom says when your message reached the CLI and whether the agent is still working. Depending on the CLI, you can answer the agent's questions right there. A file of the project that the agent names opens in the Files tab with one click, and a folder, in the system's file explorer. With Claude Code, a message you stop before the agent starts comes back to the box so you can fix it, and **↩** on a message goes back to before it: the conversation and, if you want, the code. A message you send while the agent works waits at the end, marked as queued; depending on the CLI, **Force send now** makes the agent read it right away, and **Edit** (or ↑ in the empty box) brings it back to the box to fix it. |
 | **Message box** | Room to write, paste images, attach files, and long pasted text kept as a tidy chip. What you're typing survives closing the app, and shows up live in every open window. Shift+Enter continues a numbered or bulleted list. Native voice controls offer dictation with Claude Code, live conversation with Codex, and both with Antigravity CLI, depending on the installed CLI version. Dictated text returns to the box for you to review and send. The clock sends what you wrote on its own, on the day and at the time you choose, in the same conversation; turn it on in Settings (Antigravity CLI needs its status line). |
 | **Context meter** | How much of the model's context window the conversation is using. Tokens, never money. Hover over or focus the meter to reveal **Compact**; from 70% it stays visible. It asks the CLI to compact the conversation. Next to it, with Claude Code, Codex and Antigravity CLI, how much of your plan's usage limits you've used and when they reset. |
-| **Changes** | The branch, the changed files and their diff. **Orchestrates agents in parallel**: open the project on a new branch, in its own folder, and several agents work at once without stepping on each other's changes. A conversation already under way moves to a new branch too, with all its context (with Claude Code, Codex and OpenCode). Changes shows every branch: what isn't committed yet, how many commits it has and whether it's merged. Another CLI reviews a branch without touching it, and you merge it into main with one click. |
+| **Changes** | The branch, the changed files and their diff. **Orchestrates agents in parallel**: open the project on a new branch, in its own folder, and several agents work at once without stepping on each other's changes. Once a project has separate branches, the `+` for a new tab asks which one to open it in, with the main folder first. A conversation already under way moves to a new branch too, with all its context (with Claude Code, Codex and OpenCode). Changes shows every branch: what isn't committed yet, how many commits it has and whether it's merged. Another CLI reviews a branch without touching it, and you merge it into main with one click. |
 | **Files** | The project's file tree, with search and a preview with syntax highlighting. Open several files at once, each in its own tab; Markdown files open formatted. One click puts a file's path in your message. Edit a text file, a `.env` for instance, and save it right there: if the agent changed it while you were editing, nothing is overwritten, and you move your changes to the new version. |
 | **Plans** | The plans and `.md` documents the conversation wrote, rendered. One click puts a document's path in your message. |
 | **Notes** | A scratchpad in the last tab of the side panel, with images and file attachments you can download. Shift+Enter continues a numbered or bulleted list. **To message box** puts the note and its attachments in the message box, to send them to the conversation you're in; with Claude Code, one click sends it to a new one. |
@@ -57,7 +57,7 @@ CLI.
 | **Continue with…** | With more than one CLI, continue a conversation with another one in the same folder. The new agent starts from a transcript of the last turns, with instructions to preserve completed work, referenced plans and pending approvals. The continuation stays editable in the message box so you can add instructions and choose the model before sending. Conversations kept only in the backup, or belonging to a relocated project, can also continue with the same CLI in a new session. |
 | **Notifications** | A sound, and optional system notifications, when an agent finishes or is waiting for you. |
 | **Narrator** | The speaker in the conversation bar reads aloud what the agent of that tab writes and asks, and, depending on the CLI, tells you when it's waiting for you, so you can follow it while you look at something else. One tab at a time; tools and code are skipped. Choose the voice and speed in Settings. Only voices installed on your computer are used, so the text never leaves it. Not available inside the Android app. |
-| **Settings** | ⚙ in the header: the language, the terminal's theme, which panels show, which console opens, which CLIs the app uses, whether you can schedule messages and the narrator's voice. |
+| **Settings** | ⚙ in the header: the language, the terminal's theme, which panels show, which console opens, which CLIs the app uses, the effort when opening Claude Code (2.1.332 or later), whether you can schedule messages and the narrator's voice. |
 | **Nine languages** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français and Deutsch. It follows your browser's language. |
 | **Theme** | Light, dark or the system's. The terminal stays dark by default, so the CLIs' colors stay readable. |
 
@@ -177,7 +177,7 @@ the global install is better.
 
 | Keys | Action |
 |---|---|
-| `Alt+T` | New tab |
+| `Alt+T` | New tab (with separate branches, it asks which one) |
 | `Alt+W` | Close the tab |
 | `Alt+←` / `Alt+→` (or `Alt+PgUp` / `Alt+PgDn`) | Previous / next tab |
 | `Alt+P` | Show or hide the right panel |
@@ -217,14 +217,14 @@ you the snippet to paste yourself.
 Each CLI owns its history, and it can change its format, prune it, or be
 uninstalled. The backup keeps a copy of your conversations —messages, tool
 calls and results, images, and each project's memory— in a folder of yours, in
-files you can read without the app.
+files you can read without the app. It can include your notes too.
 
 **It's off by default.** Open it with the backup button at the top of the
 projects sidebar, or from ⚙ Settings, and **Turn on** starts it. Choosing a
 folder that already holds a backup, like another PC's through a sync service,
-turns it on by itself. From then on it copies everything in the sidebar that isn't archived, and copies a
-conversation again a minute after it stops changing. It never deletes anything
-from that folder.
+turns it on by itself. From then on it copies everything in the sidebar that
+isn't archived, and copies a conversation again a minute after it stops
+changing. It never deletes a file from that folder.
 
 With the backup on:
 
@@ -235,7 +235,8 @@ With the backup on:
   continues them there, also with the same CLI.
 - Your notes are copied too (**Include the notes**, on by default), and
   another PC that shares the backup offers to **Import** them at the top of its
-  **Notes** tab.
+  **Notes** tab. The copy follows your notes: one you close leaves it, but its
+  images and files stay in the folder.
 - Any project can be exported to Markdown.
 - With more than one CLI, the sidebar filter can search **In conversations**:
   the text of everything copied, from every CLI.
@@ -246,7 +247,7 @@ By default it lives in the app's configuration folder
 (`%APPDATA%\agent-workbench\vault` on Windows). **Change folder…** copies it to
 another one —a synced folder, another drive— without overwriting anything, and
 leaves the old one as it was. If you put it in a synced folder or a repository,
-your conversations go with it.
+your conversations and notes go with it.
 
 <details>
 <summary>Moving to another PC</summary>
@@ -414,11 +415,13 @@ Open it in the other computer's browser within five minutes. From then on, that
 browser just opens `http://localhost:24837`, even after the app restarts. The
 dialog lists the paired devices, and **Revoke** cuts one off at once.
 
-A paired device can use the whole app, except managing remote access and the
-few things that would open a window on the host computer, like *Open with the
-default app*. A **Remote** badge in the header shows it. Keep in mind that the
-app includes a console and launches agents, so a paired device can run commands
-on your computer, just as you can. **Pair only devices that are yours.**
+A paired device can use the whole app, except managing remote access, changing
+the settings that belong to the host computer, locating a project's folder,
+using the voice controls, and the few things that would open a window on that
+computer, like *Open with the default app*. A **Remote** badge in the header
+shows it. Keep in mind that the app includes a console and launches agents, so a
+paired device can run commands on your computer, just as you can. **Pair only
+devices that are yours.**
 
 **On a phone or tablet.** Through the same tunnel, a phone's browser gets a
 one-column layout: the projects sidebar slides in from the side, the tabs sit
@@ -587,8 +590,10 @@ Pi's settings, or the `PI_TELEMETRY=0` environment variable.
 
 **What the app writes:**
 
-- **In its own configuration folder:** the open tabs, the index cache, the
-  notes, the archived sessions, unsent and scheduled messages (and, while it runs, a file with its process number, so two open copies don't send one twice), the status line scripts of
+- **In its own configuration folder:** the open tabs, the settings, the index
+  cache, the notes, the archived sessions, where each relocated project is now,
+  unsent and scheduled messages (and, while it runs, a file with its process
+  number, so two open copies don't send one twice), the status line scripts of
   Claude Code and Antigravity with what they save, the separate branches it
   created with a copy of each text note it copied into them (to merge the
   notes later) and, if you turn it on, the backup (or in the folder you
