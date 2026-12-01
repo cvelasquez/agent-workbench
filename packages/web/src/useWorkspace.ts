@@ -42,14 +42,41 @@ import { isMemoryPanelRequest } from './useMemory.js';
 import { isWorktreeDialogRequest } from './useWorktrees.js';
 import { takeEditStop } from './sent-edit.js';
 import { withSuggestion } from './composer-suggestion.js';
+import { requestedTab } from './session-token.js';
+import {
+  previousTab,
+  serializeSeen,
+  startConsoleTrail,
+  startTabTrail,
+  withConsoleSelected,
+  withConsoles,
+  withPassEnded,
+  withTabPassed,
+  withTabSelected,
+  withTabs,
+  type ConsoleTrail,
+  type TabTrail,
+} from './tab-trail.js';
 
 const ACTIVE_TAB_KEY = 'agent-workbench.activeTab';
+const TAB_TRAIL_KEY = 'agent-workbench.tabTrail';
+const CONSOLE_TRAIL_KEY = 'agent-workbench.consoleTrail';
 
-function readActiveTab(): TerminalId | null {
+function readSession(key: string): string | null {
   try {
-    return window.sessionStorage.getItem(ACTIVE_TAB_KEY);
+    return window.sessionStorage.getItem(key);
   } catch {
     return null;
+  }
+}
+
+/** `null` lo borra. Sin sessionStorage, un F5 vuelve a la primera y sin recorrido. */
+function writeSession(key: string, value: string | null): void {
+  try {
+    if (value === null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, value);
+  } catch {
+    // Solo se pierde en un F5.
   }
 }
 
@@ -159,11 +186,22 @@ export interface Workspace {
    */
   pendingOpens: readonly PendingOpen[];
   activeTerminalId: TerminalId | null;
+  /** A donde vuelve `Shift+Tab`: la ultima en la que se estuvo (`tab-trail.ts`). null si no hay. */
+  previousTerminalId: TerminalId | null;
+  /** Se esta pasando por las pestanas con `Alt` apretado: hay que avisar cuando se suelte. */
+  passingTabs: boolean;
   projects: ProjectSummary[];
   indexStatus: IndexStatus;
   error: WorkspaceError | null;
   dismissError: () => void;
   setActiveTerminal: (terminalId: TerminalId) => void;
+  /** La muestra sin contarla como visitada: `Alt+→` con `Alt` todavia apretado. */
+  passTerminal: (terminalId: TerminalId) => void;
+  /** Se solto `Alt`: en la que quedo, si se esta. */
+  endPass: () => void;
+  /** Que consola se ve en cada carpeta, con `activeConsole` (§6.0.1). */
+  consoleTrail: ConsoleTrail;
+  setActiveConsole: (terminalId: TerminalId) => void;
   openTerminal: (options: OpenTerminalRequest) => void;
   /** Abre una consola del sistema en ese directorio. */
   openShell: (cwd: string) => void;
@@ -282,20 +320,44 @@ export function useWorkspace(): Workspace {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [indexStatus, setIndexStatus] = useState<IndexStatus>(EMPTY_INDEX_STATUS);
   /*
-    La activa sobrevive a F5 (0.5.0, pedido del usuario: recargar lo llevaba a la
-    primera). Va a `sessionStorage`: es de esta ventana, y el id de una pestana
+    La activa y el recorrido de esta ventana (30-11-2026, §6.8.1): al cerrar una se
+    vuelve a la ultima en la que se estuvo, y hasta ese dia a la primera. Las
+    reglas estan en `tab-trail.ts`.
+
+    Los dos sobreviven a F5 (la activa, desde la 0.5.0: recargar llevaba a la
+    primera). Van a `sessionStorage`: son de esta ventana, y el id de una pestana
     vale mientras no se reinicie el servidor; despues de reiniciarlo no esta en la
     lista y se elige la primera, como siempre.
   */
-  const [activeTerminalId, setActiveTerminalId] = useState<TerminalId | null>(readActiveTab);
-  useEffect(() => {
-    try {
-      if (activeTerminalId === null) window.sessionStorage.removeItem(ACTIVE_TAB_KEY);
-      else window.sessionStorage.setItem(ACTIVE_TAB_KEY, activeTerminalId);
-    } catch {
-      // Sin sessionStorage, un F5 vuelve a la primera: lo de antes.
-    }
-  }, [activeTerminalId]);
+  const [tabTrail, setTabTrail] = useState<TabTrail>(() =>
+    startTabTrail(readSession(ACTIVE_TAB_KEY), readSession(TAB_TRAIL_KEY)),
+  );
+  const activeTerminalId = tabTrail.active;
+  useEffect(() => writeSession(ACTIVE_TAB_KEY, activeTerminalId), [activeTerminalId]);
+  useEffect(() => writeSession(TAB_TRAIL_KEY, serializeSeen(tabTrail.seen)), [tabTrail.seen]);
+  const setActiveTerminal = useCallback(
+    (terminalId: TerminalId) => setTabTrail((current) => withTabSelected(current, terminalId)),
+    [],
+  );
+  const passTerminal = useCallback(
+    (terminalId: TerminalId) => setTabTrail((current) => withTabPassed(current, terminalId)),
+    [],
+  );
+  const endPass = useCallback(() => setTabTrail(withPassEnded), []);
+  /*
+    `/?tab=<id>` (hito 38): la pestana que pide la direccion se activa con la
+    primera lista, y solo si esta en ella. Es lo que abre el aviso del telefono.
+  */
+  const pendingTab = useRef<TerminalId | null>(requestedTab);
+  /** Las consolas del pie, con la misma regla y cada carpeta la suya (§6.0.1). */
+  const [consoleTrail, setConsoleTrail] = useState<ConsoleTrail>(() =>
+    startConsoleTrail(readSession(CONSOLE_TRAIL_KEY)),
+  );
+  useEffect(() => writeSession(CONSOLE_TRAIL_KEY, serializeSeen(consoleTrail.seen)), [consoleTrail.seen]);
+  const setActiveConsole = useCallback(
+    (terminalId: TerminalId) => setConsoleTrail((current) => withConsoleSelected(current, terminalId)),
+    [],
+  );
   const [waking, setWaking] = useState<Set<TerminalId>>(new Set());
   /*
     Que esta haciendo la CLI de cada pestana.
@@ -454,11 +516,12 @@ export function useWorkspace(): Workspace {
           // La pestana activa se elige solo entre las de la CLI: una consola
           // vive en el panel derecho y no tiene por que robar el foco de la
           // barra de pestanas.
-          const agentTabs = message.terminals.filter((t) => t.kind === 'agent');
-          setActiveTerminalId((current) => {
-            if (current !== null && agentTabs.some((t) => t.terminalId === current)) return current;
-            return agentTabs[0]?.terminalId ?? null;
-          });
+          const agentIds = message.terminals.filter((t) => t.kind === 'agent').map((t) => t.terminalId);
+          const consoles = message.terminals.filter((t) => t.kind === 'shell');
+          const requested = pendingTab.current;
+          pendingTab.current = null;
+          setTabTrail((current) => withTabs(current, agentIds, requested));
+          setConsoleTrail((current) => withConsoles(current, consoles));
           // El aviso de una continuacion se va con su pestana.
           setHandoffs((current) => {
             if (current.size === 0) return current;
@@ -569,7 +632,7 @@ export function useWorkspace(): Workspace {
           if (ownRequests.current.delete(message.requestId)) {
             // Abrir una consola no cambia de pestana: se abre al costado.
             if (message.terminal.kind === 'agent') {
-              setActiveTerminalId(message.terminal.terminalId);
+              setActiveTerminal(message.terminal.terminalId);
             }
           }
           const waiting = pendingOpen.current.get(message.requestId);
@@ -716,7 +779,7 @@ export function useWorkspace(): Workspace {
       offReopen();
       connection.close();
     };
-  }, [connection, drafts, dropPending, dropAllPending]);
+  }, [connection, drafts, dropPending, dropAllPending, setActiveTerminal]);
 
   /*
     Los borradores del cuadro (§6.29), aparte de la conexion. Al reconectar
@@ -955,11 +1018,17 @@ export function useWorkspace(): Workspace {
     /** Hito 31: las pedidas que el servidor todavia no confirmo. */
     pendingOpens,
     activeTerminalId,
+    previousTerminalId: previousTab(tabTrail),
+    passingTabs: tabTrail.passing,
     projects,
     indexStatus,
     error,
     dismissError,
-    setActiveTerminal: setActiveTerminalId,
+    setActiveTerminal,
+    passTerminal,
+    endPass,
+    consoleTrail,
+    setActiveConsole,
     openTerminal,
     openShell,
     closeTerminal,

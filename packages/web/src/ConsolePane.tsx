@@ -87,7 +87,7 @@ export function ConsolePane({
   hideCount = 0,
 }: ConsolePaneProps): JSX.Element {
   const label = shellName ?? t('console.name');
-  const active = shells.find((shell) => shell.terminalId === activeShellId) ?? shells[0] ?? null;
+  const active = shells.find((shell) => shell.terminalId === activeShellId) ?? null;
 
   return (
     <section className="console-pane">

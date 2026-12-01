@@ -88,7 +88,7 @@ import {
 } from './narrow-layout.js';
 import { useNarrow } from './useNarrow.js';
 import { useThreadTools } from './useThreadTools.js';
-import { requestedTab } from './session-token.js';
+import { activeConsole } from './tab-trail.js';
 import { useProjectLocations } from './useProjectLocations.js';
 import { useVault } from './useVault.js';
 import { useWorkspace } from './useWorkspace.js';
@@ -215,11 +215,17 @@ export function App(): JSX.Element {
     shells,
     pendingOpens,
     activeTerminalId,
+    previousTerminalId,
+    passingTabs,
     projects,
     indexStatus,
     error,
     dismissError,
     setActiveTerminal,
+    passTerminal,
+    endPass,
+    consoleTrail,
+    setActiveConsole,
     openTerminal,
     openShell,
     closeTerminal,
@@ -283,6 +289,15 @@ export function App(): JSX.Element {
       setActiveTerminal(terminalId);
     },
     [activeTerminalId, dismissError, setActiveTerminal],
+  );
+
+  /** Igual, con `Alt` apretado: se ve, pero no cuenta como visitada hasta que se suelta (§6.8.1). */
+  const passTab = useCallback(
+    (terminalId: TerminalId) => {
+      if (terminalId !== activeTerminalId) dismissError();
+      passTerminal(terminalId);
+    },
+    [activeTerminalId, dismissError, passTerminal],
   );
 
   /*
@@ -446,25 +461,6 @@ export function App(): JSX.Element {
     setNarrowViewWanted(view);
     writeStored(NARROW_VIEW_STORAGE_KEY, view);
   }, []);
-
-  /*
-    `/?tab=<id>` (hito 38): la pestana que pide la direccion se activa cuando
-    llega la primera lista, y solo si esta en ella. Es lo que abre el aviso del
-    telefono. El oyente se engancha despues del de `useWorkspace`, que elige la
-    activa de siempre en el mismo mensaje: el ultimo `set` gana.
-  */
-  const pendingTab = useRef<string | null>(requestedTab);
-  useEffect(() => {
-    if (pendingTab.current === null) return;
-    return connection.onMessage((message) => {
-      if (message.type !== 'terminal.list' || pendingTab.current === null) return;
-      const wanted = pendingTab.current;
-      pendingTab.current = null;
-      if (message.terminals.some((terminal) => terminal.terminalId === wanted && terminal.kind === 'agent')) {
-        setActiveTerminal(wanted);
-      }
-    });
-  }, [connection, setActiveTerminal]);
 
   /*
     El buscador global (hito 29), sobre la copia. Solo con otra CLI y con algo
@@ -690,10 +686,13 @@ export function App(): JSX.Element {
     [shells, activeTerminal],
   );
 
-  const [activeShellId, setActiveShellId] = useState<TerminalId | null>(null);
-
-  const activeShell =
-    consoleShells.find((shell) => shell.terminalId === activeShellId) ?? consoleShells[0] ?? null;
+  /*
+    La que se ve: la ultima que se uso en esta carpeta, y la recien abierta
+    (30-11-2026, §6.0.1). Cada carpeta recuerda la suya, asi que elegir una en
+    otro proyecto no cambia la de este. Las reglas, en `tab-trail.ts`.
+  */
+  const activeShellId = activeTerminal === null ? null : activeConsole(consoleTrail, activeTerminal.cwd);
+  const activeShell = consoleShells.find((shell) => shell.terminalId === activeShellId) ?? null;
 
   /*
     La fila de teclas de la vista angosta (hito 38): a la pty que se ve, como si
@@ -1233,24 +1232,6 @@ export function App(): JSX.Element {
     panels.setVisible('console', false);
   }, [shells, closeTerminal, panels]);
 
-  /*
-    La consola que acaba de nacer pasa a ser la que se mira.
-
-    No se puede hacer en `openConsoleHere`: el servidor asigna el id y la
-    respuesta no viene casada con el pedido —una consola no es la pestaña
-    activa, asi que no lleva `requestId`—. Se detecta la aparicion, que ademas
-    cubre la que abre desplegar la consola: la primera consola de un
-    directorio queda activa sola.
-  */
-  const knownShells = useRef(new Set<TerminalId>());
-
-  useEffect(() => {
-    const fresh = consoleShells.filter((shell) => !knownShells.current.has(shell.terminalId));
-    for (const shell of consoleShells) knownShells.current.add(shell.terminalId);
-    const last = fresh[fresh.length - 1];
-    if (last !== undefined) setActiveShellId(last.terminalId);
-  }, [consoleShells]);
-
   /** Abre una consola mas en el directorio de la pestana activa. */
   const openConsoleHere = useCallback(() => {
     if (activeTerminal === null) return;
@@ -1323,32 +1304,42 @@ export function App(): JSX.Element {
       const currentIndex = terminals.findIndex((t) => t.terminalId === activeTerminalId);
       const nextIndex = (currentIndex + offset + terminals.length) % terminals.length;
       const next = terminals[nextIndex];
-      if (next !== undefined) selectTab(next.terminalId);
+      if (next !== undefined) passTab(next.terminalId);
     },
-    [terminals, activeTerminalId, selectTab],
+    [terminals, activeTerminalId, passTab],
   );
 
   /*
-    La pestana anterior, para volver de un salto.
-
-    Es **en la que se estaba trabajando**, no la mas reciente en el tiempo: es
-    lo que hace que apretar el atajo dos veces vuelva a donde uno estaba.
+    Con `Alt` apretado se pasa de largo, como en el `Alt+Tab` del sistema: se esta
+    en la pestana en la que se suelta (§6.8.1). Se escucha solo mientras se pasa.
+    Ademas del `keyup` de `Alt`, que se pierde si el foco se va a otra ventana o a
+    un menu del sistema, vale cualquier entrada que llegue sin `Alt`.
   */
-  const previousTerminalId = useRef<TerminalId | null>(null);
-  const lastActiveId = useRef<TerminalId | null>(null);
   useEffect(() => {
-    if (activeTerminalId === lastActiveId.current) return;
-    previousTerminalId.current = lastActiveId.current;
-    lastActiveId.current = activeTerminalId;
-  }, [activeTerminalId]);
+    if (!passingTabs) return;
+    const onInput = (event: KeyboardEvent | PointerEvent): void => {
+      if (!event.altKey) endPass();
+    };
+    window.addEventListener('keyup', onInput, true);
+    window.addEventListener('keydown', onInput, true);
+    window.addEventListener('pointerdown', onInput, true);
+    window.addEventListener('blur', endPass);
+    return () => {
+      window.removeEventListener('keyup', onInput, true);
+      window.removeEventListener('keydown', onInput, true);
+      window.removeEventListener('pointerdown', onInput, true);
+      window.removeEventListener('blur', endPass);
+    };
+  }, [passingTabs, endPass]);
 
+  /*
+    La pestana anterior, para volver de un salto: la ultima en la que se estuvo,
+    que es a donde vuelve cerrar la que se ve (`tab-trail.ts`). Apretar el atajo
+    dos veces vuelve a donde uno estaba.
+  */
   const goToPreviousTab = useCallback(() => {
-    const target = previousTerminalId.current;
-    if (target === null || target === activeTerminalId) return;
-    // Puede haberse cerrado mientras tanto.
-    if (!terminals.some((terminal) => terminal.terminalId === target)) return;
-    selectTab(target);
-  }, [activeTerminalId, terminals, selectTab]);
+    if (previousTerminalId !== null) selectTab(previousTerminalId);
+  }, [previousTerminalId, selectTab]);
 
   /**
    * Atajos propios.
@@ -1941,7 +1932,7 @@ export function App(): JSX.Element {
         cwd={activeTerminal.cwd}
         shellName={consoleShellName}
         theme={terminalTheme.resolved}
-        onSelect={setActiveShellId}
+        onSelect={setActiveConsole}
         onOpen={openConsoleHere}
         // Cerrar la ultima de un proyecto la deja cerrada: nada abre otra sola (§6.0.1).
         onCloseShell={closeTerminal}
