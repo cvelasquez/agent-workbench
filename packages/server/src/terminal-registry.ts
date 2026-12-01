@@ -57,6 +57,8 @@ const MAX_TERMINALS = 24;
 
 /** Cuanto se espera a que termine la CLI de una pestana que se relanza. */
 const RESTART_EXIT_TIMEOUT_MS = 10_000;
+/** Cuanto se espera a que terminen las CLIs al apagar el servidor. */
+const EXIT_WAIT_MS = 1_000;
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
@@ -1143,18 +1145,32 @@ export class TerminalRegistry extends EventEmitter {
     this.emit('changed');
   }
 
-  /** Termina todo. Solo para el apagado del servidor. */
-  disposeAll(): void {
+  /**
+   * Termina todo. Solo para el apagado del servidor. Se cumple cuando las CLIs
+   * terminaron, o a los `EXIT_WAIT_MS`: lo ultimo que escriben al cerrarse tambien
+   * va a la copia propia (§13.5).
+   */
+  async disposeAll(): Promise<void> {
+    const exits: Promise<void>[] = [];
     for (const entry of this.terminals.values()) {
       entry.listeners.clear();
       // Sin pasada final: los adaptadores ya se liberaron (B4 del hito 25).
       entry.launchHook.cancel();
       entry.stopWatchingActivity?.();
-      entry.session?.dispose();
+      if (entry.session === null) continue;
+      exits.push(entry.session.exited);
+      entry.session.dispose();
     }
     this.terminals.clear();
     this.activity.clear();
     this.order = [];
+    if (exits.length === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    const tooLong = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, EXIT_WAIT_MS);
+    });
+    await Promise.race([Promise.all(exits), tooLong]);
+    clearTimeout(timer);
   }
 
   /**

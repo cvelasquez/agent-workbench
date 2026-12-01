@@ -114,6 +114,16 @@ export function notesStatePath(): string {
   return path.join(appConfigDir(), 'notes.json');
 }
 
+/**
+ * Lo que esta PC sabe de las notas que comparte con cada otra (§13.16): la
+ * ultima version que las dos tuvieron igual, y las que se cerraron alla y aca se
+ * conservan. Aparte de `notes.json`: una version anterior lo reescribe entero
+ * sin conocerlo, y ademas ese se reescribe con cada pausa del teclado.
+ */
+export function notesSyncPath(): string {
+  return path.join(appConfigDir(), 'notes-sync.json');
+}
+
 export function notesImagesDir(): string {
   return path.join(appConfigDir(), 'notes-images');
 }

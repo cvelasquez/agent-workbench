@@ -131,6 +131,21 @@ const ORIGIN_REFUSED_TEXT = 'Origin not allowed.\nOrigen no permitido.';
 const TOKEN_MISSING_TEXT =
   'The session token is missing. Open the URL the server printed at startup.\n' +
   'Falta el token de sesión. Abre la URL que imprimió el servidor al arrancar.';
+/** Al cerrar: cuanto se espera a las listas, hasta cuando se copian conversaciones y cuando se sale pase lo que pase. */
+const CLOSE_LISTS_MS = 1_000;
+const CLOSE_COPY_MS = 3_500;
+const CLOSE_LIMIT_MS = 6_000;
+
+/** Espera a `work`, pero no mas de `ms`. Nunca rechaza. */
+async function atMost(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const tooLong = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  await Promise.race([work.catch(() => undefined), tooLong]);
+  clearTimeout(timer);
+}
+
 const NOT_FOUND_TEXT = 'Not found.\nNo encontrado.';
 /** Solo con el acceso remoto andando: a quien llega de otro equipo, como se entra. */
 const PAIRING_HINT_TEXT =
@@ -654,12 +669,26 @@ async function main(): Promise<void> {
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
+    const startedAt = Date.now();
     console.log('\nClosing Agent Workbench...');
+    // Pase lo que pase se sale: nada de lo de abajo puede dejar la app colgada.
+    setTimeout(() => process.exit(0), CLOSE_LIMIT_MS);
 
     stopWatching();
     detachSocket();
-    // Cancela los temporizadores de la copia; lo pendiente se copia en el proximo arranque.
-    vault.dispose();
+    /*
+      Antes de tocar las CLIs: las notas, y las listas que leen las otras PCs
+      (§13.16, §13.17). Son pocos KB; cerrar las CLIs puede tardar, y con la X de
+      la ventana hay unos 5 s para todo.
+    */
+    void atMost(Promise.all([notes.flush(), vault.flushLists()]), CLOSE_LISTS_MS).then(() => closeAll(startedAt));
+  };
+
+  const closeAll = (startedAt: number): void => {
+    // Las conversaciones que tuvieron una CLI en este arranque: lo ultimo de cada una sale ahora (§13.5).
+    const live = registry
+      .list()
+      .flatMap(({ agent, sessionId, sleeping }) => (agent !== null && sessionId.length > 0 && !sleeping ? [{ agent, sessionId }] : []));
     conversations.disposeAll();
     /*
       Suelta los adaptadores ya, y la promesa espera lo que alguno tiene que
@@ -670,10 +699,13 @@ async function main(): Promise<void> {
     repos.disposeAll();
     void memory.disposeAll();
     // Los procesos no sobreviven al cierre; las pestanas si, en disco.
-    registry.disposeAll();
+    const exited = registry.disposeAll();
+    // La copia propia saca lo que esperaba su calma y suelta lo suyo; lo que no alcance se copia en el proximo arranque.
+    const copied = vault.close({ live, exited, until: startedAt + CLOSE_COPY_MS });
     remote.dispose();
 
     void Promise.all([
+      copied,
       store.flush(),
       archived.flush(),
       notes.flush(),
@@ -697,6 +729,14 @@ async function main(): Promise<void> {
 
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  /*
+    Cerrar la ventana de la consola con la X (01-12-2026). En Windows llega como
+    SIGHUP: sin atenderlo el proceso muere en el acto (36 ms, medido), sin guardar
+    ni copiar nada; atendiendolo, Windows da unos 5 s. Solo ahi: en macOS y Linux
+    SIGHUP es tambien lo que `nohup` hace ignorar, y engancharlo cerraria un
+    servidor que alguien dejo corriendo a proposito.
+  */
+  if (process.platform === 'win32') process.on('SIGHUP', shutdown);
 }
 
 main().catch((error: unknown) => {

@@ -37,6 +37,14 @@
  * Una sesion que falla cuenta, se loguea y **no corta la pasada**. Un disco
  * lleno si la corta: seguir solo dejaria mas temporales.
  *
+ * **Las notas sueltas salen aparte de la pasada** (`publishNotes`, §13.16): una
+ * pasada espera a que la barra este quieta, y con un agente trabajando eso puede
+ * ser mucho rato.
+ *
+ * **Al cerrar la app sale lo que esperaba su calma** (`flushLists` y
+ * `flushSessions`): sin eso, lo ultimo de cada conversacion y la ultima nota se
+ * quedaban en esta PC hasta volver a abrirla.
+ *
  * El escritor no conoce el socket ni el dialogo: expone su estado
  * (`snapshot`) y avisa cuando cambia (`onChange`). Quien lo usa decide cuando
  * pedir una pasada y como mostrarla.
@@ -64,7 +72,7 @@ import type { AppSettings } from '../settings-store.js';
 import type { PeerWorktree } from '../worktrees/peers.js';
 import type { VaultCatalog } from './catalog.js';
 import { copyProjectMemory, measureProjectMemory } from './memory-copy.js';
-import { copyNotes, type NotesCopySource } from './notes-copy.js';
+import { copyNotes, type NotesCopyNote, type NotesCopyResult, type NotesCopySource, type NotesStamper } from './notes-copy.js';
 import { assetFile, notesRoot, sessionsRoot, worktreesRoot } from './paths.js';
 import { readWholeSession } from './read-session.js';
 import { imageKey, serializeSession, type SerializedSession, type VaultImageInput } from './serialize.js';
@@ -88,6 +96,17 @@ import { DEFAULT_WRITE_DEPS, writeSessionFile, type VaultWriteDeps } from './wri
 export const VAULT_WRITER_REVISION = 2;
 /** Cuanto tiene que llevar quieta una sesion para copiarla. */
 export const CALM_MS = 60_000;
+/**
+ * Cuanto tienen que llevar quietas las notas para publicarse. Es poco a
+ * proposito: son pocos KB, y quien apaga la laptop despues de anotar algo no
+ * espera un minuto (§13.16).
+ */
+export const NOTES_CALM_MS = 5_000;
+/** Si publicar las notas falla (un disco lleno, el sincronizador con el archivo tomado), cuando se reintenta. */
+export const NOTES_RETRY_MS = 30_000;
+/** Al cerrar: hasta cuando atras se mira una sesion que no esta en una pestana, y cuantas. */
+export const FLUSH_RECENT_MS = 10 * 60_000;
+export const FLUSH_MAX_SESSIONS = 40;
 /** Los pedidos de pasada se juntan: corre a los 5 s del ultimo. */
 export const PASS_DEBOUNCE_MS = 5_000;
 /** Un temporal propio mas viejo que esto quedo de un proceso que murio: se borra. */
@@ -173,7 +192,7 @@ export interface VaultPassReport {
   notesWritten: boolean;
   /** Hito 59: imagenes y archivos de notas que hubo que escribir. */
   notesAssets: number;
-  /** Hito 59: las notas cambiaron hace menos de un minuto y esperan su calma. */
+  /** Hito 59: las notas cambiaron recien y esperan su calma. */
   notesPending: boolean;
   /** §13.17: se reescribio la lista de ramas de esta PC. */
   worktreesWritten: boolean;
@@ -193,6 +212,16 @@ export interface VaultNotesTarget {
   source: NotesCopySource;
   sourceId: string;
   host: string;
+  /** Que ediciones incluye cada nota (§13.16). */
+  stamper?: NotesStamper;
+}
+
+/** Lo que salio al cerrar la app. */
+export interface VaultFlushReport {
+  written: number;
+  /** Las que no llegaron: se acabo el tiempo. Se copian en el proximo arranque. */
+  skipped: number;
+  failed: number;
 }
 
 export interface VaultWriterSnapshot {
@@ -324,8 +353,20 @@ export class VaultWriter {
   private notesTarget: VaultNotesTarget | null = null;
   /** Cuando cambiaron por ultima vez; 0 si no cambiaron en este proceso. */
   private notesChangedAt = 0;
-  /** Hay algo de las notas que la pasada tiene que mirar. Al arrancar y al mudar la carpeta si: se compara con la copia en disco. */
+  /** Hay algo de las notas sin publicar. Al arrancar y al mudar la carpeta si: se compara con la copia en disco. */
   private notesDirty = true;
+  private notesTimer: unknown = null;
+  /** Las publicaciones van en fila: dos a la vez leerian y escribirian la misma lista. */
+  private notesRun: Promise<void> = Promise.resolve();
+  /** Las notas como quedaron publicadas, o null si hay algo sin publicar. */
+  private published: readonly NotesCopyNote[] | null = null;
+  private readonly publishedListeners = new Set<() => void>();
+  /** El aviso de que las notas no se pudieron publicar, mientras sea el ultimo. */
+  private notesError: ServerText | null = null;
+
+  /** La pasada en curso, para esperarla al cerrar, y si ya se esta cerrando: no empieza otra sesion. */
+  private passRun: Promise<unknown> = Promise.resolve();
+  private closing = false;
 
   /** §13.17: las ramas que se publican, si el servidor las engancho. */
   private worktreesTarget: VaultWorktreesTarget | null = null;
@@ -371,7 +412,7 @@ export class VaultWriter {
    * Con la copia apagada no hace nada.
    */
   requestPass(): void {
-    if (this.disposed || !this.options.settings.get().vault.enabled) return;
+    if (this.disposed || this.closing || !this.options.settings.get().vault.enabled) return;
     if (this.activity !== 'idle') {
       this.passQueued = true;
       return;
@@ -388,7 +429,7 @@ export class VaultWriter {
    * cargada, o hay algo en curso (entonces queda anotada).
    */
   async pass(): Promise<VaultPassReport | null> {
-    if (this.disposed || !this.options.settings.get().vault.enabled) return null;
+    if (this.disposed || this.closing || !this.options.settings.get().vault.enabled) return null;
     if (this.activity !== 'idle') {
       this.passQueued = true;
       return null;
@@ -405,7 +446,9 @@ export class VaultWriter {
     this.activity = 'writing';
     this.emit();
     try {
-      const report = await this.runPass(dir);
+      const run = this.runPass(dir);
+      this.passRun = run.catch(() => undefined);
+      const report = await run;
       this.lastPass = report;
       return report;
     } finally {
@@ -439,31 +482,126 @@ export class VaultWriter {
     this.activity = activity;
     this.emit();
     try {
+      // Una publicacion de las notas que ya empezo termina en la carpeta que tenia.
+      await this.notesRun;
       return await run();
     } finally {
       this.finishExclusive();
     }
   }
 
-  /** Hito 59: engancha las notas de esta PC. Sin esto la pasada no las copia. */
+  /** Hito 59: engancha las notas de esta PC. Sin esto no se publican. */
   attachNotes(target: VaultNotesTarget): void {
     this.notesTarget = target;
     this.notesDirty = true;
+    this.published = null;
   }
 
-  /**
-   * Las notas cambiaron (o se volvio a marcar la casilla): la pasada las mira
-   * cuando lleven `CALM_MS` quietas. No pide la pasada: eso lo hace el servicio.
-   */
+  /** Las notas cambiaron: salen cuando lleven `NOTES_CALM_MS` quietas. */
   notesChanged(at: number = this.now()): void {
     this.notesChangedAt = at;
     this.notesDirty = true;
+    this.published = null;
+    this.scheduleNotes(NOTES_CALM_MS);
   }
 
-  /** Que la pasada siguiente mire las notas sin esperar la calma: se volvio a marcar la casilla, o se mudo la carpeta. */
+  /** Que la publicacion siguiente mire las notas sin esperar la calma: se volvio a marcar la casilla, o se mudo la carpeta. */
   markNotesDirty(): void {
     this.notesChangedAt = 0;
     this.notesDirty = true;
+    this.published = null;
+  }
+
+  /** Las notas como quedaron en la lista de esta PC, o null si hay algo sin publicar. Es lo que se compara con las otras PCs. */
+  publishedNotes(): readonly NotesCopyNote[] | null {
+    return this.published;
+  }
+
+  /** Avisa cada vez que las notas quedan publicadas, cambiaran o no. */
+  onNotesPublished(listener: () => void): () => void {
+    this.publishedListeners.add(listener);
+    return () => {
+      this.publishedListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Publica las notas de esta PC si hay algo sin publicar y llevan su calma
+   * (§13.16), sin esperar a una pasada. null si no habia nada que hacer. Lanza si
+   * no se pudo escribir: queda por publicar.
+   */
+  publishNotes(options: { ignoreCalm?: boolean } = {}): Promise<NotesCopyResult | null> {
+    const run = this.notesRun.then(() => this.publishNotesOnce(options.ignoreCalm === true));
+    this.notesRun = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Lo mismo, dejando un fallo en `lastError` y volviendo a intentarlo. */
+  async publishNotesSoon(): Promise<void> {
+    try {
+      await this.publishNotes();
+    } catch (error) {
+      this.notesFailed(error);
+      this.emit();
+      this.scheduleNotes(NOTES_RETRY_MS);
+    }
+  }
+
+  private async publishNotesOnce(ignoreCalm: boolean): Promise<NotesCopyResult | null> {
+    const target = this.notesTarget;
+    const dir = this.options.catalog.getDir();
+    if (target === null || dir === null || !this.notesDirty || this.disposed || this.activity === 'moving' || !this.copiesNotes()) return null;
+    const wait = this.notesChangedAt === 0 ? 0 : this.notesChangedAt + NOTES_CALM_MS - this.now();
+    if (!ignoreCalm && wait > 0) {
+      this.scheduleNotes(wait);
+      return null;
+    }
+    // Antes de leerlas: lo que cambie mientras se escriben las vuelve a marcar.
+    this.notesDirty = false;
+    let copied: NotesCopyResult;
+    try {
+      copied = await copyNotes(dir, target, this.writeDeps);
+    } catch (error) {
+      this.notesDirty = true;
+      throw error;
+    }
+    if (this.notesError !== null && this.lastError === this.notesError) {
+      this.lastError = null;
+      this.emit();
+    }
+    this.notesError = null;
+    if (!this.notesDirty) {
+      this.published = copied.notes;
+      for (const listener of [...this.publishedListeners]) listener();
+    }
+    return copied;
+  }
+
+  /** true si el respaldo copia las notas: encendido y con la casilla marcada. */
+  private copiesNotes(): boolean {
+    const { vault } = this.options.settings.get();
+    return vault.enabled && vault.notes;
+  }
+
+  private scheduleNotes(ms: number): void {
+    if (this.disposed || this.closing || this.notesTarget === null || !this.copiesNotes()) return;
+    if (this.notesTimer !== null) this.timers.clear(this.notesTimer);
+    this.notesTimer = this.timers.set(() => {
+      this.notesTimer = null;
+      void this.publishNotesSoon();
+    }, ms);
+  }
+
+  private notesFailed(error: unknown): ServerText {
+    const message = messageOf(error);
+    const text = serverText('vaultNotesFailed', { detail: message });
+    this.notesError = text;
+    this.lastError = text;
+    this.log.warn(`[vault] couldn't copy the notes: ${message}`);
+    return text;
   }
 
   /** §13.17: engancha las ramas aparte de esta PC. Sin esto la pasada no las publica. */
@@ -477,11 +615,77 @@ export class VaultWriter {
     this.worktreesDirty = true;
   }
 
+  // ---- Al cerrar la app -----------------------------------------------------
+
+  /**
+   * Publica ya las listas de esta PC, sin esperar ninguna calma: las notas y las
+   * ramas. No empieza otra pasada, y la que este en curso para al terminar la
+   * sesion que esta copiando.
+   */
+  async flushLists(): Promise<void> {
+    const dir = this.options.catalog.getDir();
+    if (this.disposed || dir === null || !this.options.settings.get().vault.enabled) return;
+    this.closing = true;
+    this.clearTimers();
+    if (this.activity === 'moving') return;
+    try {
+      await this.publishNotes({ ignoreCalm: true });
+    } catch (error) {
+      this.notesFailed(error);
+    }
+    const worktrees = this.worktreesTarget;
+    if (worktrees === null || !this.worktreesDirty) return;
+    try {
+      this.worktreesDirty = false;
+      await copyWorktrees(dir, { sourceId: worktrees.sourceId, host: worktrees.host, worktrees: worktrees.list() }, this.writeDeps);
+    } catch (error) {
+      this.worktreesDirty = true;
+      this.log.warn(`[vault] couldn't copy the list of separate branches: ${messageOf(error)}`);
+    }
+  }
+
+  /**
+   * Copia ya las sesiones que esperaban su calma: las de las pestanas abiertas
+   * (`live`, como `agent/sessionId`) y las que cambiaron hace poco, las mas nuevas
+   * primero, hasta `until`. Se mira el archivo y no lo que dice el indice: lo
+   * ultimo que escribio la CLI puede no haber llegado a el. Lo que no alcance se
+   * copia en el proximo arranque.
+   */
+  async flushSessions(live: ReadonlySet<string>, until: number): Promise<VaultFlushReport> {
+    const report: VaultFlushReport = { written: 0, skipped: 0, failed: 0 };
+    const dir = this.options.catalog.getDir();
+    if (this.disposed || dir === null || !this.options.settings.get().vault.enabled || this.activity === 'moving') return report;
+    this.closing = true;
+    this.clearTimers();
+    await this.passRun;
+    const keyOf = (candidate: Candidate): string => `${candidate.session.agent}/${candidate.session.summary.sessionId}`;
+    const since = this.now() - FLUSH_RECENT_MS;
+    const wanted = this.candidates()
+      .candidates.filter((candidate) => live.has(keyOf(candidate)) || candidate.session.summary.updatedAt >= since)
+      .sort((a, b) => Number(live.has(keyOf(b))) - Number(live.has(keyOf(a))) || b.session.summary.updatedAt - a.session.summary.updatedAt)
+      .slice(0, FLUSH_MAX_SESSIONS);
+    for (const candidate of wanted) {
+      if (this.now() >= until) {
+        report.skipped += 1;
+        continue;
+      }
+      try {
+        if ((await this.passOne(dir, candidate, true)).kind === 'written') report.written += 1;
+      } catch (error) {
+        report.failed += 1;
+        this.log.warn(`[vault] couldn't copy ${keyOf(candidate)} while closing: ${messageOf(error)}`);
+        if (isNoSpace(error)) break;
+      }
+    }
+    return report;
+  }
+
   /** Cancela los temporizadores. No espera la pasada en curso: lo que quede se copia en el proximo arranque. */
   dispose(): void {
     this.disposed = true;
     this.clearTimers();
     this.listeners.clear();
+    this.publishedListeners.clear();
   }
 
   // ---- Internos -----------------------------------------------------------
@@ -501,6 +705,10 @@ export class VaultWriter {
     if (this.calmTimer !== null) this.timers.clear(this.calmTimer);
     this.debounceTimer = null;
     this.calmTimer = null;
+    if ((this.disposed || this.closing) && this.notesTimer !== null) {
+      this.timers.clear(this.notesTimer);
+      this.notesTimer = null;
+    }
   }
 
   private finishExclusive(): void {
@@ -582,7 +790,7 @@ export class VaultWriter {
     this.setProgress(0, candidates.length, true);
 
     for (const [position, candidate] of candidates.entries()) {
-      if (this.disposed) break;
+      if (this.disposed || this.closing) break;
       const { agent } = candidate.session;
       const { sessionId } = candidate.session.summary;
       try {
@@ -640,7 +848,7 @@ export class VaultWriter {
       await nextTurn();
     }
 
-    if (report.aborted === null && !this.disposed) {
+    if (report.aborted === null && !this.disposed && !this.closing) {
       // §13.17: las ramas de esta PC, para las otras. Sin calma: son pocos KB y cambian al crear, quitar o pasar algo a una rama.
       const worktrees = this.worktreesTarget;
       if (worktrees !== null && this.worktreesDirty) {
@@ -662,8 +870,9 @@ export class VaultWriter {
       }
     }
 
-    if (report.aborted === null && !this.disposed) {
+    if (report.aborted === null && !this.disposed && !this.closing) {
       for (const project of this.options.index.getProjects()) {
+        if (this.closing) break;
         if (!project.cwdExists || project.cwd.length === 0) continue;
         try {
           const copied = await copyProjectMemory(dir, project.cwd, this.options.platform, this.writeDeps);
@@ -679,25 +888,16 @@ export class VaultWriter {
           }
         }
       }
-      // Hito 59 (§13.16): las notas de esta PC, con la casilla marcada y un minuto quietas.
-      const notes = this.notesTarget;
-      if (report.aborted === null && notes !== null && this.notesDirty && this.options.settings.get().vault.notes) {
-        const due = this.notesChangedAt + CALM_MS;
-        if (this.notesChangedAt > 0 && this.now() < due) {
-          report.notesPending = true;
-          calmDue = calmDue === null ? due : Math.min(calmDue, due);
-        } else {
-          try {
-            const copied = await copyNotes(dir, notes, this.writeDeps);
-            this.notesDirty = false;
-            report.notesWritten = copied.written;
-            report.notesAssets = copied.assetsWritten;
-          } catch (error) {
-            const message = messageOf(error);
-            thrown = serverText('vaultNotesFailed', { detail: message });
-            this.log.warn(`[vault] couldn't copy the notes: ${message}`);
-            if (isNoSpace(error)) report.aborted = message;
-          }
+      // Hito 59 (§13.16): las notas, si quedo algo sin publicar. Con su calma pendiente las publica su temporizador.
+      if (report.aborted === null && this.notesTarget !== null && this.notesDirty && this.copiesNotes()) {
+        try {
+          const copied = await this.publishNotes();
+          report.notesPending = copied === null && this.notesDirty;
+          report.notesWritten = copied?.written ?? false;
+          report.notesAssets = copied?.assetsWritten ?? 0;
+        } catch (error) {
+          thrown = this.notesFailed(error);
+          if (isNoSpace(error)) report.aborted = messageOf(error);
         }
       }
       await this.sweepTemporaries(dir);
@@ -710,7 +910,7 @@ export class VaultWriter {
     else if (report.aborted === null) this.lastError = null;
     report.durationMs = this.lastPassAt - startedAt;
 
-    if (calmDue !== null && !this.disposed) {
+    if (calmDue !== null && !this.disposed && !this.closing) {
       this.calmTimer = this.timers.set(() => {
         this.calmTimer = null;
         void this.pass();
@@ -727,7 +927,8 @@ export class VaultWriter {
     });
   }
 
-  private async passOne(dir: string, candidate: Candidate): Promise<PassOutcome> {
+  /** `closing`: al cerrar la app no se espera la calma ni se confia en lo que el indice ya sabia. */
+  private async passOne(dir: string, candidate: Candidate, closing = false): Promise<PassOutcome> {
     const { session, history } = candidate;
     const { agent } = session;
     const { sessionId } = session.summary;
@@ -746,6 +947,7 @@ export class VaultWriter {
 
     const seen = this.seen.get(key);
     if (
+      !closing &&
       seen !== undefined &&
       seen.updatedAt === session.summary.updatedAt &&
       seen.sizeBytes === session.summary.sizeBytes &&
@@ -771,7 +973,7 @@ export class VaultWriter {
       return { kind: 'up-to-date' };
     }
 
-    if (this.now() - item.mtimeMs < CALM_MS) return { kind: 'pending', due: item.mtimeMs + CALM_MS };
+    if (!closing && this.now() - item.mtimeMs < CALM_MS) return { kind: 'pending', due: item.mtimeMs + CALM_MS };
 
     const read = await this.readSession(candidate, item, { dir, header });
     if (read.kind !== 'ok') {
@@ -844,7 +1046,8 @@ export class VaultWriter {
         title: summary.title,
         titleSource: summary.titleSource,
         createdAt: null,
-        updatedAt: summary.updatedAt,
+        // Al cerrar, el archivo puede ser mas nuevo que lo que el indice sabia.
+        updatedAt: Math.max(summary.updatedAt, item.mtimeMs),
         cliVersionAtCopy: this.options.agents.get(agent)?.location?.version ?? null,
         partial: false,
         stepCount: null,

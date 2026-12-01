@@ -229,7 +229,8 @@ barra de proyectos, o desde ⚙ Ajustes, y **Activar** lo pone en marcha. Si
 eliges una carpeta que ya tiene un respaldo, como el de otra PC por un servicio
 de sincronización, se enciende solo. Desde ese momento copia todo lo que está en
 la barra y no está archivado, y vuelve a copiar una conversación un minuto
-después de que deja de cambiar. Nunca borra un archivo de esa carpeta.
+después de que deja de cambiar, o al cerrar la app. Nunca borra un archivo de esa
+carpeta.
 
 Con el respaldo encendido:
 
@@ -242,8 +243,11 @@ Con el respaldo encendido:
   ramas de las dos PCs, si la carpeta de la rama también está ahí.
 - También copia tus notas (**Incluir las notas**, marcada por defecto), y
   otra PC que comparte el respaldo las ofrece con **Importar** arriba de su
-  solapa **Notas**. La copia sigue a tus notas: una que cierras sale de ella,
-  pero sus imágenes y archivos se quedan en la carpeta.
+  solapa **Notas**. Una nota importada es la misma en las dos: lo que cambias en
+  una llega a la otra, con **Deshacer** al lado. Si cambiaron las dos, se juntan,
+  o quedan como dos notas si chocan. Cerrar una nota no la cierra en la otra PC,
+  que te lo dice y te deja elegir. La copia sigue a tus notas: una que cierras
+  sale de ella, pero sus imágenes y archivos se quedan en la carpeta.
 - Cualquier proyecto se puede exportar a Markdown.
 - Con más de una CLI, el filtro de la barra puede buscar **En conversaciones**:
   el texto de todo lo copiado, de todas las CLIs.

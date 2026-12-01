@@ -235,7 +235,8 @@ Sicherung oben in der Projektliste oder über ⚙ Einstellungen, und
 enthält, etwa die eines anderen PCs über einen Sync-Dienst, schaltet sie sich
 von selbst ein. Ab dann kopiert sie alles in der Seitenleiste, was
 nicht archiviert ist, und kopiert eine Unterhaltung erneut, eine Minute nachdem
-sie sich nicht mehr ändert. Aus diesem Ordner löscht sie nie eine Datei.
+sie sich nicht mehr ändert oder wenn Sie die App schließen. Aus diesem Ordner
+löscht sie nie eine Datei.
 
 Bei eingeschalteter Sicherung:
 
@@ -249,9 +250,13 @@ Bei eingeschalteter Sicherung:
   Ordner des Branches da ist.
 - Auch Ihre Notizen werden kopiert (**Notizen einschließen**, standardmäßig
   an), und ein anderer PC mit derselben Sicherung bietet oben in seinem Tab
-  **Notizen** an, sie zu **Importieren**. Die Kopie folgt Ihren Notizen: Eine
-  Notiz, die Sie schließen, verschwindet daraus, ihre Bilder und Dateien bleiben
-  aber im Ordner.
+  **Notizen** an, sie zu **Importieren**. Eine importierte Notiz ist auf beiden
+  dieselbe: Was Sie auf einem ändern, kommt auf dem anderen an, mit **Rückgängig**
+  daneben. Haben sich beide geändert, werden die Fassungen zusammengeführt oder
+  bei einem Konflikt als zwei Notizen behalten. Eine Notiz zu schließen schließt
+  sie nicht auf dem anderen PC: Er sagt es Ihnen und lässt Sie wählen. Die Kopie
+  folgt Ihren Notizen: Eine Notiz, die Sie schließen, verschwindet daraus, ihre
+  Bilder und Dateien bleiben aber im Ordner.
 - Jedes Projekt lässt sich als Markdown exportieren.
 - Mit mehr als einer CLI kann der Filter der Seitenleiste **In Unterhaltungen**
   suchen: im Text von allem, was kopiert wurde, aus allen CLIs.

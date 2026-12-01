@@ -350,8 +350,16 @@ touch credentials.
   PC's notes, unless the user turns that off: a list per PC
   (`notes/<host>-<hash>/notes.json`, so two PCs that share the folder never
   write the same one) and each image or file once, named by its content
-  (`notes/assets/`). The list follows the notes, so a closed one leaves it;
-  images and files are never deleted. Another PC's notes are validated whole and
+  (`notes/assets/`). The list follows the notes, so a closed one leaves it and
+  only its id stays; images and files are never deleted. Each note carries how many edits
+  of each PC it includes (a version vector), which is what keeps a note that two
+  PCs have the same on both without the two ever being open at once: the one that
+  includes every edit of the other wins, and when each lacks some they're merged
+  line by line from the version they both come from, or kept as two notes if they
+  clash. What this PC knows of those versions is in its own configuration
+  directory (`notes-sync.json`), and it's saved after the note and before the
+  list that mentions it. A replaced note keeps its previous version to undo;
+  closing one never closes it elsewhere. Another PC's notes are validated whole and
   imported only when the user asks: importing only adds, skips what this PC
   already has or closed, and leaves for later a note whose files haven't all
   arrived. The client names that PC by an id the server listed, never by a path.

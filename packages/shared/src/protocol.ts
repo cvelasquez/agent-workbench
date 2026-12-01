@@ -910,6 +910,23 @@ export interface ClientUpdateNoteMessage {
   type: 'notes.update';
   noteId: string;
   text: string;
+  /**
+   * El `Note.rev` del texto sobre el que se escribio; 0 si la nota no traia.
+   * Ausente con una pagina anterior: lo tecleado se toma tal cual.
+   */
+  rev?: number;
+}
+
+/** §13.16: volver al texto de antes de lo que llego de otra PC (`Note.from`). */
+export interface ClientUndoNoteMessage {
+  type: 'notes.undo';
+  noteId: string;
+}
+
+/** §13.16: la nota se cerro en otra PC y aca se conserva: no se vuelve a avisar. */
+export interface ClientKeepNoteMessage {
+  type: 'notes.keep';
+  noteId: string;
 }
 
 /** Cerrar una nota es borrarla, con sus imagenes. El cliente confirma antes. */
@@ -1633,6 +1650,8 @@ export type ClientMessage =
   | ClientVaultRevealMessage
   | ClientVaultSetNotesMessage
   | ClientNotesImportMessage
+  | ClientUndoNoteMessage
+  | ClientKeepNoteMessage
   | ClientLocationPreviewMessage
   | ClientLocationApplyMessage
   | ClientLocationRemoveMessage
@@ -3319,7 +3338,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'notes.update': {
       const noteId = asNonEmptyString(record['noteId']);
       const text = asString(record['text']);
-      return noteId === null || text === null ? null : { type: 'notes.update', noteId, text };
+      const rev = asFiniteNumber(record['rev']);
+      return noteId === null || text === null ? null : { type: 'notes.update', noteId, text, ...(rev !== null ? { rev } : {}) };
+    }
+    case 'notes.undo': {
+      const noteId = asNonEmptyString(record['noteId']);
+      return noteId === null ? null : { type: 'notes.undo', noteId };
+    }
+    case 'notes.keep': {
+      const noteId = asNonEmptyString(record['noteId']);
+      return noteId === null ? null : { type: 'notes.keep', noteId };
     }
     case 'notes.delete': {
       const noteId = asNonEmptyString(record['noteId']);

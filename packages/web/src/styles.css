@@ -6697,9 +6697,19 @@ kbd {
   gap: 6px;
 }
 
+/* Con lo que llego de otra PC (§13.16) es mas largo: se recorta antes que empujar los botones. */
 .note-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   color: var(--text-dim);
+}
+
+.note-undo {
+  flex: 0 0 auto;
+  font-size: 11px;
 }
 
 /* El visor grande. Encima de todo, y se va con un clic o con Esc. */

@@ -21,15 +21,20 @@
  *
  * Las imagenes entran por pegado, arrastre o el boton, y viajan por referencia:
  * la miniatura pide el contenido cuando se dibuja.
+ *
+ * Una nota que otra PC tambien tiene se mantiene al dia con ella (§13.16): el pie
+ * dice cuando el texto llego de alla, con "Deshacer", y una que se cerro alla lo
+ * dice arriba y ofrece cerrarla o conservarla. Nada se cierra solo.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MAX_NOTES, noteTitle, type Note, type NoteImage, type VaultNotesSource } from '@agent-workbench/shared';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MAX_NOTES, noteTitle, type Note, type NoteImage, type VaultNoteClosed, type VaultNotesSource } from '@agent-workbench/shared';
 import { noteSendTitle, noteToComposerTitle } from './agent-ui.js';
 import { formatBytes, formatWhen } from './i18n/format.js';
 import { t } from './i18n/index.js';
 import { tRich } from './i18n/rich.js';
 import { continueList } from './list-continuation.js';
+import { caretAfterChange } from './note-editing.js';
 import { noteImagesReady } from './note-to-composer.js';
 import { SectionHideButton } from './SectionHideButton.js';
 import { threadFontTitle } from './thread-font.js';
@@ -85,6 +90,8 @@ interface NotesPanelProps {
    * tuvo, una linea por PC con "Importar". Vacio con el respaldo apagado.
    */
   elsewhere: readonly VaultNotesSource[];
+  /** §13.16: las notas de esta PC que se cerraron en otra. */
+  closedElsewhere: readonly VaultNoteClosed[];
   /** La fuente que se esta importando, o null. */
   importingNotes: string | null;
   /** Lo que contesto la ultima importacion, o null. */
@@ -113,6 +120,7 @@ export function NotesPanel({
   composerTarget,
   onHide,
   elsewhere,
+  closedElsewhere,
   importingNotes,
   notesImport,
   notesImportProblem,
@@ -277,6 +285,7 @@ export function NotesPanel({
             note={active}
             notes={notes}
             closing={closing === active.noteId}
+            closedIn={closedElsewhere.find((entry) => entry.noteId === active.noteId)?.host ?? null}
             focusRequest={focusRequest}
             onConfirmClose={confirmClose}
             onCancelClose={() => setClosing(null)}
@@ -306,6 +315,8 @@ interface NoteEditorProps {
   note: Note;
   notes: NotesApi;
   closing: boolean;
+  /** La PC donde se cerro esta nota, o null. */
+  closedIn: string | null;
   focusRequest: number;
   onConfirmClose: () => void;
   onCancelClose: () => void;
@@ -375,6 +386,7 @@ function NoteEditor({
   note,
   notes,
   closing,
+  closedIn,
   focusRequest,
   onConfirmClose,
   onCancelClose,
@@ -394,6 +406,26 @@ function NoteEditor({
   useEffect(() => {
     if (focusRequest > 0) textareaRef.current?.focus();
   }, [focusRequest]);
+
+  /*
+    El cursor, cuando el texto cambia sin que se teclee aca (§13.16): antes de
+    dibujar el nuevo se anota donde estaba en el viejo. Con una tecla propia el
+    cuadro ya dice lo mismo que la nota, y no se toca.
+  */
+  const caret = useRef<{ text: string; start: number; end: number } | null>(null);
+  const element = textareaRef.current;
+  caret.current =
+    element !== null && document.activeElement === element
+      ? { text: element.value, start: element.selectionStart, end: element.selectionEnd }
+      : null;
+  useLayoutEffect(() => {
+    const before = caret.current;
+    if (before === null || before.text === note.text) return;
+    textareaRef.current?.setSelectionRange(
+      caretAfterChange(before.text, note.text, before.start),
+      caretAfterChange(before.text, note.text, before.end),
+    );
+  }, [note.text]);
 
   const acceptFiles = useCallback(
     (files: FileList | File[]): boolean => {
@@ -470,6 +502,18 @@ function NoteEditor({
         </div>
       )}
 
+      {closedIn !== null && !closing && (
+        <div className="note-closing">
+          <span>{t('notes.closedElsewhere', { host: closedIn })}</span>
+          <button className="link-button link-danger" onClick={() => notes.remove(note.noteId)}>
+            {t('common.close')}
+          </button>
+          <button className="link-button" onClick={() => notes.keep(note.noteId)}>
+            {t('notes.keep')}
+          </button>
+        </div>
+      )}
+
       {notes.problem !== null && (
         <div className="composer-problem">
           <span>{notes.problem}</span>
@@ -526,7 +570,16 @@ function NoteEditor({
       )}
 
       <div className="note-footer">
-        <span className="note-meta">{formatWhen(note.updatedAt)}</span>
+        <span className="note-meta">
+          {formatWhen(note.updatedAt)}
+          {note.from !== undefined && ` · ${t('notes.updatedFrom', { host: note.from.host })}`}
+          {note.clash !== undefined && ` · ${t('notes.clash', { host: note.clash.host })}`}
+        </span>
+        {note.from !== undefined && (
+          <button className="link-button note-undo" onClick={() => notes.undoUpdate(note.noteId)} title={t('notes.undoUpdate.title')}>
+            {t('notes.undoUpdate')}
+          </button>
+        )}
         <span className="composer-spacer" />
         {/*
           "Al cuadro" (hito 50, §6.6.2): la nota al cuadro de la pestana activa,

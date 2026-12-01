@@ -1824,6 +1824,7 @@ export function App(): JSX.Element {
     <NotesPanel
       notes={notes}
       elsewhere={vault.status?.notesElsewhere ?? []}
+      closedElsewhere={vault.status?.notesClosedElsewhere ?? []}
       importingNotes={vault.importingNotes}
       notesImport={vault.notesImport}
       notesImportProblem={vault.notesImportProblem}

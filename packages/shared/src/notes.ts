@@ -38,6 +38,11 @@ export interface NoteFile {
   bytes: number;
 }
 
+/** La PC de donde salio una version de una nota (§13.16). */
+export interface NoteOrigin {
+  host: string;
+}
+
 export interface Note {
   noteId: string;
   text: string;
@@ -46,6 +51,17 @@ export interface Note {
   files?: NoteFile[];
   createdAt: number;
   updatedAt: number;
+  /**
+   * Cambia cada vez que el texto se reemplaza sin que nadie lo teclee: lo que
+   * llega de otra PC, deshacerlo, o dos textos que se juntan (§13.16). Quien
+   * escribe lo manda de vuelta, y asi el servidor sabe si lo tecleado iba encima
+   * de un texto que ya no es. Ausente si en este arranque no paso nunca.
+   */
+  rev?: number;
+  /** El texto de ahora llego de otra PC y se puede deshacer. Ausente apenas se edita. */
+  from?: NoteOrigin;
+  /** Es la version que choco con la de otra PC y quedo aparte: de que PC era. Ausente apenas se edita. */
+  clash?: NoteOrigin;
 }
 
 /**
@@ -85,6 +101,13 @@ export function parseNoteFile(value: unknown): NoteFile | null {
     : { fileId, name, bytes };
 }
 
+/** Ausente o mal formada es lo mismo: nada que mostrar. */
+function parseNoteOrigin(value: unknown): NoteOrigin | null {
+  const record = asRecord(value);
+  const host = record === null ? null : asNonEmptyString(record['host']);
+  return host === null ? null : { host: host.slice(0, 120) };
+}
+
 export function parseNote(value: unknown): Note | null {
   const record = asRecord(value);
   if (record === null) return null;
@@ -95,6 +118,9 @@ export function parseNote(value: unknown): Note | null {
   const createdAt = asFiniteNumber(record['createdAt']);
   const updatedAt = asFiniteNumber(record['updatedAt']);
   if (noteId === null || text === null || images === null || files === null) return null;
+  const rev = asFiniteNumber(record['rev']);
+  const from = parseNoteOrigin(record['from']);
+  const clash = parseNoteOrigin(record['clash']);
   return {
     noteId,
     text,
@@ -102,5 +128,8 @@ export function parseNote(value: unknown): Note | null {
     files,
     createdAt: createdAt ?? 0,
     updatedAt: updatedAt ?? 0,
+    ...(rev !== null ? { rev } : {}),
+    ...(from !== null ? { from } : {}),
+    ...(clash !== null ? { clash } : {}),
   };
 }

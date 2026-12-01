@@ -67,6 +67,8 @@
  *  - 18: las ramas aparte de cada PC en el respaldo (§13.17): publicar y leer las
  *    listas, el servicio, la barra con una copia que se paso a una rama, y dos
  *    PCs de punta a punta.
+ *  - 19: al cerrar la app sale lo que esperaba su calma (§13.5): las listas, lo
+ *    ultimo de cada conversacion con el tiempo que hay, y nada mas despues.
  *
  * Trabaja con `HOME`, `USERPROFILE`, `APPDATA` y las carpetas XDG apuntando a
  * una carpeta temporal propia, fijadas **antes** de importar nada: nunca lee
@@ -3929,7 +3931,7 @@ function fakeFolderCatalog(stale = []) {
   // La copia de esta PC: con la casilla, despues de la calma; sin la casilla, nada.
   const assetsBefore = (await readdir(vaultPaths.notesAssetsDir(dir))).length;
   const pending = await service.writer.pass();
-  check('17 lo importado espera su minuto de calma antes de copiarse', pending?.notesPending === true && pending.notesWritten === false, show(pending));
+  check('17 lo importado espera su calma antes de copiarse', pending?.notesPending === true && pending.notesWritten === false, show(pending));
   clock += 61_000;
   const copied = await service.writer.pass();
   check('17 pasada la calma se copia, y los archivos de la nota importada no se guardan dos veces',
@@ -4358,6 +4360,146 @@ function fakeFolderCatalog(stale = []) {
     pcA.service.dispose();
     pcB.service.dispose();
   }
+}
+
+// ---------------------------------------------------------------------------
+// 19. Al cerrar la app sale lo que esperaba su calma (§13.5)
+// ---------------------------------------------------------------------------
+
+{
+  const { FLUSH_RECENT_MS, FLUSH_MAX_SESSIONS } = await import('../src/vault/writer.ts');
+  const T = Date.now();
+  const recentCwd = path.join(root, 'proyectos', 'demo-cierre');
+  const idOf = (tail) => `19c00000-0000-4000-8000-0000000000${tail}`;
+  const RECENT = idOf('01');
+  const OLD_TAB = idOf('02');
+  const OLD = idOf('03');
+  const SILENT = idOf('04');
+  const at = (ms) => new Date(T - ms);
+  await writeClaudeSession(recentCwd, RECENT, [userLine('z-1', 'Probemos el cierre')], at(5_000));
+  await writeClaudeSession(recentCwd, OLD_TAB, [userLine('z-2', 'Una pestana abierta hace rato')], at(FLUSH_RECENT_MS * 3));
+  await writeClaudeSession(recentCwd, OLD, [userLine('z-3', 'Una vieja que no esta en ninguna pestana')], at(FLUSH_RECENT_MS * 3));
+  await writeClaudeSession(recentCwd, SILENT, [userLine('z-4', 'La que el indice no sabe que cambio')], at(FLUSH_RECENT_MS * 3));
+  await writerIndex.scan();
+  const copyDir = path.join(root, 'copia-cierre');
+  const copied = async (id, dir = copyDir) => (await fileExists(vaultPaths.sessionFile(dir, 'claude-code', id))) && (await readFile(vaultPaths.sessionFile(dir, 'claude-code', id), 'utf8'));
+  const newWriter = async (dir, extra = {}) => {
+    const catalog = new VaultCatalog();
+    await catalog.load(dir);
+    const timers = fakeTimers();
+    return { writer: writerFor({ index: indexView(recentCwd), settings: settingsOf({ dir }), catalog, timers, now: () => T, ...extra }), catalog, timers };
+  };
+
+  const first = await newWriter(copyDir);
+  const pass = await first.writer.pass();
+  check('19 (control) la pasada deja esperando la que cambio recien', pass?.pending === 1 && (await copied(RECENT)) === false && (await copied(OLD)) !== false, show(pass));
+  // La CLI escribe lo ultimo y el indice todavia no se entero.
+  await appendFile(writerSessionFile(recentCwd, SILENT), claudeRecord(recentCwd, assistantLine('z-4b', 'Lo ultimo que contesto el agente')));
+  await utimes(writerSessionFile(recentCwd, SILENT), at(100), at(100));
+  check('19 (control) el indice no lo sabe', writerIndex.nativeSessions().find((session) => session.summary.sessionId === SILENT)?.summary.updatedAt < T - FLUSH_RECENT_MS);
+  const oldFile = vaultPaths.sessionFile(copyDir, 'claude-code', OLD);
+  const oldMtime = await mtimeOf(oldFile);
+  const report = await first.writer.flushSessions(new Set([`claude-code/${SILENT}`, `claude-code/${OLD_TAB}`]), T + 10_000);
+  check('19 al cerrar sale la que esperaba su calma, sin esperarla', (await copied(RECENT)) !== false, show(report));
+  check('19 y lo ultimo de una pestana abierta aunque el indice no se haya enterado, con su fecha',
+    String(await copied(SILENT)).includes('Lo ultimo que contesto el agente') && first.catalog.header('claude-code', SILENT)?.updatedAt === (await mtimeOf(writerSessionFile(recentCwd, SILENT))), show(first.catalog.header('claude-code', SILENT)));
+  check('19 la que ya estaba al dia no se reescribe, ni la vieja sin pestana', report.written === 2 && report.failed === 0 && report.skipped === 0 && (await mtimeOf(oldFile)) === oldMtime, show(report));
+  check('19 despues no empieza ninguna pasada ni queda un temporizador', (await first.writer.pass()) === null && (first.writer.requestPass(), first.timers.active().length === 0), show(first.timers.active().map((handle) => handle.ms)));
+
+  // Sin tiempo: no empieza ninguna, y la siguiente vez que se abra se copian.
+  const lateDir = path.join(root, 'copia-cierre-tarde');
+  const late = await newWriter(lateDir);
+  const none = await late.writer.flushSessions(new Set([`claude-code/${OLD_TAB}`]), T);
+  check('19 sin tiempo no empieza ninguna y lo dice', none.written === 0 && none.skipped === 2 && (await copied(RECENT, lateDir)) === false, show(none));
+  // Las de las pestanas primero.
+  let clock = T;
+  const orderDir = path.join(root, 'copia-cierre-orden');
+  const ordered = await newWriter(orderDir, { now: () => clock, writeDeps: { ...vaultWrite.DEFAULT_WRITE_DEPS, rename: async (from, to) => { clock += 1000; return rename(from, to); } } });
+  const some = await ordered.writer.flushSessions(new Set([`claude-code/${OLD_TAB}`]), T + 500);
+  check('19 la de una pestana abierta va antes que una mas nueva sin pestana', (await copied(OLD_TAB, orderDir)) !== false && (await copied(RECENT, orderDir)) === false && some.skipped === 1, show(some));
+  check('19 hay un tope de cuantas se miran', FLUSH_MAX_SESSIONS === 40);
+
+  // Una que falla no se lleva a las demas; apagada y archivada, nada.
+  const failingHistory = wrappedHistory(writerClaude.history, (target, follower) => {
+    if (target.sessionId === OLD_TAB) throw new Error('ilegible');
+    return follower;
+  });
+  const failing = await newWriter(path.join(root, 'copia-cierre-falla'), { agents: agentsWith('claude-code', failingHistory) });
+  const failed = await failing.writer.flushSessions(new Set([`claude-code/${OLD_TAB}`]), T + 10_000);
+  check('19 una que falla no se lleva a las demas', failed.failed === 1 && failed.written === 1, show(failed));
+  const off = await newWriter(path.join(root, 'copia-cierre-apagada'), { settings: settingsOf({ enabled: false }) });
+  check('19 con el respaldo apagado no se copia nada', same(await off.writer.flushSessions(new Set([`claude-code/${RECENT}`]), T + 10_000), { written: 0, skipped: 0, failed: 0 }) &&
+    (await off.writer.flushLists(), !(await fileExists(path.join(root, 'copia-cierre-apagada')))));
+  const archivedDir = path.join(root, 'copia-cierre-archivada');
+  const withArchived = await newWriter(archivedDir, { archived: { has: (id) => id === RECENT } });
+  await withArchived.writer.flushSessions(new Set([`claude-code/${RECENT}`]), T + 10_000);
+  check('19 una archivada tampoco, aunque este en una pestana', (await copied(RECENT, archivedDir)) === false);
+
+  // Con una pasada en curso: para en la sesion que esta copiando, y sigue el cierre.
+  const busyDir = path.join(root, 'copia-cierre-ocupada');
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let renames = 0;
+  const busy = await newWriter(busyDir, { now: () => T + 2 * MINUTE, writeDeps: { ...vaultWrite.DEFAULT_WRITE_DEPS, rename: async (from, to) => {
+    if (to.endsWith('.jsonl') && (renames += 1) === 1) await gate;
+    return rename(from, to);
+  } } });
+  const running = busy.writer.pass();
+  await waitFor(() => renames === 1);
+  const closingLists = busy.writer.flushLists();
+  const closing = busy.writer.flushSessions(new Set([`claude-code/${OLD_TAB}`]), T + 10 * MINUTE);
+  check('19 el cierre espera a la sesion que se esta copiando: dos a la vez escribirian la misma', (await waitFor(() => renames > 1, 400)) === false, String(renames));
+  release();
+  await closingLists;
+  const busyReport = await running;
+  const closed = await closing;
+  check('19 con una pasada en curso, termina la sesion que copiaba, no empieza otra, y el cierre saca las recientes',
+    busyReport.written === 1 && closed.failed === 0 && (await copied(RECENT, busyDir)) !== false && busyReport.memoryFiles === 0, show({ busyReport, closed }));
+
+  // El servicio: las listas primero y sin esperar a las CLIs; despues lo demas, y todo suelto.
+  const serviceDir = path.join(root, 'copia-cierre-servicio');
+  const { NotesStore } = await import('../src/notes-store.ts');
+  const { publishedWorktrees } = await import('../src/worktrees/peers.ts');
+  const notesStore = new NotesStore(path.join(root, 'cierre-notas.json'), path.join(root, 'cierre-notas-imagenes'));
+  await notesStore.load();
+  const catalog = new VaultCatalog();
+  await catalog.load(serviceDir);
+  const timers = fakeTimers();
+  const index = fakeServiceIndex();
+  index.natives = writerIndex.nativeSessions().filter((session) => session.cwd === recentCwd);
+  const service = new VaultService({
+    agents: { adapter: () => writerClaude, get: () => null, protectedDirs: () => [] }, index, archived: noneArchived,
+    settings: memorySettings({ enabled: true, dir: serviceDir, notes: true }), catalog, platform: process.platform, homeDir: home,
+    reveal: () => undefined, log: quiet, timers, now: () => T,
+  });
+  service.start();
+  const configDir = path.join(root, 'cierre-config');
+  service.attachNotes(notesStore, { host: 'PC-C', configDir });
+  let worktrees = [];
+  service.attachWorktrees({ list: () => publishedWorktrees(worktrees), onPeers: () => undefined }, { host: 'PC-C', configDir });
+  const selfId = vaultPaths.notesSourceIdFor('PC-C', configDir, process.platform);
+  await waitFor(() => service.writer.publishedNotes() !== null && service.writer.snapshot().activity === 'idle');
+  notesStore.create('cierre-n1', T);
+  notesStore.update('cierre-n1', 'lo ultimo que se anoto', T);
+  worktrees = [{ mainRoot: path.join(root, 'ramas', 'proyecto'), path: path.join(root, 'ramas', 'proyecto.worktrees', 'x'), branch: 'x', base: 'main', startCommit: 'a'.repeat(40), removed: false, movedSessions: [] }];
+  service.writer.markWorktreesDirty();
+  let exited;
+  const closingService = service.close({ live: [{ agent: 'claude-code', sessionId: OLD_TAB }], exited: new Promise((resolve) => { exited = resolve; }), until: T + 10_000 });
+  let listsOut = false;
+  for (const deadline = Date.now() + 5000; !listsOut && Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 10))) {
+    listsOut = (await fileExists(vaultPaths.notesCopyFile(serviceDir, selfId))) && (await fileExists(vaultPaths.worktreesCopyFile(serviceDir, selfId)));
+  }
+  check('19 el servicio saca las notas y las ramas sin esperar a que las CLIs se cierren',
+    listsOut && JSON.parse(await readFile(vaultPaths.notesCopyFile(serviceDir, selfId), 'utf8')).notes[0].text === 'lo ultimo que se anoto' && (await copied(RECENT, serviceDir)) === false);
+  exited();
+  await closingService;
+  check('19 y con las CLIs cerradas, lo ultimo de las conversaciones', (await copied(RECENT, serviceDir)) !== false && (await copied(OLD_TAB, serviceDir)) !== false);
+  check('19 y no queda nada andando', timers.active().length === 0, show(timers.active().map((handle) => handle.ms)));
+  notesStore.update('cierre-n1', 'despues de cerrar', T + 1);
+  await service.close({ live: [], exited: Promise.resolve(), until: T + 10_000 });
+  check('19 cerrar otra vez no hace nada', JSON.parse(await readFile(vaultPaths.notesCopyFile(serviceDir, selfId), 'utf8')).notes[0].text === 'lo ultimo que se anoto');
 }
 
 await rm(root, { recursive: true, force: true });

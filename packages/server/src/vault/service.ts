@@ -17,6 +17,12 @@
  * `folder-watch.ts`): lo que escribe ahi la app de otra PC, por un
  * sincronizador, aparece en la barra sin ⟳. Y cada `PEERS_SCAN_MS` se miran las
  * listas que dejan las otras PCs: sus notas (§13.16) y sus ramas aparte (§13.17).
+ * Con la lista de notas de esta PC publicada, las que las dos tienen se ponen al
+ * dia (`notes-sync.ts`).
+ *
+ * **Al cerrar la app, `close` saca lo que esperaba su calma** (§13.5): quien
+ * trabaja en dos PCs y nunca tiene las dos abiertas ve en la otra lo ultimo que
+ * hizo en esta, no lo de un minuto antes.
  *
  * Tres reglas:
  *
@@ -50,12 +56,13 @@ import {
   type VaultBodyLine,
   type VaultHeader,
   type VaultMeasurement,
+  type VaultNoteClosed,
   type VaultNotesSource,
   type VaultState,
   type VaultStatus,
 } from '@agent-workbench/shared';
-import type { IncomingNote, NotesImportResult } from '../notes-store.js';
-import { appConfigDir } from '../paths.js';
+import type { NotesImportResult } from '../notes-store.js';
+import { appConfigDir, notesSyncPath } from '../paths.js';
 import type { AgentRegistry } from '../agents/registry.js';
 import { TRANSPORT_LIMITS, limitEvent } from '../agents/transport-limits.js';
 import { runGlobalSearch, type GlobalSearchOptions, type SearchableSession } from '../global-search.js';
@@ -77,6 +84,7 @@ import {
   type NotesCopyCache,
   type NotesCopySource,
 } from './notes-copy.js';
+import { NotesSyncState, closedElsewhere, syncNotes, type NotesSyncStore } from './notes-sync.js';
 import {
   defaultVaultDir,
   notesSourceIdFor,
@@ -107,11 +115,19 @@ export const STATUS_INTERVAL_MS = 500;
 export const PEERS_SCAN_MS = 30_000;
 
 /** Lo que el respaldo usa del almacen de notas (`notes-store.ts`). */
-export interface VaultNotesStore extends NotesCopySource {
-  knownIds(): Set<string>;
+export interface VaultNotesStore extends NotesCopySource, NotesSyncStore {
   usage(): { count: number; bytes: number };
   onChange(listener: () => void): () => void;
-  importNotes(incoming: readonly IncomingNote[]): Promise<NotesImportResult>;
+}
+
+/** Lo que el servidor le dice al respaldo cuando se cierra la app. */
+export interface VaultCloseOptions {
+  /** Las conversaciones de las pestanas abiertas: se copian primero. */
+  live: ReadonlyArray<{ agent: string; sessionId: string }>;
+  /** Cuando las CLIs terminaron de cerrarse: lo ultimo que escriben tambien se copia. */
+  exited: Promise<unknown>;
+  /** Hasta cuando hay tiempo, en epoch ms. Lo que no alcance se copia en el proximo arranque. */
+  until: number;
 }
 
 /** Lo que el respaldo usa de las ramas aparte (`worktrees/`, §13.17). */
@@ -218,12 +234,16 @@ export class VaultService {
   /** La carpeta que se vigila (§13.15) y como soltarla; null con la copia apagada. */
   private folderWatch: { dir: string; stop: () => void } | null = null;
 
-  /** Hito 59: el almacen de notas y la carpeta de esta PC en `notes/`. */
-  private notes: { store: VaultNotesStore; sourceId: string } | null = null;
+  /** Hito 59: el almacen de notas, la carpeta de esta PC en `notes/`, su nombre y lo que sabe de cada otra (§13.16). */
+  private notes: { store: VaultNotesStore; sourceId: string; host: string; state: NotesSyncState; ready: Promise<void> } | null = null;
   /** Las listas de las otras PCs que se leyeron la ultima vez. */
   private notesCopies: NotesCopy[] = [];
   private notesElsewhere: VaultNotesSource[] = [];
+  private notesClosed: VaultNoteClosed[] = [];
   private readonly notesCache: NotesCopyCache = new Map();
+  /** Poner al dia las notas, de a una vuelta. */
+  private notesSync: Promise<void> | null = null;
+  private closing = false;
 
   /** §13.17: las ramas aparte, la carpeta de esta PC en `worktrees/` y lo ultimo que se supo de cada lado. */
   private worktrees: { target: VaultWorktrees; sourceId: string } | null = null;
@@ -300,11 +320,23 @@ export class VaultService {
     if (this.notes !== null || this.disposed) return;
     const host = identity.host ?? hostname();
     const sourceId = notesSourceIdFor(host, identity.configDir ?? appConfigDir(), this.options.platform);
-    this.notes = { store, sourceId };
-    this.writer.attachNotes({ source: store, sourceId, host });
+    const state = new NotesSyncState(
+      identity.configDir === undefined ? notesSyncPath() : path.join(identity.configDir, path.basename(notesSyncPath())),
+      this.writeDeps,
+    );
+    const notes = { store, sourceId, host, state, ready: state.load() };
+    this.notes = notes;
     this.stops.push(store.onChange(() => this.onNotesChanged()));
+    this.stops.push(this.writer.onNotesPublished(() => void this.syncNotes()));
     this.syncPeersScan(true);
     this.scheduleStatus();
+    // Con lo que se sabe de cada nota ya leido, y sin esperar a la primera pasada: lo de la otra PC se ve apenas se abre la app.
+    void notes.ready.then(() => {
+      if (this.disposed) return;
+      this.recountNotes();
+      this.writer.attachNotes({ source: store, sourceId, host, stamper: state });
+      return this.writer.publishNotesSoon();
+    });
   }
 
   /**
@@ -358,11 +390,79 @@ export class VaultService {
     await this.scanPeersNow();
     const copy = this.notesCopies.find((candidate) => candidate.sourceId === sourceId);
     if (copy === undefined) throw new VaultError(serverText('vaultNotesSourceGone'));
-    const { incoming, incomplete } = await readIncomingNotes(this.activeDir(), copy, notes.store.knownIds());
+    const known = notes.store.knownIds();
+    const { incoming, incomplete } = await readIncomingNotes(this.activeDir(), copy, known);
+    await notes.ready;
     const result = await notes.store.importNotes(incoming);
+    await this.rememberImported(copy, known);
     this.recountNotes();
     this.scheduleStatus();
     return { ...result, incomplete };
+  }
+
+  /**
+   * Lo recien importado es, por ahora, lo mismo que tiene la otra PC (§13.16):
+   * editarlo enseguida ya es un cambio de esta. Solo lo que entro entero: sin una
+   * imagen que no era imagen seria otra version. La nota primero en disco.
+   */
+  private async rememberImported(copy: NotesCopy, known: ReadonlySet<string>): Promise<void> {
+    const notes = this.notes;
+    if (notes === null || !(await notes.store.flush())) return;
+    for (const entry of copy.notes) {
+      const note = notes.store.get(entry.noteId);
+      if (known.has(entry.noteId) || note === null) continue;
+      if (note.images.length !== entry.images.length || (note.files ?? []).length !== entry.files.length) continue;
+      const version = { ...entry, vector: entry.version ?? {} };
+      notes.state.record(entry.noteId, version);
+      notes.state.setBase(copy.sourceId, entry.noteId, version);
+    }
+    await this.saveNotesState();
+  }
+
+  private async saveNotesState(): Promise<void> {
+    await this.notes?.state.save().catch((error: unknown) => this.log.warn(`[vault] couldn't save the shared notes: ${messageOf(error)}`));
+  }
+
+  /** §13.16: una nota que se cerro en otra PC se conserva en esta. No se vuelve a avisar. */
+  async keepNote(noteId: string): Promise<void> {
+    const notes = this.notes;
+    if (notes === null || notes.store.get(noteId) === null) return;
+    await notes.ready;
+    notes.state.keep(noteId);
+    this.recountNotes();
+    this.scheduleStatus();
+    await this.saveNotesState();
+  }
+
+  /**
+   * Al cerrar la app, lo primero: las listas de esta PC, que son pocos KB, sin
+   * esperar ninguna calma. Desde aca no empieza nada nuevo.
+   */
+  async flushLists(): Promise<void> {
+    if (this.disposed) return;
+    this.closing = true;
+    this.syncPeersScan();
+    // Una vuelta a medias termina de escribir lo que empezo.
+    await this.notesSync;
+    await this.writer.flushLists();
+  }
+
+  /**
+   * Y despues, con las CLIs ya cerradas, lo ultimo de cada conversacion, hasta
+   * `until` (§13.5). Termina soltando todo.
+   */
+  async close(options: VaultCloseOptions): Promise<void> {
+    if (this.disposed) return;
+    try {
+      await this.flushLists();
+      await options.exited;
+      const live = new Set(options.live.map((session) => `${session.agent}/${session.sessionId}`));
+      await this.writer.flushSessions(live, options.until);
+    } catch (error) {
+      this.log.warn(`[vault] couldn't copy everything while closing: ${messageOf(error)}`);
+    } finally {
+      this.dispose();
+    }
   }
 
   /** Cancela temporizadores y suelta oyentes. No espera la pasada en curso. */
@@ -403,7 +503,11 @@ export class VaultService {
       lastError: snapshot.lastError,
       ...(this.adopted ? { adopted: true } : {}),
       ...(this.notes !== null
-        ? { notes: { enabled: settings.notes, ...this.notes.store.usage() }, notesElsewhere: this.notesElsewhere }
+        ? {
+            notes: { enabled: settings.notes, ...this.notes.store.usage() },
+            notesElsewhere: this.notesElsewhere,
+            notesClosedElsewhere: this.notesClosed,
+          }
         : {}),
     };
   }
@@ -743,22 +847,67 @@ export class VaultService {
     };
   }
 
-  /** Hito 59: las notas cambiaron aca. La pasada las copia tras su calma; los conteos de otras PCs cambian ya. */
+  /** Hito 59: las notas cambiaron aca. Se publican tras su calma; los conteos de otras PCs cambian ya. */
   private onNotesChanged(): void {
     if (this.disposed) return;
     this.writer.notesChanged(this.now());
-    const settings = this.options.settings.get().vault;
-    if (settings.enabled && settings.notes) this.writer.requestPass();
     this.recountNotes();
     this.scheduleStatus();
   }
 
-  /** Cuantas notas de cada otra PC no conoce esta: lo que la solapa ofrece importar. */
+  /** Cuantas notas de cada otra PC no conoce esta (lo que la solapa ofrece importar), y cuales de esta se cerraron en otra. */
   private recountNotes(): void {
-    const known = this.notes?.store.knownIds() ?? new Set<string>();
+    const notes = this.notes;
+    const known = notes?.store.knownIds() ?? new Set<string>();
     this.notesElsewhere = this.notesCopies
       .map((copy) => ({ sourceId: copy.sourceId, host: copy.host, count: unknownNotes(copy, known).length, copiedAt: copy.copiedAt }))
       .filter((source) => source.count > 0);
+    this.notesClosed =
+      notes === null
+        ? []
+        : closedElsewhere(
+            notes.store.list().map((note) => note.noteId),
+            this.notesCopies,
+            notes.state.kept(),
+          );
+  }
+
+  /**
+   * §13.16: pone al dia las notas que esta PC y las otras tienen, con la lista de
+   * esta ya publicada: sin eso no se sabe que version tiene cada lado. Con la
+   * casilla desmarcada no entra ni sale nada, salvo Importar.
+   */
+  private async syncNotes(): Promise<void> {
+    this.notesSync ??= this.syncNotesOnce().finally(() => {
+      this.notesSync = null;
+    });
+    await this.notesSync;
+  }
+
+  private async syncNotesOnce(): Promise<void> {
+    const notes = this.notes;
+    if (notes === null) return;
+    await notes.ready;
+    const { vault } = this.options.settings.get();
+    const own = this.writer.publishedNotes();
+    if (this.disposed || this.closing || !vault.enabled || !vault.notes || own === null || this.notesCopies.length === 0) return;
+    if (this.writer.snapshot().activity === 'moving') return;
+    try {
+      await syncNotes({
+        dir: this.activeDir(),
+        self: { sourceId: notes.sourceId, host: notes.host },
+        own,
+        peers: this.notesCopies,
+        store: notes.store,
+        state: notes.state,
+        now: this.now(),
+      });
+    } catch (error) {
+      this.log.warn(`[vault] couldn't bring the notes up to date: ${messageOf(error)}`);
+    }
+    if (this.disposed) return;
+    this.recountNotes();
+    this.scheduleStatus();
   }
 
   /**
@@ -768,13 +917,15 @@ export class VaultService {
    */
   private syncPeersScan(now = false): void {
     const attached = this.notes !== null || this.worktrees !== null;
-    const on = this.started && !this.disposed && attached && this.options.settings.get().vault.enabled;
+    const on = this.started && !this.disposed && !this.closing && attached && this.options.settings.get().vault.enabled;
     if (!on) {
       if (this.peersScanTimer !== null) this.timers.clear(this.peersScanTimer);
       this.peersScanTimer = null;
-      if (this.notesCopies.length > 0 || this.notesElsewhere.length > 0) {
+      if (this.closing && !this.disposed) return;
+      if (this.notesCopies.length > 0 || this.notesElsewhere.length > 0 || this.notesClosed.length > 0) {
         this.notesCopies = [];
         this.notesElsewhere = [];
+        this.notesClosed = [];
         this.scheduleStatus();
       }
       // Al cerrar no hay a quien avisarle.
@@ -785,7 +936,7 @@ export class VaultService {
     if (this.peersScanTimer !== null) this.timers.clear(this.peersScanTimer);
     this.peersScanTimer = null;
     void this.scanPeersNow().finally(() => {
-      if (this.disposed || this.peersScanTimer !== null) return;
+      if (this.disposed || this.closing || this.peersScanTimer !== null) return;
       if (!this.options.settings.get().vault.enabled) return;
       this.peersScanTimer = this.timers.set(() => {
         this.peersScanTimer = null;
@@ -800,7 +951,7 @@ export class VaultService {
    * leyendose no espera a la vuelta siguiente.
    */
   private async scanPeersNow(): Promise<void> {
-    if (!this.options.settings.get().vault.enabled || this.writer.snapshot().activity === 'moving') return;
+    if (this.closing || !this.options.settings.get().vault.enabled || this.writer.snapshot().activity === 'moving') return;
     const { notes, worktrees } = this;
     const scans: Promise<void>[] = [];
     if (notes !== null) {
@@ -824,9 +975,10 @@ export class VaultService {
     } catch (error) {
       this.log.warn("[vault] couldn't read the notes of other PCs:", error);
     }
-    const before = JSON.stringify(this.notesElsewhere);
+    const before = JSON.stringify([this.notesElsewhere, this.notesClosed]);
     this.recountNotes();
-    if (JSON.stringify(this.notesElsewhere) !== before) this.scheduleStatus();
+    if (JSON.stringify([this.notesElsewhere, this.notesClosed]) !== before) this.scheduleStatus();
+    await this.syncNotes();
   }
 
   private async scanWorktrees(sourceId: string): Promise<void> {

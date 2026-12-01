@@ -224,7 +224,7 @@ projects sidebar, or from ⚙ Settings, and **Turn on** starts it. Choosing a
 folder that already holds a backup, like another PC's through a sync service,
 turns it on by itself. From then on it copies everything in the sidebar that
 isn't archived, and copies a conversation again a minute after it stops
-changing. It never deletes a file from that folder.
+changing, or when you close the app. It never deletes a file from that folder.
 
 With the backup on:
 
@@ -237,8 +237,11 @@ With the backup on:
   the branch's folder is there too.
 - Your notes are copied too (**Include the notes**, on by default), and
   another PC that shares the backup offers to **Import** them at the top of its
-  **Notes** tab. The copy follows your notes: one you close leaves it, but its
-  images and files stay in the folder.
+  **Notes** tab. An imported note stays the same on both: what you change on one
+  reaches the other, with **Undo** next to it. If both changed, the two versions
+  are merged, or kept as two notes if they clash. Closing a note doesn't close it
+  on the other PC, which tells you and lets you choose. The copy follows your
+  notes: one you close leaves it, but its images and files stay in the folder.
 - Any project can be exported to Markdown.
 - With more than one CLI, the sidebar filter can search **In conversations**:
   the text of everything copied, from every CLI.

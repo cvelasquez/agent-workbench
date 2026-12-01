@@ -52,9 +52,15 @@ export class PtySession {
   private disposed = false;
 
   readonly cwd: string;
+  /** Se cumple cuando el proceso termino, se lo pidiera o no. */
+  readonly exited: Promise<void>;
 
   constructor(private readonly options: PtySessionOptions) {
     this.cwd = options.cwd;
+    let markExited: () => void = () => undefined;
+    this.exited = new Promise((resolve) => {
+      markExited = resolve;
+    });
 
     this.pty = spawn(
       options.launch.file,
@@ -79,6 +85,7 @@ export class PtySession {
     this.pty.onExit(({ exitCode, signal }) => {
       this.clearKillTimer();
       this.disposed = true;
+      markExited();
       this.options.onExit(exitCode, signal ?? null);
     });
   }

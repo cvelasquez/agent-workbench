@@ -39,6 +39,7 @@ import {
   type ConversationImageSource,
 } from './conversation.js';
 import { SESSION_TITLE_SOURCES, type SessionTitleSource } from './models.js';
+import { isValidNoteId } from './notes.js';
 import { parseServerText, parseServerTexts, type ServerText } from './server-text.js';
 import {
   asArrayFiltered,
@@ -233,6 +234,19 @@ export interface VaultStatus {
    * tiene ni las cerro. Solo fuentes con alguna; ausente con un servidor anterior.
    */
   notesElsewhere?: VaultNotesSource[];
+  /**
+   * §13.16: las notas de esta PC que se cerraron en otra y aca siguen. No se
+   * cierran solas: la nota lo dice y ofrece cerrarla o conservarla. Ausente con
+   * un servidor anterior.
+   */
+  notesClosedElsewhere?: VaultNoteClosed[];
+}
+
+/** Una nota de esta PC que se cerro en otra. */
+export interface VaultNoteClosed {
+  noteId: string;
+  /** El nombre del equipo donde se cerro, para mostrar. */
+  host: string;
 }
 
 export interface VaultNotesStatus {
@@ -588,12 +602,22 @@ function parseVaultNotesSource(value: unknown): VaultNotesSource | null {
   return { sourceId, host, count, copiedAt };
 }
 
+function parseVaultNoteClosed(value: unknown): VaultNoteClosed | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const noteId = asNonEmptyString(record['noteId']);
+  const host = asString(record['host']);
+  return noteId === null || host === null || !isValidNoteId(noteId) ? null : { noteId, host };
+}
+
 /** Lo del hito 59, que puede faltar: una parte que no parsea se descarta sin llevarse el estado. */
-function notesFields(record: Record<string, unknown>): Pick<VaultStatus, 'notes' | 'notesElsewhere'> {
+function notesFields(record: Record<string, unknown>): Pick<VaultStatus, 'notes' | 'notesElsewhere' | 'notesClosedElsewhere'> {
   const notes = parseVaultNotesStatus(record['notes']);
   const elsewhere = asArrayFiltered(record['notesElsewhere'], parseVaultNotesSource);
+  const closed = asArrayFiltered(record['notesClosedElsewhere'], parseVaultNoteClosed);
   return {
     ...(notes !== null ? { notes } : {}),
     ...(elsewhere !== null ? { notesElsewhere: elsewhere } : {}),
+    ...(closed !== null ? { notesClosedElsewhere: closed } : {}),
   };
 }

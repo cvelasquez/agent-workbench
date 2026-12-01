@@ -228,7 +228,7 @@ lateral de projetos, ou em ⚙ Configurações, e **Ativar** o inicia. Escolher 
 pasta que já tem um backup, como o de outro PC por um serviço de sincronização,
 o ativa sozinho. A partir daí, ele copia tudo o que está na barra lateral e não
 está arquivado, e copia uma conversa de novo um minuto depois que ela para de
-mudar. Ele nunca exclui um arquivo dessa pasta.
+mudar, ou quando você fecha o app. Ele nunca exclui um arquivo dessa pasta.
 
 Com o backup ativado:
 
@@ -241,8 +241,12 @@ Com o backup ativado:
   pasta do branch também estiver lá.
 - As suas notas também são copiadas (**Incluir as notas**, marcada por
   padrão), e outro PC que compartilha o backup oferece **Importar** no alto da
-  aba **Notas** dele. A cópia acompanha as suas notas: uma que você fecha sai
-  dela, mas as imagens e os arquivos da nota ficam na pasta.
+  aba **Notas** dele. Uma nota importada é a mesma nos dois: o que você muda em
+  um chega ao outro, com **Desfazer** ao lado. Se os dois mudaram, as versões são
+  juntadas, ou ficam como duas notas se conflitarem. Fechar uma nota não a fecha
+  no outro PC, que avisa e deixa você escolher. A cópia acompanha as suas notas:
+  uma que você fecha sai dela, mas as imagens e os arquivos da nota ficam na
+  pasta.
 - Qualquer projeto pode ser exportado para Markdown.
 - Com mais de uma CLI, o filtro da barra lateral pode buscar **Nas conversas**:
   o texto de tudo o que foi copiado, de todas as CLIs.

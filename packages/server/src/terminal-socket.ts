@@ -1274,6 +1274,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
 
   // La copia propia avisa a todas las ventanas, y el servicio ya espacia los avisos.
   const stopVaultStatus = vault.onStatus((status) => broadcast({ type: 'vault.status', status }));
+  // Una nota que se puso al dia con la de otra PC (§13.16): ninguna ventana la pidio, la reciben todas.
+  const stopNotesReplaced = notes.onReplaced(() => broadcast({ type: 'notes.list', notes: notes.list() }));
 
   const stopRemoteStatus = remote.onChange(() =>
     broadcastToHost({ type: 'remote.status', status: remote.status() }),
@@ -3091,10 +3093,10 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
 
         case 'notes.update':
           try {
-            // Sin eco al que escribe: pisaria lo tecleado entre envio y respuesta.
-            if (notes.update(message.noteId, message.text)) {
-              broadcastExcept(socket, { type: 'notes.list', notes: notes.list() });
-            }
+            // Sin eco al que escribe: pisaria lo tecleado entre envio y respuesta. Salvo que se haya juntado con lo que llego de otra PC (§13.16).
+            const outcome = notes.updateFrom(message.noteId, message.text, message.rev);
+            if (outcome === 'merged') broadcast({ type: 'notes.list', notes: notes.list() });
+            else if (outcome === 'changed') broadcastExcept(socket, { type: 'notes.list', notes: notes.list() });
           } catch (error) {
             sendNotesError(error);
           }
@@ -3107,6 +3109,20 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
               if (changed) broadcast({ type: 'notes.list', notes: notes.list() });
             })
             .catch(sendNotesError);
+          break;
+
+        // §13.16: volver a lo de antes de lo que llego de otra PC, y conservar una nota que se cerro en otra.
+        case 'notes.undo':
+          void notes
+            .undo(message.noteId)
+            .then((changed) => {
+              if (changed) broadcast({ type: 'notes.list', notes: notes.list() });
+            })
+            .catch(sendNotesError);
+          break;
+
+        case 'notes.keep':
+          void vault.keepNote(message.noteId).catch((error: unknown) => sendVaultError(socket, error));
           break;
 
         case 'notes.addImage':
@@ -4007,6 +4023,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     stopPlanLimits();
     planLimits.dispose();
     stopVaultStatus();
+    stopNotesReplaced();
     appSettings.off('status', onAppSettingsStatus);
     stopRemoteStatus();
     stopRemoteRevoked();

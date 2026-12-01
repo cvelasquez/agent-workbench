@@ -8,6 +8,10 @@
  *
  * Las imagenes viven aparte, por id, igual que las del historial: la lista
  * lleva referencias y el contenido se pide cuando la miniatura se dibuja.
+ *
+ * Una nota tambien cambia sin que nadie la teclee (§13.16): lo que llego de otra
+ * PC, o deshacerlo. El texto sobre el que se escribe viaja con su `rev`, y el
+ * servidor junta lo que se tecleo encima de uno que ya no es.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -24,6 +28,7 @@ import {
 import type { AgentConnection } from './connection.js';
 import { t } from './i18n/index.js';
 import { serverTextMessage } from './i18n/server-text.js';
+import { withTyped, type TypedNote } from './note-editing.js';
 
 export interface NotesApi {
   notes: Note[];
@@ -40,6 +45,10 @@ export interface NotesApi {
   updateText: (noteId: string, text: string) => void;
   /** Cerrar es borrar, con sus imagenes. Quien llama confirma antes. */
   remove: (noteId: string) => void;
+  /** §13.16: volver a lo que la nota decia antes de lo que llego de otra PC. */
+  undoUpdate: (noteId: string) => void;
+  /** §13.16: la nota se cerro en otra PC y aca se conserva. */
+  keep: (noteId: string) => void;
   addImage: (noteId: string, file: File) => void;
   removeImage: (noteId: string, imageId: string) => void;
   addFile: (noteId: string, file: File) => void;
@@ -62,12 +71,16 @@ export function useNotes(connection: AgentConnection): NotesApi {
   const [problem, setProblem] = useState<string | null>(null);
   const requested = useRef(new Set<string>());
   const pendingFiles = useRef(new Map<string, (file: SubmitFile | null) => void>());
+  /** Lo ultimo tecleado en esta ventana, por nota. */
+  const typed = useRef(new Map<string, TypedNote>());
+  const current = useRef<Note[]>(notes);
+  current.current = notes;
 
   useEffect(() => {
     const offMessage = connection.onMessage((message: ServerMessage) => {
       switch (message.type) {
         case 'notes.list':
-          setNotes(message.notes);
+          setNotes(withTyped(message.notes, typed.current, Date.now()));
           break;
 
         case 'notes.imageData':
@@ -131,15 +144,31 @@ export function useNotes(connection: AgentConnection): NotesApi {
 
   const updateText = useCallback(
     (noteId: string, text: string) => {
-      setNotes((current) =>
-        current.map((note) =>
-          note.noteId === noteId ? { ...note, text, updatedAt: Date.now() } : note,
-        ),
+      const now = Date.now();
+      const rev = current.current.find((note) => note.noteId === noteId)?.rev ?? 0;
+      typed.current.set(noteId, { text, rev, at: now });
+      setNotes((list) =>
+        list.map((note) => {
+          if (note.noteId !== noteId) return note;
+          // Editarla acepta lo que llego: ya no hay nada que deshacer ni version aparte.
+          const { from: _from, clash: _clash, ...rest } = note;
+          return { ...rest, text, updatedAt: now };
+        }),
       );
-      connection.send({ type: 'notes.update', noteId, text });
+      connection.send({ type: 'notes.update', noteId, text, rev });
     },
     [connection],
   );
+
+  const undoUpdate = useCallback(
+    (noteId: string) => {
+      typed.current.delete(noteId);
+      connection.send({ type: 'notes.undo', noteId });
+    },
+    [connection],
+  );
+
+  const keep = useCallback((noteId: string) => connection.send({ type: 'notes.keep', noteId }), [connection]);
 
   const remove = useCallback(
     (noteId: string) => {
@@ -278,6 +307,8 @@ export function useNotes(connection: AgentConnection): NotesApi {
     create,
     updateText,
     remove,
+    undoUpdate,
+    keep,
     addImage,
     removeImage,
     addFile,

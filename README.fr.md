@@ -234,8 +234,8 @@ en haut de la barre latérale des projets, ou depuis ⚙ Réglages, et **Activer
 la démarre. Choisir un dossier qui contient déjà une sauvegarde, comme celle
 d'un autre PC via un service de synchronisation, l'active toute seule. Dès lors,
 elle copie tout ce qui figure dans la barre latérale sans être archivé, et
-recopie une conversation une minute après qu'elle a cessé de changer. Elle ne
-supprime jamais un fichier de ce dossier.
+recopie une conversation une minute après qu'elle a cessé de changer, ou quand
+vous fermez l'application. Elle ne supprime jamais un fichier de ce dossier.
 
 Avec la sauvegarde activée :
 
@@ -249,8 +249,12 @@ Avec la sauvegarde activée :
   trouve aussi.
 - Vos notes sont copiées aussi (**Inclure les notes**, cochée par défaut), et
   un autre PC qui partage la sauvegarde propose de les **Importer** en haut de
-  son onglet **Notes**. La copie suit vos notes : celle que vous fermez en sort,
-  mais ses images et ses fichiers restent dans le dossier.
+  son onglet **Notes**. Une note importée est la même sur les deux : ce que vous
+  changez sur l'un arrive sur l'autre, avec **Annuler** à côté. Si les deux ont
+  changé, les versions sont fusionnées, ou restent en deux notes en cas de
+  conflit. Fermer une note ne la ferme pas sur l'autre PC, qui vous le dit et vous
+  laisse choisir. La copie suit vos notes : celle que vous fermez en sort, mais
+  ses images et ses fichiers restent dans le dossier.
 - N'importe quel projet peut être exporté en Markdown.
 - Avec plus d'une CLI, le filtre de la barre latérale peut chercher
   **Dans les conversations** : le texte de tout ce qui a été copié, de toutes
