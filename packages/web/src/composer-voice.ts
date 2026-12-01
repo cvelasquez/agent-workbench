@@ -7,10 +7,25 @@
  * `check-native-voice.mjs` importando de aca.
  */
 
-import type { NativeVoiceControl, NativeVoiceMode, TerminalActivity } from '@agent-workbench/shared';
+import type { NativeVoiceControl, NativeVoiceMode, TerminalActivity, VoiceDictationOutcome } from '@agent-workbench/shared';
 
 /** Cuanto hay que mantener Espacio para que arranque la voz. Un toque normal dura una fraccion de eso. */
 export const HOLD_TO_TALK_MS = 1_000;
+
+/**
+ * Lo que se le dice al usuario de un dictado que no llego al cuadro. `asked`: se
+ * uso el boton del aviso, y a la CLI ya se le pidio que lo encienda.
+ */
+export type VoiceNotice = Exclude<VoiceDictationOutcome, 'text'> | 'asked';
+
+/**
+ * Cuanto dura el aviso, o null si se queda hasta que se usa o se cierra: el del
+ * dictado apagado trae un boton, y no puede irse antes de que se lea.
+ */
+export function voiceNoticeMs(notice: VoiceNotice): number | null {
+  if (notice === 'off') return null;
+  return notice === 'asked' ? 12_000 : 5_000;
+}
 
 /**
  * Lo que se escribe en el cuadro cuando llega un dictado, en el cursor: separado

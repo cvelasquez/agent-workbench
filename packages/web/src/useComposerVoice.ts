@@ -17,23 +17,21 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  NativeVoiceCapability,
-  NativeVoiceMode,
-  TerminalId,
-  VoiceDictationOutcome,
-} from '@agent-workbench/shared';
-import { SpaceHoldGesture, isHoldControl, spaceHoldMode, type SpaceSnapshot } from './composer-voice.js';
+import type { NativeVoiceCapability, NativeVoiceMode, TerminalId } from '@agent-workbench/shared';
+import {
+  SpaceHoldGesture,
+  isHoldControl,
+  spaceHoldMode,
+  voiceNoticeMs,
+  type SpaceSnapshot,
+  type VoiceNotice,
+} from './composer-voice.js';
 import type { AgentConnection } from './connection.js';
 
 export type VoicePhase = 'idle' | 'listening' | 'transcribing';
 
-/** Lo que se le dice al usuario de un dictado que no llego al cuadro. */
-export type VoiceNotice = Exclude<VoiceDictationOutcome, 'text'>;
-
 /** Si el servidor nunca contesta (un corte de red), el boton no queda ocupado para siempre. */
 const TRANSCRIBING_FAILSAFE_MS = 30_000;
-const NOTICE_MS = 5_000;
 
 interface VoiceSession {
   terminalId: TerminalId;
@@ -63,6 +61,8 @@ export interface UseComposerVoiceOptions {
   onDictated: (terminalId: TerminalId, text: string) => void;
   /** Quita el espacio que escribio el primer toque de una pulsacion larga. */
   onHeldSpace: (snapshot: SpaceSnapshot) => void;
+  /** Pedirle a la CLI que encienda su dictado, que estaba apagado. Ausente: no se ofrece. */
+  onTurnOn?: () => void;
 }
 
 /** Lo que lleva un boton de voz: el gesto del puntero y del teclado. */
@@ -98,6 +98,8 @@ export interface ComposerVoice {
   dictating: boolean;
   notice: VoiceNotice | null;
   dismissNotice: () => void;
+  /** El boton del aviso de dictado apagado. */
+  turnOn: () => void;
   /** Las teclas del cuadro: true si la tecla se traga (una repeticion de Espacio mantenido). */
   textKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
   textKeyUp: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -107,7 +109,7 @@ export interface ComposerVoice {
 }
 
 export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoice {
-  const { connection, terminalId, disabled, nativeVoice, blocked, onDictated, onHeldSpace } = options;
+  const { connection, terminalId, disabled, nativeVoice, blocked, onDictated, onHeldSpace, onTurnOn } = options;
   const [state, setStateValue] = useState<VoiceState>(IDLE);
   const [notice, setNotice] = useState<VoiceNotice | null>(null);
   const session = useRef<VoiceSession | null>(null);
@@ -265,10 +267,17 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
   }, [setState, state.phase]);
 
   useEffect(() => {
-    if (notice === null) return;
-    const timer = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    const ms = notice === null ? null : voiceNoticeMs(notice);
+    if (ms === null) return;
+    const timer = window.setTimeout(() => setNotice(null), ms);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  const turnOn = useCallback((): void => {
+    if (onTurnOn === undefined) return;
+    onTurnOn();
+    setNotice('asked');
+  }, [onTurnOn]);
 
   const controls = useMemo<VoiceControl[]>(
     () =>
@@ -362,6 +371,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
     dictating: state.mode === 'dictation' && state.phase !== 'idle',
     notice,
     dismissNotice: () => setNotice(null),
+    turnOn,
     textKeyDown,
     textKeyUp,
     textBlur,

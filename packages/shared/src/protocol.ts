@@ -2012,8 +2012,13 @@ export interface ServerAgentVoiceStatusMessage {
  *  - `text`: lo dictado, ya sacado de la caja de la CLI.
  *  - `empty`: la CLI no oyo nada.
  *  - `kept`: habia texto y no se pudo sacar de la caja de la CLI: queda ahi.
+ *  - `off`: la CLI no empezo a grabar: su dictado esta apagado, o en un modo que
+ *    no es el de mantener una tecla (01-12-2026).
+ *  - `short`: se solto antes de que la CLI llegara a grabar.
  */
-export type VoiceDictationOutcome = 'text' | 'empty' | 'kept';
+export type VoiceDictationOutcome = 'text' | 'empty' | 'kept' | 'off' | 'short';
+
+const VOICE_DICTATION_OUTCOMES: readonly VoiceDictationOutcome[] = ['text', 'empty', 'kept', 'off', 'short'];
 
 /** El dictado terminado, para el cuadro de la ventana que lo pidio. Nunca se manda solo. */
 export interface ServerAgentVoiceTextMessage {
@@ -2021,7 +2026,7 @@ export interface ServerAgentVoiceTextMessage {
   terminalId: TerminalId;
   mode: NativeVoiceMode;
   outcome: VoiceDictationOutcome;
-  /** Con `text`, lo dictado; con las otras dos, vacio. */
+  /** Con `text`, lo dictado; con las demas, vacio. */
   text: string;
 }
 
@@ -4023,11 +4028,11 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     case 'agent.voice.text': {
       const terminalId = asNonEmptyString(record['terminalId']);
       const mode = record['mode'];
-      const outcome = record['outcome'];
+      const outcome = asLiteral(record['outcome'], VOICE_DICTATION_OUTCOMES);
       const text = asString(record['text']);
       return terminalId === null ||
         (mode !== 'dictation' && mode !== 'live') ||
-        (outcome !== 'text' && outcome !== 'empty' && outcome !== 'kept') ||
+        outcome === null ||
         text === null
         ? null
         : { type: 'agent.voice.text', terminalId, mode, outcome, text };

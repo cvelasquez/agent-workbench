@@ -59,6 +59,14 @@ export interface Shortcut {
   description: string;
 }
 
+/** Los comandos de barra del dictado que la CLI ya trae. */
+export interface VoiceSetupCommands {
+  /** El que lo enciende, en el modo que maneja la app. */
+  turnOn: string;
+  /** Donde se elige el idioma en que escucha. */
+  language: string;
+}
+
 /** Lo que la pantalla sabe de una CLI y no le pregunta al servidor. */
 export interface AgentUi {
   /**
@@ -92,6 +100,11 @@ export interface AgentUi {
    * Obligatorio a proposito: una CLI nueva no compila sin decirlo.
    */
   compactCommand: string | null;
+  /**
+   * Como se enciende el dictado de la CLI, si puede estar apagado (01-12-2026,
+   * §5.3.3). Ausente: no tiene, o esta siempre encendido.
+   */
+  voiceSetup?: VoiceSetupCommands;
 }
 
 /**
@@ -215,6 +228,8 @@ export const AGENT_UI: Record<AgentId, AgentUi> = {
     instructionsFile: 'CLAUDE.md',
     savesModelChoice: false,
     compactCommand: '/compact',
+    // Apagado hasta que se enciende una vez en cada PC. `hold` y no `tap`: la app mantiene una tecla.
+    voiceSetup: { turnOn: '/voice hold', language: '/config' },
   },
   codex: {
     shortLabel: 'CX',
@@ -273,6 +288,11 @@ export const AGENT_UI: Record<AgentId, AgentUi> = {
 /** Como llama la CLI de la pestana al comando de esfuerzo: es lo que manda su combo. */
 export function effortCommandFor(agent: AgentId | null): string {
   return (agent === null ? undefined : AGENT_UI[agent].effortCommand) ?? DEFAULT_EFFORT_COMMAND;
+}
+
+/** Los comandos del dictado de esa CLI, o null si no tiene uno que pueda estar apagado. */
+export function voiceSetupFor(agent: AgentId | null): VoiceSetupCommands | null {
+  return (agent === null ? undefined : AGENT_UI[agent].voiceSetup) ?? null;
 }
 
 /** El comando que manda "Compactar" en la pestana de esa CLI, o null si no tiene (hito 47). */

@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict';
-import { parseAgentCapabilities } from '@agent-workbench/shared';
+import { parseAgentCapabilities, parseServerMessage } from '@agent-workbench/shared';
 import { NativeVoiceController } from '../src/native-voice.ts';
-import { DICTATION_TIMING, boxText, dictationBusy, takeDictation } from '../src/voice-dictation.ts';
+import { createPtyScreen } from '../src/pty-screen.ts';
+import {
+  DICTATION_TIMING,
+  HOLD_TIMING,
+  boxText,
+  cancelHeld,
+  dictationBusy,
+  holdState,
+  spacesBeforeCursor,
+  takeDictation,
+  takeHeldDictation,
+  undoHold,
+  watchHold,
+} from '../src/voice-dictation.ts';
+import * as offScreens from './fixtures/voice-off-screens.mjs';
 import * as screens from './fixtures/voice-screens.mjs';
+import { voiceSetupFor } from '../../web/src/agent-ui.ts';
 import {
   HOLD_TO_TALK_MS,
   SpaceHoldGesture,
@@ -12,6 +27,7 @@ import {
   isHoldControl,
   spaceHoldMode,
   typedSpaceRange,
+  voiceNoticeMs,
 } from '../../web/src/composer-voice.ts';
 import {
   CLAUDE_CODE_NATIVE_VOICE,
@@ -475,4 +491,386 @@ const CLEAR = '\x15\x0b';
   assert.equal(spaceHoldMode([]), null);
 }
 
-console.log('Capacidades de voz nativa, versiones, secuencias de PTY, liberación por socket, dictado al cuadro y gesto de Espacio: todo bien.');
+// ---------------------------------------------------------------------------
+// El dictado apagado en la CLI (01-12-2026, §5.3.3): con las pantallas medidas, sin microfono
+// ---------------------------------------------------------------------------
+
+const hold = claudeBox.hold;
+const WIDTHS = [120, 74, 45];
+const off = (name, width = 120) => offScreens[`${name}_${width}`];
+/** Una pantalla de la voz encendida, con el cursor donde la deja la CLI mientras graba: al principio de la caja. */
+const on = (lines, before = '❯ ') => ({ lines, cursor: { row: 2, before } });
+const TOGGLE = [...screens.CLAUDE_EMPTY.slice(0, 4), '  ⏸ plan mode on (shift+tab to cycle) · ● REC · tap to send'];
+
+{
+  // Control del fixture: el ancho, la caja y el cursor estan en todas, y los espacios no se ven en las lineas.
+  assert.ok(hold !== undefined, 'Claude Code declara que su dictado se mantiene con una tecla');
+  assert.equal(agyBox.hold, undefined, 'Antigravity arranca con un comando: no se mira nada');
+  assert.equal(hold.eraseKey, '\x7f');
+  for (const width of WIDTHS) {
+    for (const name of ['OFF_EMPTY', 'OFF_SPACES_3', 'OFF_SPACES_29', 'OFF_TEXT', 'OFF_TEXT_SPACES_20', 'OFF_MIDDLE_SPACES_20', 'OFF_WRAPPED']) {
+      const shot = off(name, width);
+      assert.ok(shot !== undefined && shot.cursor !== null, `falta ${name} a ${width}`);
+      assert.notEqual(boxText(claudeBox, shot.lines), null, `${name} a ${width}: se ve la caja`);
+    }
+    assert.equal(boxText(claudeBox, off('OFF_SPACES_29', width).lines), '', 'los espacios del final no se leen: hace falta el cursor');
+  }
+}
+
+{
+  // Cuantos espacios hay antes del cursor, dentro de la caja.
+  for (const width of WIDTHS) {
+    const run = (name) => spacesBeforeCursor(off(name, width).lines, off(name, width).cursor);
+    assert.equal(run('OFF_EMPTY'), 1, 'la caja vacia: el hueco detras de la marca');
+    assert.equal(run('OFF_SPACES_3'), 4);
+    assert.equal(run('OFF_SPACES_29'), 30);
+    assert.equal(run('OFF_TEXT'), 0);
+    assert.equal(run('OFF_TEXT_SPACES_20'), 20, 'con texto antes, justo los escritos');
+    assert.equal(run('OFF_MIDDLE_SPACES_20'), 20, 'con texto a los dos lados, tambien');
+    assert.equal(run('OFF_TEXT_ERASED'), 0, 'veinte borrados y queda como antes');
+  }
+  const shot = off('OFF_SPACES_29');
+  assert.equal(spacesBeforeCursor(shot.lines, null), null, 'sin cursor no se sabe');
+  assert.equal(spacesBeforeCursor(shot.lines, { row: 1, before: ' '.repeat(40) }), null, 'el cursor sobre la regla no esta en la caja');
+  assert.equal(spacesBeforeCursor(shot.lines, { row: 4, before: ' '.repeat(40) }), null, 'ni en el pie');
+  assert.equal(spacesBeforeCursor(['sin caja', ''], { row: 0, before: '     ' }), null);
+}
+
+{
+  // El cursor sale del emulador, con lo atenuado: un dictado a medias (atenuado) no son espacios.
+  const rule = '─'.repeat(20);
+  const read = async (replay) => {
+    const screen = createPtyScreen(40, 5, replay);
+    const shot = await screen.snapshot();
+    screen.dispose();
+    return shot;
+  };
+  let shot = await read(`${rule}\r\n❯ hola${' '.repeat(6)}\x1b7\r\n${rule}\x1b8`);
+  assert.deepEqual(shot.cursor, { row: 1, before: `❯ hola${' '.repeat(6)}` }, 'los espacios del final, sin recortar');
+  assert.equal(spacesBeforeCursor(shot.clean, shot.cursor), 6);
+  // La CLI puede mover el cursor en vez de escribir los espacios: las celdas que nadie escribio tambien cuentan.
+  shot = await read(`${rule}\r\n❯ hola\x1b[13G\x1b7\r\n${rule}\x1b8`);
+  assert.equal(spacesBeforeCursor(shot.clean, shot.cursor), 6);
+  shot = await read(`${rule}\r\n❯ \x1b[2mdictado a medias\x1b[22m\x1b7\r\n${rule}\x1b8`);
+  assert.equal(boxText(claudeBox, shot.clean), '', 'lo atenuado no es texto de la caja');
+  assert.equal(spacesBeforeCursor(shot.clean, shot.cursor), 0, 'pero tampoco son espacios');
+  const gone = createPtyScreen(40, 5, 'x');
+  gone.dispose();
+  assert.deepEqual(await gone.snapshot(), { clean: [], cursor: null }, 'soltada: ni lineas ni cursor');
+}
+
+{
+  // Que muestra la CLI con la tecla abajo.
+  assert.equal(holdState(claudeBox, screens.CLAUDE_HOLDING), 'warmup', 'todavia no graba');
+  for (const lines of [screens.CLAUDE_LISTENING, screens.CLAUDE_PROCESSING]) assert.equal(holdState(claudeBox, lines), 'recording');
+  assert.equal(holdState(claudeBox, [...screens.CLAUDE_CLEARED.slice(0, 2), '❯ ▆', ...screens.CLAUDE_CLEARED.slice(3)]), 'recording', 'el medidor de nivel');
+  for (const lines of [screens.CLAUDE_EMPTY, screens.CLAUDE_CLEARED, screens.CLAUDE_TYPED, screens.CLAUDE_NO_SPEECH]) {
+    assert.equal(holdState(claudeBox, lines), 'none');
+  }
+  for (const width of WIDTHS) assert.equal(holdState(claudeBox, off('OFF_SPACES_29', width).lines), 'none');
+  assert.equal(holdState(claudeBox, TOGGLE), 'toggle', 'el modo de un toque, segun su documentacion');
+  const thread = ['● keep holding… y listening… y REC · tap to send lo dijo alguien en el hilo', ''];
+  assert.equal(holdState(claudeBox, [...thread, ...screens.CLAUDE_EMPTY]), 'none', 'lo del hilo no cuenta');
+}
+
+/** Una tecla mantenida de mentira: un espacio cada 35 ms, y las pantallas se ven desde su momento. */
+function holdWorld(timeline, { releaseAt = Infinity, erased = null, eraseRefused = false } = {}) {
+  let clock = 0;
+  let wiped = false;
+  const writes = [];
+  const states = [];
+  return {
+    writes,
+    states,
+    get clock() { return clock; },
+    io: {
+      snapshot: async () => {
+        let current = timeline[0][1];
+        for (const [at, shot] of timeline) if (at <= clock) current = shot;
+        if (wiped && erased !== null) current = erased;
+        return { clean: current.lines, cursor: current.cursor };
+      },
+      wait: async (ms) => { clock += ms; },
+      now: () => clock,
+      held: () => clock < releaseAt,
+      typed: () => 1 + Math.floor(Math.min(clock, releaseAt) / 35),
+      onState: (state) => states.push(state),
+      write: async (keys) => {
+        if (eraseRefused) return false;
+        writes.push(keys);
+        wiped = true;
+        return true;
+      },
+      clear: async (keys) => { writes.push(keys); return true; },
+    },
+  };
+}
+
+/** La caja con N espacios y el resto igual que la medida a 120 columnas. */
+const spaces = (count) => ({ lines: off('OFF_SPACES_29').lines, cursor: { row: 2, before: `❯${' '.repeat(count + 1)}` } });
+/** Con la voz apagada, lo que se ve cada 35 ms. */
+const typing = Array.from({ length: 200 }, (_, index) => [index * 35, spaces(index + 1)]);
+
+{
+  // Encendida, con los tiempos medidos el 06-11-2026 (154 ms hasta "keep holding…", 434 hasta "listening…").
+  let world = holdWorld([[0, on(screens.CLAUDE_EMPTY, '❯  ')], [154, on(screens.CLAUDE_HOLDING, '❯   ')], [434, on(screens.CLAUDE_LISTENING, '❯ ▅')]]);
+  assert.equal(await watchHold(claudeBox, world.io), 'recording');
+  assert.deepEqual(world.states, ['warmup', 'recording']);
+  assert.deepEqual(world.writes, [], 'mirar no escribe nada');
+
+  // Encendida y atrasada: la CLI no dibujo nada en mas de un segundo, y los espacios tampoco se ven.
+  world = holdWorld([[0, on(screens.CLAUDE_EMPTY)], [1_700, on(screens.CLAUDE_HOLDING)], [2_000, on(screens.CLAUDE_LISTENING)]]);
+  assert.equal(await watchHold(claudeBox, world.io), 'recording', 'sin ver los espacios en la caja no se corta');
+
+  // Apagada: se acumulan, y al segundo se sabe.
+  world = holdWorld(typing);
+  assert.equal(await watchHold(claudeBox, world.io), 'off');
+  assert.ok(world.clock >= HOLD_TIMING.offMs && world.clock <= HOLD_TIMING.offMs + 200, `al segundo, no a los ${world.clock} ms`);
+  assert.deepEqual(world.states, []);
+
+  // Apagada y con un texto del usuario en la caja de la CLI: tambien.
+  const withText = Array.from({ length: 60 }, (_, index) => [index * 35, { lines: off('OFF_TEXT_SPACES_20').lines, cursor: { row: 2, before: `❯ hola${' '.repeat(index + 1)}` } }]);
+  assert.equal(await watchHold(claudeBox, holdWorld(withText).io), 'off');
+
+  // Se suelta antes: no se decide nada, lo decide el final.
+  world = holdWorld(typing, { releaseAt: 500 });
+  assert.equal(await watchHold(claudeBox, world.io), 'released');
+  // Ni si se suelta justo mientras se lee la pantalla que la daria por apagada.
+  world = holdWorld(typing);
+  let released = false;
+  const during = { ...world.io, held: () => !released, snapshot: async () => { released = world.clock >= HOLD_TIMING.offMs; return world.io.snapshot(); } };
+  assert.equal(await watchHold(claudeBox, during), 'released');
+
+  // Una CLI que graba y lo dice con otras palabras (una version futura): los espacios no entran, y el dictado no se corta.
+  const reworded = [...screens.CLAUDE_EMPTY.slice(0, 4), '  ⏸ plan mode on (shift+tab to cycle) · capturing'];
+  world = holdWorld([[0, on(reworded, '❯    ')]]);
+  assert.equal(await watchHold(claudeBox, world.io), 'unknown');
+  assert.ok(world.clock >= HOLD_TIMING.watchMs, 'y se deja de mirar');
+  // Ni con lo dictado apareciendo atenuado mientras se habla.
+  const interim = Array.from({ length: 80 }, (_, index) => [index * 80, on(reworded, `❯ ${'palabra '.repeat(index + 1)}`)]);
+  assert.equal(await watchHold(claudeBox, holdWorld(interim).io), 'unknown');
+  // Ni con el cursor en otro lado.
+  assert.equal(await watchHold(claudeBox, holdWorld([[0, { lines: off('OFF_SPACES_29').lines, cursor: { row: 0, before: ' '.repeat(60) } }]]).io), 'unknown');
+  // Con la CLI avisando que falta mantener, esta encendida por mucho que se acumule.
+  const stuck = typing.map(([at, shot]) => [at, { lines: screens.CLAUDE_HOLDING, cursor: shot.cursor }]);
+  world = holdWorld(stuck);
+  assert.equal(await watchHold(claudeBox, world.io), 'unknown');
+  assert.deepEqual(world.states, ['warmup'], 'el estado se dice una vez');
+
+  // El modo de un toque: se sabe en cuanto se ve.
+  world = holdWorld([[0, on(screens.CLAUDE_EMPTY)], [70, on(TOGGLE)]]);
+  assert.equal(await watchHold(claudeBox, world.io), 'toggle');
+  assert.ok(world.clock < 300);
+}
+
+{
+  const held = (extra = {}) => ({ typed: 29, heldMs: 1_015, state: 'none', before: '', ...extra });
+  const ERASE = (count) => '\x7f'.repeat(count);
+
+  // Sacar lo escrito: tantos borrados como espacios, y nada mas.
+  let world = holdWorld([[0, spaces(29)]], { erased: off('OFF_EMPTY') });
+  assert.equal(await undoHold(claudeBox, world.io, held(), HOLD_TIMING.settleMs), 'undone');
+  assert.deepEqual(world.writes, [ERASE(29)]);
+  assert.ok(world.clock >= HOLD_TIMING.settleMs, 'espera por si la CLI venia atrasada');
+
+  // Con un texto del usuario en la caja de la CLI, nunca mas de los espacios que hay antes del cursor.
+  world = holdWorld([[0, off('OFF_TEXT_SPACES_20')]], { erased: off('OFF_TEXT_ERASED') });
+  assert.equal(await undoHold(claudeBox, world.io, held({ before: 'hola' }), 0), 'undone');
+  assert.deepEqual(world.writes, [ERASE(20)], 'de 29 escritos entraron 20: no se come la palabra de antes');
+  world = holdWorld([[0, off('OFF_MIDDLE_SPACES_20')]], { erased: off('OFF_TEXT_ERASED') });
+  assert.equal(await undoHold(claudeBox, world.io, held({ typed: 12 }), 0), 'undone');
+  assert.deepEqual(world.writes, [ERASE(12)], 'ni mas de los que escribio la app');
+  world = holdWorld([[0, off('OFF_TEXT')]]);
+  assert.equal(await undoHold(claudeBox, world.io, held(), 0), 'left', 'sin espacios antes del cursor no se borra nada');
+  assert.deepEqual(world.writes, []);
+  // Con la caja en blanco sobran borrados (medido: no hacen nada), tambien partida por el ancho.
+  for (const width of WIDTHS) {
+    world = holdWorld([[0, off('OFF_WRAPPED', width)]], { erased: off('OFF_EMPTY', width) });
+    assert.equal(await undoHold(claudeBox, world.io, held({ typed: width + 30 }), 0), 'undone');
+    assert.deepEqual(world.writes, [ERASE(width + 30)]);
+  }
+
+  // La CLI venia atrasada y si graba: no se escribe nada.
+  world = holdWorld([[0, spaces(29)], [200, on(screens.CLAUDE_LISTENING)]]);
+  assert.equal(await undoHold(claudeBox, world.io, held(), HOLD_TIMING.settleMs), 'recording');
+  assert.deepEqual(world.writes, []);
+  // Todavia dice "keep holding…": se espera a que lo quite.
+  world = holdWorld([[0, { lines: screens.CLAUDE_HOLDING, cursor: spaces(3).cursor }], [700, spaces(3)]], { erased: off('OFF_EMPTY') });
+  assert.equal(await undoHold(claudeBox, world.io, held({ typed: 3 }), 100), 'undone');
+  assert.ok(world.clock >= 700);
+  // Un dialogo tapa la caja: los borrados caerian en el.
+  world = holdWorld([[0, { lines: ['Do you want to proceed?', '1. Yes'], cursor: null }]]);
+  assert.equal(await undoHold(claudeBox, world.io, held(), 0), 'left');
+  assert.deepEqual(world.writes, []);
+  // La terminal ya no esta.
+  world = holdWorld([[0, spaces(29)]], { eraseRefused: true });
+  assert.equal(await undoHold(claudeBox, world.io, held(), 0), 'left');
+
+  // Cancelar sin haber visto grabar: un Esc ahi interrumpe al agente (medido), asi que no sale ninguno.
+  world = holdWorld([[0, spaces(12)]], { erased: off('OFF_EMPTY') });
+  await cancelHeld(claudeBox, world.io, held({ typed: 12, heldMs: 400 }));
+  assert.deepEqual(world.writes, [ERASE(12)], 'se sacan los espacios, sin Esc');
+  // Y si era una CLI atrasada que si graba, se cancela de verdad.
+  world = holdWorld([[0, on(screens.CLAUDE_EMPTY)], [250, on(screens.CLAUDE_LISTENING)]]);
+  await cancelHeld(claudeBox, world.io, held({ typed: 3, heldMs: 100 }));
+  assert.deepEqual(world.writes, ['\x1b']);
+  // El modo de un toque quedo grabando: Esc cancela solo el dictado.
+  world = holdWorld([[0, on(TOGGLE)]]);
+  await cancelHeld(claudeBox, world.io, held({ typed: 2, heldMs: 70 }));
+  assert.deepEqual(world.writes, ['\x1b']);
+
+  // Al soltar en su modo de un toque puede quedar grabando sola, tambien si antes se la vio grabar: se cancela.
+  for (const state of ['none', 'recording']) {
+    world = holdWorld([[0, on(TOGGLE)]]);
+    assert.deepEqual(await takeHeldDictation(claudeBox, world.io, held({ state })), { kind: 'off' });
+    assert.deepEqual(world.writes, ['\x1b'], state);
+  }
+  // Al soltar. Apagada y sin que el vigilante llegara a verlo: lo mismo, con su aviso.
+  world = holdWorld([[0, spaces(60)]], { erased: off('OFF_EMPTY') });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, held({ typed: 60, heldMs: 2_100 })), { kind: 'off' });
+  assert.deepEqual(world.writes, [ERASE(60)]);
+  // Un toque corto: no se sabe si esta apagada. Se dice como se usa, y no quedan espacios.
+  world = holdWorld([[0, spaces(6)]], { erased: off('OFF_EMPTY') });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, held({ typed: 6, heldMs: 210 })), { kind: 'short' });
+  assert.deepEqual(world.writes, [ERASE(6)]);
+  // Un toque corto con la voz encendida: llego a decir "keep holding…" y no grabo.
+  world = holdWorld([[0, { lines: screens.CLAUDE_HOLDING, cursor: spaces(4).cursor }], [300, spaces(4)]], { erased: off('OFF_EMPTY') });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, held({ typed: 4, heldMs: 150, state: 'warmup' })), { kind: 'short' });
+  assert.deepEqual(world.writes, [ERASE(4)]);
+  // Encendida, mantenida de verdad, y nunca llego a grabar (el microfono): no es que este apagada.
+  world = holdWorld([[0, spaces(0)]], { erased: off('OFF_EMPTY') });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, held({ typed: 60, heldMs: 2_100, state: 'warmup' })), { kind: 'empty' });
+
+  // Grabo y no oyo nada: como siempre, y sin escribir una tecla.
+  world = holdWorld([[0, on(screens.CLAUDE_LISTENING)], [300, on(screens.CLAUDE_PROCESSING)], [800, on(screens.CLAUDE_NO_SPEECH)]]);
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, held({ state: 'recording', typed: 80, heldMs: 2_800 })), { kind: 'empty' });
+  assert.deepEqual(world.writes, []);
+  // Grabo: el texto sale, se vacia la caja y no se borra de a uno.
+  let moved = false;
+  world = holdWorld([[0, on(screens.CLAUDE_PROCESSING)], [600, on(screens.CLAUDE_TYPED)]]);
+  const dictated = {
+    ...world.io,
+    snapshot: async () => (moved ? { clean: screens.CLAUDE_CLEARED, cursor: null } : world.io.snapshot()),
+    clear: async (keys) => { world.writes.push(keys); moved = true; return true; },
+  };
+  assert.deepEqual(await takeHeldDictation(claudeBox, dictated, held({ state: 'recording', typed: 80, heldMs: 2_800 })), { kind: 'text', text: SPOKEN });
+  assert.deepEqual(world.writes, [CLEAR.repeat(6)]);
+
+  // Lo que el usuario tenia escrito en la caja de la CLI no es un dictado: con la voz apagada se queda ahi, sin los espacios.
+  world = holdWorld([[0, off('OFF_TEXT_SPACES_20')]], { erased: off('OFF_TEXT_ERASED') });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, held({ typed: 20, heldMs: 1_500, before: 'hola' })), { kind: 'off' });
+  assert.deepEqual(world.writes, [ERASE(20)], 'ni se mueve al cuadro ni se vacia la caja');
+  // Tampoco si los espacios le cayeron en medio: lo unico que cambio son ellos.
+  world = holdWorld([[0, off('OFF_MIDDLE_SPACES_20')]], { erased: off('OFF_TEXT_ERASED') });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, held({ typed: 20, heldMs: 700, before: 'holamundo' })), { kind: 'short' });
+  assert.deepEqual(world.writes, [ERASE(20)]);
+  // Sin haber visto la caja al arrancar no se sabe que habia: como siempre, se toma por dictado.
+  world = holdWorld([[0, off('OFF_TEXT')]]);
+  assert.deepEqual(await takeHeldDictation(claudeBox, { ...world.io, clear: async () => false }, held({ before: null })), { kind: 'kept' });
+  // Pero si cambio, algo se dicto, aunque la CLI no lo haya dicho con las palabras de siempre.
+  const said = [...off('OFF_TEXT').lines];
+  said[2] = '❯ hola mundo';
+  moved = false;
+  const reworded = holdWorld([[0, { lines: said, cursor: { row: 2, before: '❯ hola mundo' } }]]);
+  const io = {
+    ...reworded.io,
+    snapshot: async () => (moved ? { clean: off('OFF_EMPTY').lines, cursor: off('OFF_EMPTY').cursor } : reworded.io.snapshot()),
+    clear: async () => { moved = true; return true; },
+  };
+  assert.deepEqual(await takeHeldDictation(claudeBox, io, held({ typed: 80, heldMs: 2_800, before: 'hola' })), { kind: 'text', text: 'hola mundo' });
+  assert.deepEqual(reworded.writes, []);
+}
+
+{
+  // El controlador cuenta lo que escribio, y sabe si la CLI dijo que graba.
+  const log = [];
+  let tick = null;
+  let clock = 5_000;
+  const cancelled = [];
+  const build = (extra = {}) => new NativeVoiceController({
+    capabilityOf: (terminalId) => capabilities.get(terminalId) ?? null,
+    isAlive: () => true,
+    write: (terminalId, data) => { log.push([terminalId, data]); return true; },
+    repeatEvery: (callback) => { tick = callback; return 'timer'; },
+    stopRepeating: () => { tick = null; },
+    now: () => clock,
+    onHoldCancelled: (terminalId, owner, held) => cancelled.push([terminalId, owner, held]),
+    ...extra,
+  });
+  const owner = {};
+  let voice = build();
+  assert.equal(voice.held('claude', owner, 'dictation'), null, 'sin nada en curso');
+  assert.equal(await voice.start('claude', owner, 'dictation'), true);
+  tick();
+  tick();
+  clock += 320;
+  assert.deepEqual(voice.held('claude', owner, 'dictation'), { typed: 3, heldMs: 320, state: 'none', before: null });
+  assert.equal(voice.held('claude', {}, 'dictation'), null, 'otra ventana no lo ve');
+  assert.equal(voice.held('claude', owner, 'live'), null, 'ni otro modo');
+  voice.noteHold('claude', {}, 'recording');
+  assert.equal(voice.held('claude', owner, 'dictation').state, 'none', 'ni lo cambia');
+  voice.noteHeldBox('claude', owner, 'hola');
+  voice.noteHeldBox('claude', owner, 'otra cosa');
+  assert.equal(voice.held('claude', owner, 'dictation').before, 'hola', 'lo de antes es lo primero que se vio');
+  voice.noteHold('claude', owner, 'recording');
+  voice.noteHold('claude', owner, 'warmup');
+  assert.equal(voice.held('claude', owner, 'dictation').state, 'recording', 'no vuelve atras');
+
+  // Cancelar lo que graba: Esc, como siempre.
+  log.length = 0;
+  assert.equal(voice.stopRecording('claude', owner, 'dictation', true), 'cancelled');
+  assert.deepEqual(log, [['claude', '\x1b']]);
+  assert.deepEqual(cancelled, []);
+
+  // Cancelar sin haber visto grabar: ningun Esc, y se avisa a quien mira la pantalla. Soltar no avisa.
+  for (const how of ['cancel', 'socket', 'terminal']) {
+    log.length = 0;
+    cancelled.length = 0;
+    voice = build();
+    assert.equal(await voice.start('claude', owner, 'dictation'), true);
+    tick();
+    if (how === 'cancel') voice.stopRecording('claude', owner, 'dictation', true);
+    else if (how === 'socket') voice.releaseSocket(owner);
+    else voice.releaseTerminal('claude');
+    assert.deepEqual(log, [['claude', ' '], ['claude', ' ']], `${how}: sin Esc`);
+    assert.deepEqual(cancelled, [['claude', owner, { typed: 2, heldMs: 0, state: 'none', before: null }]], how);
+    assert.equal(voice.isActive('claude'), false);
+  }
+  log.length = 0;
+  cancelled.length = 0;
+  voice = build();
+  await voice.start('claude', owner, 'dictation');
+  assert.equal(voice.stopRecording('claude', owner, 'dictation'), 'recorded');
+  assert.deepEqual([log, cancelled], [[['claude', ' ']], []]);
+  // Al apagar el servidor no queda nadie que mire la pantalla.
+  log.length = 0;
+  voice = build();
+  await voice.start('claude', owner, 'dictation');
+  voice.dispose();
+  assert.deepEqual([log, cancelled], [[['claude', ' ']], []], 'ni Esc ni aviso');
+  // Antigravity y Codex no mantienen una tecla: como siempre.
+  log.length = 0;
+  voice = build();
+  await voice.start('agy', owner, 'dictation');
+  assert.equal(voice.held('agy', owner, 'dictation'), null);
+  voice.stopRecording('agy', owner, 'dictation', true);
+  assert.deepEqual([log, cancelled], [[['agy', '/voice dictate\r'], ['agy', '\x1b']], []]);
+}
+
+{
+  // Lo que viaja: los dos finales nuevos, y ninguno inventado.
+  const message = (outcome) => parseServerMessage(JSON.stringify({ type: 'agent.voice.text', terminalId: 't1', mode: 'dictation', outcome, text: '' }));
+  for (const outcome of ['text', 'empty', 'kept', 'off', 'short']) assert.equal(message(outcome)?.outcome, outcome, outcome);
+  assert.equal(message('apagado'), null);
+
+  // El comando que lo enciende es de la CLI que lo tiene, y con "hold": la app mantiene una tecla.
+  assert.deepEqual(voiceSetupFor('claude-code'), { turnOn: '/voice hold', language: '/config' });
+  for (const agent of ['codex', 'opencode', 'antigravity', 'pi', null]) assert.equal(voiceSetupFor(agent), null);
+
+  // El aviso con un boton se queda hasta que se usa o se cierra; los demas se van solos.
+  assert.equal(voiceNoticeMs('off'), null);
+  for (const notice of ['empty', 'kept', 'short']) assert.equal(voiceNoticeMs(notice), 5_000);
+  assert.ok(voiceNoticeMs('asked') > 5_000, 'el que explica que sigue dura mas');
+}
+
+console.log('Capacidades de voz nativa, versiones, secuencias de PTY, liberación por socket, dictado al cuadro, gesto de Espacio y dictado apagado: todo bien.');

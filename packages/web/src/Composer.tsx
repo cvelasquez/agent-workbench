@@ -29,7 +29,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CODEX_QUEUE_MAX_TEXT_LENGTH, type NativeVoiceCapability, type TerminalActivity, type TerminalId } from '@agent-workbench/shared';
-import { mergePrefill } from './agent-ui.js';
+import { mergePrefill, type VoiceSetupCommands } from './agent-ui.js';
 import {
   actionSlots,
   composerButtons,
@@ -109,6 +109,11 @@ interface ComposerProps {
   nativeVoice?: NativeVoiceCapability | null;
   /** Una pregunta o permiso está abierto en la CLI. Dictado no debe escribir sobre su menú. */
   voiceBlocked?: boolean;
+  /**
+   * Como se enciende el dictado de la CLI de la pestana si esta apagado, o null
+   * si no puede estarlo. Es lo que ofrece su aviso (§5.3.3).
+   */
+  voiceSetup?: ComposerVoiceSetup | null;
   /**
    * true si la pestana esta dormida —restaurada y sin proceso— en vez de
    * terminada. Cambia lo que dice el cuadro: una espera que la abras, la otra
@@ -214,6 +219,13 @@ interface ComposerProps {
   narrow?: boolean;
 }
 
+/** El dictado apagado en la CLI: como se llama, que comandos tiene y por que no se puede encender ahora. */
+export interface ComposerVoiceSetup extends VoiceSetupCommands {
+  label: string;
+  blockedReason: string | null;
+  onTurnOn: () => void;
+}
+
 /** Donde esta el cursor del cuadro y hasta donde se desplazo, para volver ahi (`DraftView`). */
 function readView(element: HTMLTextAreaElement): DraftView {
   return {
@@ -231,6 +243,7 @@ export function Composer({
   alive,
   nativeVoice = null,
   voiceBlocked = false,
+  voiceSetup = null,
   sleeping = false,
   projectColor,
   activity,
@@ -586,6 +599,7 @@ export function Composer({
     blocked: voiceBlocked,
     onDictated: dictated,
     onHeldSpace: removeHeldSpace,
+    onTurnOn: voiceSetup?.onTurnOn,
   });
   // Con un dictado en curso (grabando o transcribiendo) lo escrito todavia no esta completo.
   const dictating = voice.dictating;
@@ -1231,9 +1245,36 @@ export function Composer({
         </div>
       )}
 
+      {/*
+        Un dictado que no llego al cuadro. "Mantén pulsado" y "ya se le pidió" no
+        son fallos: van con el acento, como el aviso de una continuacion.
+      */}
       {voice.notice !== null && (
-        <div className="composer-problem" role="status">
-          <span>{voice.notice === 'empty' ? t('composer.voice.noSpeech') : t('composer.voice.kept')}</span>
+        <div
+          className={`${voice.notice === 'short' || voice.notice === 'asked' ? 'handoff-notice' : 'composer-problem'} composer-voice-notice`}
+          role="status"
+        >
+          <span className="composer-voice-notice-text">
+            {voice.notice === 'empty'
+              ? t('composer.voice.noSpeech')
+              : voice.notice === 'kept'
+                ? t('composer.voice.kept')
+                : voice.notice === 'short'
+                  ? t('composer.voice.hold')
+                  : voice.notice === 'off'
+                    ? t('composer.voice.off', { label: voiceSetup?.label ?? '' })
+                    : t('composer.voice.asked', { label: voiceSetup?.label ?? '', command: voiceSetup?.language ?? '' })}
+          </span>
+          {voice.notice === 'off' && voiceSetup !== null && (
+            <button
+              className="link-button"
+              onClick={voice.turnOn}
+              disabled={voiceSetup.blockedReason !== null}
+              title={voiceSetup.blockedReason ?? t('composer.voice.turnOnTitle', { command: voiceSetup.turnOn })}
+            >
+              {t('composer.voice.turnOn')}
+            </button>
+          )}
           <button className="icon-button" onClick={voice.dismissNotice} title={t('common.close')}>
             ×
           </button>

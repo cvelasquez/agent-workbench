@@ -34,7 +34,26 @@ export interface PtyScreen {
    * su caja vacia (hito 53, §5.3.2): la caja se ubica en una y se lee en la otra.
    */
   splitByFaint(): Promise<FaintSplit>;
+  /**
+   * Las lineas sin lo atenuado y donde esta el cursor, de la misma lectura. Los
+   * espacios del final de una linea no se ven en las demas lecturas: el cursor es
+   * lo unico que dice si lo que se escribio entro en la caja (§5.3.3).
+   */
+  snapshot(): Promise<ScreenSnapshot>;
   dispose(): void;
+}
+
+/** El cursor de la terminal: su fila, de las visibles, y lo que hay en ella hasta el, sin recortar nada. */
+export interface CursorSpot {
+  row: number;
+  before: string;
+}
+
+export interface ScreenSnapshot {
+  /** Las lineas sin el texto atenuado, como `linesWithoutFaint`. */
+  clean: string[];
+  /** null si la pantalla ya se solto o no se pudo leer. */
+  cursor: CursorSpot | null;
 }
 
 export interface FaintSplit {
@@ -72,7 +91,11 @@ export function createPtyScreen(cols: number, rows: number, replay: string): Pty
   const term = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
   let disposed = false;
   if (replay.length > 0) term.write(replay);
-  const read = <T>(render: (line: BufferLine, cell: BufferCell) => T, empty: T): Promise<T[]> =>
+  const read = <T>(
+    render: (line: BufferLine, cell: BufferCell) => T,
+    empty: T,
+    also?: (buffer: HeadlessTerminal['buffer']['active']) => void,
+  ): Promise<T[]> =>
     new Promise((resolve) => {
       if (disposed) {
         resolve([]);
@@ -90,6 +113,7 @@ export function createPtyScreen(cols: number, rows: number, replay: string): Pty
             const line = buffer.getLine(buffer.viewportY + y);
             lines.push(line === undefined ? empty : render(line, cell));
           }
+          also?.(buffer);
           resolve(lines);
         } catch {
           resolve([]);
@@ -115,6 +139,15 @@ export function createPtyScreen(cols: number, rows: number, replay: string): Pty
     async splitByFaint() {
       const split = await read<SplitLine>((line, cell) => splitLine(line, term.cols, cell), ['', '']);
       return { clean: split.map(([clean]) => clean), faint: split.map(([, faint]) => faint) };
+    },
+    async snapshot() {
+      let cursor: CursorSpot | null = null;
+      const split = await read<SplitLine>((line, cell) => splitLine(line, term.cols, cell), ['', ''], (buffer) => {
+        // Con lo atenuado: un dictado a medias se dibuja asi, y sin el pareceria que hay espacios.
+        const line = buffer.getLine(buffer.baseY + buffer.cursorY);
+        if (line !== undefined) cursor = { row: buffer.cursorY, before: line.translateToString(false, 0, buffer.cursorX) };
+      });
+      return { clean: split.map(([clean]) => clean), cursor };
     },
     dispose() {
       if (disposed) return;

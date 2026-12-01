@@ -1036,6 +1036,32 @@ export interface NativeVoiceDictation {
   readonly hint?: RegExp;
   /** Las teclas que vacian una linea de la caja (Ctrl+U y Ctrl+K, medido). */
   readonly clearKeys: string;
+  /**
+   * El dictado se arranca manteniendo una tecla, que la app escribe una y otra
+   * vez (`claude-hold-space`). Ausente: arranca con un comando, y no hay nada
+   * escrito que sacar ni que mirar.
+   */
+  readonly hold?: NativeVoiceHold;
+}
+
+/**
+ * Como se sabe que la CLI **no** esta grabando con su tecla abajo, y como se saca
+ * lo que se le escribio (01-12-2026, §5.3.3). Con el dictado apagado en la CLI
+ * cada pulsacion entra en su caja como un caracter mas.
+ */
+export interface NativeVoiceHold {
+  /**
+   * Lo que dice cuando todavia no graba y falta mantener un momento mas: su
+   * dictado esta encendido. Es parte de `busy`. Sin la bandera `g`.
+   */
+  readonly warmup: RegExp;
+  /**
+   * Lo que dice mientras graba en un modo que no es el de mantener (un toque
+   * arranca y otro manda): la tecla repetida lo prende y lo apaga. Sin la `g`.
+   */
+  readonly toggle?: RegExp;
+  /** La tecla que borra un caracter hacia atras, una por cada uno escrito. */
+  readonly eraseKey: string;
 }
 
 /**

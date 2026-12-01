@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StartupErrorBanner } from './StartupErrorBanner.js';
 import {
   compactCommandFor,
+  voiceSetupFor,
   handoffSendingText,
   continueBlockedReason,
   continueTargets,
@@ -35,7 +36,7 @@ import {
 import { AgentControls } from './AgentControls.js';
 import { ModeControl } from './ModeControl.js';
 import { CodexPermissionControl } from './CodexPermissionControl.js';
-import { Composer, type ComposerInsert, type ComposerNoteInsert } from './Composer.js';
+import { Composer, type ComposerInsert, type ComposerNoteInsert, type ComposerVoiceSetup } from './Composer.js';
 import { ConsolePane } from './ConsolePane.js';
 import { shellToOpenOnUnfold } from './console-shells.js';
 import { ConversationView } from './ConversationView.js';
@@ -1212,6 +1213,19 @@ export function App(): JSX.Element {
   }, [activeCompactCommand, activeTerminal, activeActivity, sendCommand, locale]);
 
   /*
+    Encender el dictado de la CLI desde el aviso del cuadro (01-12-2026, §5.3.3):
+    un comando de barra mas, apagado con el agente trabajando o esperando, como
+    "Compactar". El aviso se queda, asi que el boton se prende cuando termina.
+  */
+  const activeVoiceSetup = voiceSetupFor(activeAgent);
+  const activeAgentLabel = activeAgentInfo?.label ?? '';
+  const voiceSetup = useMemo((): ComposerVoiceSetup | null => {
+    if (activeVoiceSetup === null) return null;
+    const blockedReason = activeActivity === 'busy' || activeActivity === 'waiting' ? t('composer.voice.turnOnBusy') : null;
+    return { ...activeVoiceSetup, label: activeAgentLabel, blockedReason, onTurnOn: () => sendCommand(activeVoiceSetup.turnOn) };
+  }, [activeVoiceSetup, activeAgentLabel, activeActivity, sendCommand, locale]);
+
+  /*
     Desplegar la consola desde su barra plegada. Es lo unico que abre una
     terminal sin el `+` ni el enlace del hueco (22-10-2026, pedido del usuario):
     la barra dice "Abrir PowerShell en …", y es lo que puede querer quien la
@@ -1718,6 +1732,7 @@ export function App(): JSX.Element {
           alive={activeTerminal.alive}
           nativeVoice={remoteClient || narrow ? null : (activeCapabilities.nativeVoice ?? null)}
           voiceBlocked={conversation.waitingFor !== null}
+          voiceSetup={voiceSetup}
           sleeping={activeTerminal.sleeping}
           projectColor={projectColor(tabColorCwd(activeTerminal))}
           activity={activity.get(activeTerminal.terminalId)}

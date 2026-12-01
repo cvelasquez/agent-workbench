@@ -102,6 +102,7 @@ import {
   planModeChange,
   screenShowsDialog,
 } from './pty-input.js';
+import type { PtyScreen } from './pty-screen.js';
 import { QueuedSubmitBook, reclaimQueuedSubmits } from './queued-submits.js';
 import type { RepoHub } from './repo-hub.js';
 import { revealPath } from './reveal.js';
@@ -110,7 +111,21 @@ import { AppSettingsChangeError, type AppSettingsService } from './app-settings-
 import { TerminalOpenError, type OutputListener, type TerminalRegistry } from './terminal-registry.js';
 import { TerminalWriteQueue, type PieceWriter } from './terminal-write-queue.js';
 import { NativeVoiceController } from './native-voice.js';
-import { boxText, takeDictation, type DictationOutcome } from './voice-dictation.js';
+import {
+  HOLD_TIMING,
+  boxText,
+  cancelHeld,
+  holdsKey,
+  takeDictation,
+  takeHeldDictation,
+  undoHold,
+  watchHold,
+  type HeldKey,
+  type HeldOutcome,
+  type HeldVoiceDictation,
+  type HoldIo,
+  type HoldVerdict,
+} from './voice-dictation.js';
 import { VaultError, type VaultService } from './vault/service.js';
 import { GitMissingError } from './git-repo.js';
 import { WorktreeError, WorktreeInUseError, type WorktreeService } from './worktrees/service.js';
@@ -347,6 +362,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       return descriptor !== null && descriptor.kind === 'agent' && descriptor.alive && !descriptor.sleeping;
     },
     write: (terminalId, data) => registry.write(terminalId, data),
+    onHoldCancelled: (terminalId, owner, held) => void cancelHeldKey(terminalId, owner, held),
   });
 
   /*
@@ -935,7 +951,100 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     }).then((started) => {
       send(socket, { type: 'agent.voice.status', terminalId, mode, active: started });
       if (!started && refusal !== null) sendError(socket, 'submit-failed', refusal);
+      if (started) void watchHeldKey(socket, terminalId, mode);
     });
+  };
+
+  /** Teclas de la voz, por la fila de la pestana y sin que una interrupcion las corte a mitad. */
+  const writeVoiceKeys = async (terminalId: TerminalId, keys: string): Promise<boolean> => {
+    let written = false;
+    await writeQueue.enqueue(
+      terminalId,
+      async () => {
+        written = registry.write(terminalId, keys);
+      },
+      { interruptible: false },
+    );
+    return written;
+  };
+
+  const voiceWait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const holdIo = (terminalId: TerminalId, screen: PtyScreen): HoldIo => ({
+    snapshot: () => screen.snapshot(),
+    wait: voiceWait,
+    now: Date.now,
+    write: (keys) => writeVoiceKeys(terminalId, keys),
+  });
+
+  /** Como se vacia la caja: solo si la ventana que pidio el dictado sigue, o el texto se perderia. */
+  const clearBoxFor = (socket: WebSocket, terminalId: TerminalId) => async (keys: string): Promise<boolean> =>
+    socket.readyState === socket.OPEN && (await writeVoiceKeys(terminalId, keys));
+
+  /*
+    Con la tecla abajo se mira si la CLI graba (01-12-2026, §5.3.3). Con su dictado
+    apagado cada espacio entra en su caja y nadie escucha: se suelta la tecla, se
+    sacan los espacios y la ventana lo dice, en vez de dejar hablar para nada.
+  */
+  const watchHeldKey = async (socket: WebSocket, terminalId: TerminalId, mode: 'dictation' | 'live'): Promise<void> => {
+    const spec = adapterOf(terminalId)?.nativeVoiceDictation;
+    if (!holdsKey(spec) || nativeVoice.held(terminalId, socket, mode) === null) return;
+    const screen = registry.watchScreen(terminalId);
+    if (screen === null) return;
+    let verdict: HoldVerdict;
+    try {
+      verdict = await watchHold(spec, {
+        ...holdIo(terminalId, screen),
+        held: () => nativeVoice.held(terminalId, socket, mode) !== null,
+        typed: () => nativeVoice.held(terminalId, socket, mode)?.typed ?? 0,
+        onState: (state) => nativeVoice.noteHold(terminalId, socket, state),
+        onBox: (text) => nativeVoice.noteHeldBox(terminalId, socket, text),
+      });
+    } catch (error) {
+      console.warn(`[voice-dictation] ${terminalId.slice(0, 8)}:`, error);
+      return;
+    } finally {
+      screen.dispose();
+    }
+    if (verdict !== 'off' && verdict !== 'toggle') return;
+    const held = nativeVoice.held(terminalId, socket, mode);
+    if (held === null || nativeVoice.stopRecording(terminalId, socket, mode) !== 'recorded') return;
+    await settleDictation(socket, terminalId, mode, (now) =>
+      verdict === 'off'
+        ? giveUpHeldKey(socket, terminalId, spec, now, held)
+        : cancelHeld(spec, holdIo(terminalId, now), held).then(() => ({ kind: 'off' })),
+    );
+  };
+
+  /** Suelta por apagada: se saca lo escrito. Si la CLI venia atrasada y si grababa, se recoge como siempre. */
+  const giveUpHeldKey = async (
+    socket: WebSocket,
+    terminalId: TerminalId,
+    spec: HeldVoiceDictation,
+    screen: PtyScreen,
+    held: HeldKey,
+  ): Promise<HeldOutcome> => {
+    const io = holdIo(terminalId, screen);
+    if ((await undoHold(spec, io, held, HOLD_TIMING.settleMs)) !== 'recording') return { kind: 'off' };
+    return takeHeldDictation(spec, { ...io, clear: clearBoxFor(socket, terminalId) }, { ...held, state: 'recording' });
+  };
+
+  /** Cancelada sin haber visto grabar: se mira la pantalla antes de mandarle un Esc a la CLI. */
+  const cancelHeldKey = async (terminalId: TerminalId, owner: object, held: HeldKey): Promise<void> => {
+    const spec = adapterOf(terminalId)?.nativeVoiceDictation;
+    const screen = holdsKey(spec) ? registry.watchScreen(terminalId) : null;
+    if (!holdsKey(spec) || screen === null) return;
+    dictationPending.add(terminalId);
+    try {
+      await cancelHeld(spec, holdIo(terminalId, screen), held);
+    } catch (error) {
+      console.warn(`[voice-dictation] ${terminalId.slice(0, 8)}:`, error);
+    } finally {
+      screen.dispose();
+      dictationPending.delete(terminalId);
+    }
+    // Un dictado que se pidio mientras tanto quedo esperando: se libera su boton.
+    send(owner as WebSocket, { type: 'agent.voice.status', terminalId, mode: 'dictation', active: false });
   };
 
   /*
@@ -947,36 +1056,32 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     Si la ventana que lo pidio ya no esta, el texto no tiene adonde ir y se queda
     en la CLI: vaciar la caja primero lo perderia.
   */
-  const deliverDictation = async (
+  const deliverDictation = (
     socket: WebSocket,
     terminalId: TerminalId,
     mode: 'dictation' | 'live',
     spec: NativeVoiceDictation,
+    held: HeldKey | null,
+  ): Promise<void> =>
+    settleDictation(socket, terminalId, mode, (screen) => {
+      const clear = clearBoxFor(socket, terminalId);
+      if (held !== null && holdsKey(spec)) return takeHeldDictation(spec, { ...holdIo(terminalId, screen), clear }, held);
+      return takeDictation(spec, { screen: () => screen.linesWithoutFaint(), wait: voiceWait, now: Date.now, clear });
+    });
+
+  /** Espera como termina un dictado y se lo cuenta a la ventana que lo pidio. Mientras tanto no arranca otro. */
+  const settleDictation = async (
+    socket: WebSocket,
+    terminalId: TerminalId,
+    mode: 'dictation' | 'live',
+    settle: (screen: PtyScreen) => Promise<HeldOutcome>,
   ): Promise<void> => {
     dictationPending.add(terminalId);
     send(socket, { type: 'agent.voice.status', terminalId, mode, active: false, transcribing: true });
-    let outcome: DictationOutcome = { kind: 'empty' };
+    let outcome: HeldOutcome = { kind: 'empty' };
     const screen = registry.watchScreen(terminalId);
     try {
-      if (screen !== null) {
-        outcome = await takeDictation(spec, {
-          screen: () => screen.linesWithoutFaint(),
-          wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-          now: Date.now,
-          clear: async (keys) => {
-            if (socket.readyState !== socket.OPEN) return false;
-            let written = false;
-            await writeQueue.enqueue(
-              terminalId,
-              async () => {
-                written = registry.write(terminalId, keys);
-              },
-              { interruptible: false },
-            );
-            return written;
-          },
-        });
-      }
+      if (screen !== null) outcome = await settle(screen);
     } catch (error) {
       console.warn(`[voice-dictation] ${terminalId.slice(0, 8)}:`, error);
       outcome = { kind: 'kept' };
@@ -1573,11 +1678,12 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           if (message.action === 'start') {
             startNativeVoice(socket, message.terminalId, message.mode);
           } else {
+            const held = nativeVoice.held(message.terminalId, socket, message.mode);
             const stopped = nativeVoice.stopRecording(message.terminalId, socket, message.mode, message.action === 'cancel');
             const dictation = adapterOf(message.terminalId)?.nativeVoiceDictation;
             if (stopped === 'recorded' && message.mode === 'dictation' && dictation !== undefined) {
               // Lo dictado sale de la caja de la CLI hacia el cuadro (§5.3.3).
-              void deliverDictation(socket, message.terminalId, message.mode, dictation);
+              void deliverDictation(socket, message.terminalId, message.mode, dictation, held);
             } else {
               send(socket, { type: 'agent.voice.status', terminalId: message.terminalId, mode: message.mode, active: false });
             }

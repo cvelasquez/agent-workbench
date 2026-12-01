@@ -134,12 +134,17 @@ export const CLAUDE_CODE_VOICE_STARTUP_DIALOG = /allow external CLAUDE\.md file 
  * en la caja), `Voice: processing…` al soltar, y despues el texto en la caja o
  * `No speech detected.`. La ayuda de la caja vacia va atenuada, asi que el
  * lector sin lo atenuado ya no la ve.
+ *
+ * `hold`, con la 2.1.333 (01-12-2026): con el dictado apagado cada espacio entra
+ * en la caja y la CLI no dice nada; un DEL por espacio, juntos en una escritura,
+ * la deja como estaba. `toggle` sale de su documentacion (`/voice tap`), sin medir.
  */
 export const CLAUDE_CODE_VOICE_DICTATION: NativeVoiceDictation = {
   readBox: readClaudeCodeBox,
   busy: /listening|Voice: processing|keep holding/i,
   noSpeech: /No speech detected/i,
   clearKeys: CLEAR_LINE,
+  hold: { warmup: /keep holding/i, toggle: /REC · tap to send/i, eraseKey: '\x7f' },
 };
 
 /** true si la version tiene la tripleta minima pedida. Una version que no se lee no la tiene. */
