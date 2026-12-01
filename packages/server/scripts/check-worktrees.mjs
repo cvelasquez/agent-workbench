@@ -238,6 +238,45 @@ const mainTab = await registry.open({ cwd: repo });
   );
   const plan = await include.planCopy(big);
   check('I9 pasado el tope, la selección se marca y no se copia', plan?.include?.overCap === true);
+
+  // Una lista que nombra el CLAUDE.md y pasa el tope: no se copia, así que tampoco lo descuenta de las
+  // instrucciones. Antes no llegaba por ninguno de los dos lados (01-12-2026).
+  await writeFile(path.join(big, '.worktreeinclude'), 'CLAUDE.md\nbig/\n');
+  git(big, 'commit', '-q', '-am', 'la lista nombra el CLAUDE.md');
+  const named = await include.planCopy(big);
+  check('I10 el caso es ese: la lista pasa el tope y tiene el CLAUDE.md (control)',
+    named?.include?.overCap === true && named.include.files.some((file) => file.path === 'CLAUDE.md'));
+  check('I11 lo que nombra una lista que no se copia va con las instrucciones',
+    JSON.stringify(named?.notes.files.map((file) => file.path)) === JSON.stringify(['CLAUDE.md']) && named?.notes.overCap === false,
+    JSON.stringify(named?.notes));
+
+  const bigStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-tope.json'));
+  await bigStore.load();
+  const bigService = new WorktreeService({ store: bigStore, registry: fakeRegistry(), projectCwd: () => big, findSession: () => null });
+  const source = { kind: 'project', projectKey: 'grande' };
+  const shown = await bigService.inspect(source);
+  check('I12 y el diálogo lo muestra con las instrucciones',
+    shown.include?.overCap === true && JSON.stringify(shown.notes.sample) === JSON.stringify(['CLAUDE.md']), JSON.stringify(shown.notes));
+  await bigService.create({ source, branch: 'con-notas', base: 'main', mode: 'new', copyNotes: true });
+  await bigService.create({ source, branch: 'sin-notas', base: 'main', mode: 'new', copyNotes: false });
+  const withNotes = worktreeFolderFor(path.resolve(big), 'con-notas');
+  const withoutNotes = worktreeFolderFor(path.resolve(big), 'sin-notas');
+  const copied = bigStore.byPath(withNotes)?.copied.map((file) => file.path);
+  check('I13 al crear la rama llega el CLAUDE.md, y nada más de esa lista',
+    existsSync(path.join(withNotes, 'CLAUDE.md')) && !existsSync(path.join(withNotes, 'big')) && JSON.stringify(copied) === JSON.stringify(['CLAUDE.md']),
+    JSON.stringify(copied));
+  check('I14 sin la casilla de las instrucciones, no',
+    existsSync(path.join(withoutNotes, 'README.md')) && !existsSync(path.join(withoutNotes, 'CLAUDE.md')) && bigStore.byPath(withoutNotes)?.copied.length === 0);
+  await bigStore.flush();
+
+  // Con una lista que sí se copia, lo que nombra se cuenta una sola vez: con ella.
+  const fits = await makeRepo('lista');
+  await writeFile(path.join(fits, '.worktreeinclude'), 'CLAUDE.md\nCHECKLIST.md\n');
+  const once = await include.planCopy(fits);
+  check('I15 lo que nombra una lista que se copia va con ella, y no otra vez con las instrucciones',
+    once?.include?.overCap === false && JSON.stringify(once.include.files.map((file) => file.path)) === JSON.stringify(['CHECKLIST.md', 'CLAUDE.md']) &&
+      once.notes.files.length === 0 && once.notes.bytes === 0,
+    JSON.stringify(once));
 }
 
 // ---------------------------------------------------------------------------

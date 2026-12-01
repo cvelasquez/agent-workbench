@@ -182,8 +182,10 @@ export async function planCopy(mainRoot: string): Promise<CopyPlan | null> {
   ]);
   if (includeEntries === null || noteEntries === null) return null;
   const include = includeFile === null ? null : await selectionFor(mainRoot, includeEntries);
-  // Lo que ya entra por el `.worktreeinclude` no se cuenta dos veces.
-  const already = new Set(include?.files.map((file) => file.path) ?? []);
+  // Lo que ya entra por el `.worktreeinclude` no se cuenta dos veces. Una lista
+  // que pasa el tope no se copia, así que no descuenta nada: si no, el
+  // `CLAUDE.md` que nombra no llegaba por ninguno de los dos lados (01-12-2026).
+  const already = new Set(include === null || include.overCap ? [] : include.files.map((file) => file.path));
   const notesAll = await selectionFor(mainRoot, noteEntries);
   const notesFiles = notesAll.files.filter((file) => !already.has(file.path));
   const notes: CopySelection = {
