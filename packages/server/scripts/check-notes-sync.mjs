@@ -1220,6 +1220,9 @@ for (const closed of [false, true]) {
     /const exited = registry\.disposeAll\(\);[\s\S]*vault\.close\(\{ live, exited, until: startedAt \+ CLOSE_COPY_MS \}\)/.test(shutdown) && shutdown.includes('copied,'));
   check('7 hay un limite para todo', /setTimeout\(\(\) => process\.exit\(0\), CLOSE_LIMIT_MS\)/.test(shutdown) && /const CLOSE_LIMIT_MS = 6_000;/.test(index) && /const CLOSE_COPY_MS = 3_500;/.test(index));
   check('7 cerrar la ventana en Windows es cerrar la app, y solo en Windows', /if \(process\.platform === 'win32'\) process\.on\('SIGHUP', shutdown\);/.test(index));
+  const scripts = JSON.parse(await readFile(path.join(serverSrc, '..', 'package.json'), 'utf8')).scripts;
+  check('7 el servidor no corre detras del lanzador de tsx: con el ocupado, lo mataba antes de enterarse del Ctrl+C',
+    /^node --import tsx src\/index\.ts$/.test(scripts.dev) && /^node --import tsx src\/index\.ts --prod$/.test(scripts.start), show([scripts.dev, scripts.start]));
   const socket = await read('terminal-socket.ts');
   check('7 lo tecleado lleva su rev, y lo que se junto vuelve tambien a quien escribio',
     /notes\.updateFrom\(message\.noteId, message\.text, message\.rev\)/.test(socket) && /if \(outcome === 'merged'\) broadcast\(/.test(socket));
