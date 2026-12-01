@@ -44,6 +44,7 @@ import {
   type ServerText,
   type SessionPlan,
   type TerminalActivity,
+  type TerminalDescriptor,
   type TerminalOfflineReason,
   type TerminalId,
 } from '@agent-workbench/shared';
@@ -1183,6 +1184,22 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       debugLog('open-prompt', `not sent on its own to ${terminalId.slice(0, 8)}: ${delivered.kind}`);
       send(socket, { type: 'composer.prefill', terminalId, text: prompt, reason });
     }
+  };
+
+  /*
+    Una conversacion nueva en una rama aparte (01-12-2026, §6.38): donde esta la
+    carpeta principal, que tiene lo que git ignora y no llego. Queda en su
+    cuadro, y el usuario sigue debajo. Como el de arriba, no lanza: la pestana
+    ya se abrio. Con el pedido al que contesta, para que no lo tome otro.
+  */
+  const leaveBranchText = async (socket: WebSocket, terminal: TerminalDescriptor, requestId: string): Promise<void> => {
+    let text: string | null = null;
+    try {
+      text = await worktrees.newSessionText(terminal.cwd);
+    } catch (error) {
+      debugLog('open-prompt', `no branch text for ${terminal.terminalId.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (text !== null) send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId });
   };
 
   /*
@@ -2610,6 +2627,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
               });
               if (message.prompt !== undefined && descriptor.kind === 'agent') {
                 await deliverOpenPrompt(socket, descriptor.terminalId, message.prompt);
+              } else if (descriptor.kind === 'agent' && message.resumeSessionId === undefined) {
+                await leaveBranchText(socket, descriptor, message.requestId);
               }
             } catch (error) {
               if (error instanceof TerminalOpenError) {
@@ -3655,7 +3674,10 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
               ...(message.agent !== undefined ? { agent: message.agent } : {}),
             })
             .then(
-              (terminal) => send(socket, { type: 'terminal.opened', requestId, terminal }),
+              (terminal) => {
+                send(socket, { type: 'terminal.opened', requestId, terminal });
+                void leaveBranchText(socket, terminal, requestId);
+              },
               (error: unknown) => sendWorktreeError(socket, error, requestId),
             );
           break;
@@ -3664,8 +3686,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
         /*
           Hito 54: pasar la conversacion de una pestana a una rama aparte. Es una
           capacidad medida por CLI: con una que no la declara no se cierra nada.
-          El pedido para el agente, si hay, llega antes que la respuesta: el
-          dialogo se cierra con la respuesta y el cuadro ya lo tiene.
+          El texto para el agente llega antes que la respuesta: el dialogo se
+          cierra con la respuesta y el cuadro ya lo tiene.
         */
         case 'worktree.move': {
           const { requestId, terminalId } = message;
@@ -3684,9 +3706,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
             })
             .then(
               ({ terminal, text }) => {
-                if (text !== null) {
-                  send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId });
-                }
+                send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId });
                 send(socket, { type: 'worktree.moved', requestId, terminal });
               },
               (error: unknown) => sendWorktreeError(socket, error, requestId),

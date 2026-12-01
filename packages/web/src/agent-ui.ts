@@ -1239,10 +1239,11 @@ export function handoffPrefillText(reason: 'no-delivery' | 'not-ready' | 'send-f
 /**
  * Como queda el borrador de una pestana cuando llega un texto prellenado: el
  * texto solo si estaba vacio; si no, antes de lo escrito y separado por una
- * linea en blanco. Nunca se pisa lo que el usuario escribio.
+ * linea en blanco. Nunca se pisa lo que el usuario escribio. Un texto que
+ * termina en una linea en blanco la conserva: es para seguir escribiendo debajo.
  */
 export function mergePrefill(draft: string, prefill: string): string {
-  return draft.trim().length === 0 ? prefill : `${prefill}\n\n${draft}`;
+  return draft.trim().length === 0 ? prefill : `${prefill.trimEnd()}\n\n${draft}`;
 }
 
 /** La insignia de una pestana: solo si hay para elegir, y si la pestana tiene CLI. */

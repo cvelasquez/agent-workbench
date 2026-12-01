@@ -123,7 +123,16 @@ import { worktreeFolderFor, worktreesParentFor } from './names.js';
 import { NoteBases } from './note-bases.js';
 import { overlapsFor, pathsTouching, type BranchFiles } from './overlap.js';
 import type { WorktreePeers } from './peers.js';
-import { catchUpPrompt, commitPrompt, lastReplyText, moveChangesPrompt, readVerdict, reviewPrompt, sendBackPrompt } from './review.js';
+import {
+  branchFolderPrompt,
+  catchUpPrompt,
+  commitPrompt,
+  lastReplyText,
+  movedPrompt,
+  readVerdict,
+  reviewPrompt,
+  sendBackPrompt,
+} from './review.js';
 import { withNoteRequests, withReviewSession, type MovedSession, type WorktreeRecord, type WorktreeStore } from './store.js';
 import { deleteUntracked, scanUntracked, type UntrackedScan } from './untracked.js';
 
@@ -525,8 +534,9 @@ export class WorktreeService extends EventEmitter {
    * cerrarla, que es desde cuando ya no puede empezar nada. La conversación
    * queda anotada en el registro de la rama: la barra la muestra ahí (§6.38).
    *
-   * Con `askChanges`, el pedido para el agente: lo sin commit de la carpeta de
-   * donde salió, mirado con la CLI ya cerrada. null si no hay nada.
+   * Devuelve también lo que queda en su cuadro: de dónde viene y dónde está lo
+   * que git ignora (01-12-2026) y, con `askChanges`, lo sin commit de la carpeta
+   * de donde salió, mirado con la CLI ya cerrada.
    *
    * Hito 55: con la CLI que guarda la conversación con su carpeta (OpenCode),
    * la CLI la pasa a la carpeta nueva (`sessionMover`) entre crear la rama y
@@ -535,7 +545,7 @@ export class WorktreeService extends EventEmitter {
    * vacía, y la pestaña, donde estaba; la conversación se anota en la rama
    * sólo si se pasó.
    */
-  async move(request: WorktreeMoveRequest): Promise<{ terminal: TerminalDescriptor; text: string | null }> {
+  async move(request: WorktreeMoveRequest): Promise<{ terminal: TerminalDescriptor; text: string }> {
     if (branchNameProblem(request.branch) !== null) throw new WorktreeError(serverText('worktreeBranchInvalid', { branch: request.branch }));
     const tab = this.deps.registry.get(request.terminalId);
     const relocate = this.deps.registry.relocate;
@@ -574,8 +584,28 @@ export class WorktreeService extends EventEmitter {
     });
     if (terminal === null) throw new WorktreeError(serverText('worktreeMoveUnavailable'));
     const paths = left.paths ?? [];
-    const text = paths.length === 0 ? null : moveChangesPrompt(from, paths.slice(0, WORKTREE_PLAN_PATHS_MAX), paths.length);
-    return { terminal, text };
+    const changes = paths.length === 0 ? null : { files: paths.slice(0, WORKTREE_PLAN_PATHS_MAX), count: paths.length };
+    return { terminal, text: movedPrompt(from, mainRoot, changes) };
+  }
+
+  /**
+   * Lo que queda en el cuadro de una conversación nueva en la carpeta de una
+   * rama aparte (01-12-2026): de qué rama es y dónde está la principal, que
+   * tiene lo que git ignora y no llegó. null en cualquier otra carpeta. Cuentan
+   * las mismas ramas que en los `+` (`folders`). Sólo lee los `.git`.
+   */
+  async newSessionText(cwd: string): Promise<string | null> {
+    const checkout = await readCheckout(cwd);
+    if (checkout === null || !checkout.linked) return null;
+    const known = this.liveBranches().some(
+      (record) => samePathShape(record.path, checkout.root) && samePathShape(record.mainRoot, checkout.mainRoot),
+    );
+    return known ? branchFolderPrompt(checkout.branch, checkout.mainRoot) : null;
+  }
+
+  /** Las ramas aparte de la app que no se quitaron: las de esta PC y las de otra con el mismo respaldo (§13.17). */
+  private liveBranches(): ReadonlyArray<{ path: string; mainRoot: string }> {
+    return [...this.deps.store.list().filter((record) => record.removedAt === null), ...(this.deps.peers?.live() ?? [])];
   }
 
   private async copyInto(
@@ -640,8 +670,7 @@ export class WorktreeService extends EventEmitter {
    * respaldo (§13.17), con la misma condición: su carpeta tiene que estar acá.
    */
   async folders(): Promise<WorktreeRepoFolders[]> {
-    const live = [...this.deps.store.list().filter((record) => record.removedAt === null), ...(this.deps.peers?.live() ?? [])];
-    const read = await Promise.all(live.map(async (record) => ({ record, checkout: await readCheckout(record.path) })));
+    const read = await Promise.all(this.liveBranches().map(async (record) => ({ record, checkout: await readCheckout(record.path) })));
     const repos = new Map<string, { mainRoot: string; worktrees: WorktreeFolder[]; seen: Set<string> }>();
     for (const { record, checkout } of read) {
       if (checkout === null || !checkout.linked) continue;

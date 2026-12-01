@@ -491,6 +491,53 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
     sidebarSource.includes('targets={targets}') && sidebarSource.includes('onOpen={(agent, cwd) => onOpenProject(cwd ?? project.cwd, agent)}') &&
       sidebarSource.includes('targets === null ? openBlocked(project.cwd) : targets.every((target) => target.blocked)') &&
       appSource.includes('newSessionTargets={projectTargets}') && /projectSessionTargets\(project, worktreeFolders, platform\)/.test(appSource));
+
+  // Una conversación nueva en una rama: su agente no tiene de dónde saber cuál es la principal, y ahí está lo que
+  // git ignora y no llegó (01-12-2026). Termina en una línea en blanco: el usuario sigue escribiendo debajo.
+  const where = `The project's main folder is \`${main}\`: files that git ignores and aren't here (such as .env or local docs) are there. Use them from there when you need them.`;
+  const told = `This folder is a separate checkout of the branch \`feat/notas\`. ${where}\n\n`;
+  const toldHere = await service.newSessionText(folder);
+  check('B16 en la carpeta de una rama de la app, y en una subcarpeta, dice la rama y la principal, y deja dónde seguir escribiendo',
+    toldHere === told && (await service.newSessionText(path.join(folder, 'docs'))) === told, String(toldHere));
+  check('B16 sin una rama sacada, dice lo demás igual',
+    review.branchFolderPrompt(null, main) === `This folder is a separate checkout of this project. ${where}\n\n`, review.branchFolderPrompt(null, main));
+  const handMadeFolder = path.join(`${ghost}.worktrees`, 'hecha-a-mano');
+  git(ghost, 'worktree', 'add', '-q', '-b', 'hecha-a-mano', handMadeFolder);
+  check('B17 el caso es ese: dos ramas aparte de verdad que la app no tiene (control)',
+    (await readCheckout(handMadeFolder))?.linked === true && (await readCheckout(ghostFolder))?.linked === true);
+  const wrongRepoStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-otro-repo.json'));
+  await wrongRepoStore.load();
+  await wrongRepoStore.add(fakeRecord({ mainRoot: ghost }));
+  const wrongRepoService = new WorktreeService({ store: wrongRepoStore, registry: fakeRegistry(), projectCwd: () => null, findSession: () => null });
+  const untold = [];
+  for (const [from, cwd] of [
+    [wrongRepoService, folder], // el registro dice que es de otro repo
+    [service, repo],
+    [service, path.join(repo, 'docs')],
+    [service, outside],
+    [service, path.join(root, 'falsa')], // su `.git` no apunta de vuelta (L5)
+    [service, path.join(root, 'no-existe')],
+    [service, handMadeFolder],
+    [otherService, ghostFolder], // su único registro está quitado
+  ]) {
+    if ((await from.newSessionText(cwd)) !== null) untold.push(cwd);
+  }
+  check('B17 en la principal, fuera de git, con un .git falso, en una hecha a mano o en una quitada, nada', untold.length === 0, untold.join(' '));
+
+  // El cableado: al crear y al abrir queda en su cuadro, sin mandarse. Retomando, en una consola o con un pedido propio, no.
+  const createCase = socketSource.match(/case 'worktree\.create': \{[\s\S]*?\r?\n {8}\}\r?\n/)?.[0] ?? '';
+  const openCase = socketSource.match(/case 'terminal\.open':\r?\n[\s\S]*?\r?\n {8}case '/)?.[0] ?? '';
+  const leaveText = socketSource.match(/const leaveBranchText = async \([\s\S]*?\r?\n {2}\};\r?\n/)?.[0] ?? '';
+  check('B18 el texto queda en el cuadro de esa pestaña, sin aviso y sin mandarse, y un fallo no se toma por "no se pudo abrir"',
+    leaveText.includes('worktrees.newSessionText(') && leaveText.includes("type: 'composer.prefill'") && /reason: 'requested', requestId \}/.test(leaveText) &&
+      leaveText.includes('catch') && !/write\(|submit|deliver/i.test(leaveText),
+    `${leaveText.length} caracteres`);
+  check('B18 al crear una rama, después de la pestaña',
+    /send\(socket, \{ type: 'terminal\.opened', requestId, terminal \}\);\s*void leaveBranchText\(socket, terminal, requestId\);/.test(createCase), `${createCase.length} caracteres`);
+  check('B18 al abrir una pestaña de agente que no retoma ni trae su pedido',
+    /\} else if \(descriptor\.kind === 'agent' && message\.resumeSessionId === undefined\) \{\s*await leaveBranchText\(socket, descriptor, message\.requestId\);/.test(openCase) &&
+      openCase.indexOf("type: 'terminal.opened'") < openCase.indexOf('leaveBranchText('),
+    `${openCase.length} caracteres`);
 }
 
 // ---------------------------------------------------------------------------
@@ -581,6 +628,13 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
     peer({ mainRoot: path.join(root, 'fantasma') }), // la carpeta es de otro repo
   ]]);
   check('A5 no ofrece una quitada allá, una sin carpeta acá, una falsa, la principal, una subcarpeta ni la de otro repo', refused.length === 0, JSON.stringify(refused));
+  const otherPc = new WorktreePeers();
+  otherPc.set([[peer()]]);
+  const gonePc = new WorktreePeers();
+  gonePc.set([[peer({ removed: true })]]);
+  check('A5 a una conversación nueva en ella le dice dónde está la principal de esta PC; en una quitada allá, no',
+    (await serviceWith(emptyStore, otherPc).newSessionText(folder))?.includes(`main folder is \`${main}\``) === true &&
+      (await serviceWith(emptyStore, gonePc).newSessionText(folder)) === null);
   const twice = await foldersOf([[peer()], [peer()]], store);
   check('A5 la misma rama en esta PC y en otras dos va una vez', twice.length === 1 && twice[0].worktrees.length === 1, JSON.stringify(twice));
 
@@ -2554,6 +2608,12 @@ let reviewSession = '';
     moved.text !== null && moved.text.includes('README.md') && moved.text.includes('otro.ts') && moved.text.includes(path.resolve(moveRepo)) &&
       moved.text.includes('undo a change only if everything that changed in that file is yours') && !moved.text.includes('commit them'),
     String(moved.text));
+  // Dónde está lo que git ignora va primero, y siempre (01-12-2026): después, lo sin commit.
+  const moveMain = path.resolve(moveRepo);
+  check('MV7 antes dice de qué carpeta viene, que es la principal, y que lo que git ignora está ahí',
+    moved.text.startsWith(`You were moved to this branch folder from \`${moveMain}\`, the project's main folder: files that git ignores and aren't here (such as .env or local docs) are there. Use them from there when you need them.\n\n`) &&
+      moved.text.indexOf('uncommitted changes') > moved.text.indexOf('when you need them') && moved.text.endsWith('\n\n'),
+    JSON.stringify(moved.text));
   check('MV8 la carpeta de donde salió no se tocó: sus cambios siguen ahí', git(moveRepo, 'status', '--porcelain').includes('README.md') &&
     existsSync(path.join(moveRepo, 'otro.ts')));
 
@@ -2561,8 +2621,10 @@ let reviewSession = '';
   events.length = 0;
   const again = await moveService.move(request({ branch: 'segunda', base: 'mudada', askChanges: false }));
   const secondFolder = worktreeFolderFor(path.resolve(moveRepo), 'segunda');
-  check('MV9 sin pedido no hay texto, y desde una rama aparte también se puede',
-    again.text === null && again.terminal.cwd === secondFolder && moveStore.movedTo('claude-code', 'conv-m1') === secondFolder);
+  check('MV9 desde una rama aparte también se puede', again.terminal.cwd === secondFolder && moveStore.movedTo('claude-code', 'conv-m1') === secondFolder);
+  check('MV9 sin el pedido queda sólo dónde está todo: la rama de la que viene y la principal, que no es esa',
+    again.text === `You were moved to this branch folder from \`${movedFolder}\`. The project's main folder is \`${moveMain}\`: files that git ignores and aren't here (such as .env or local docs) are there. Use them from there when you need them.\n\n`,
+    JSON.stringify(again.text));
   const sourceAfter = await moveService.inspect({ kind: 'terminal', terminalId: 'm1' });
   check('MV10 desde una rama aparte, lo sin commit es el de su carpeta, no el de la principal',
     sourceAfter.sourceChanges === 0 && sourceAfter.mainChanges === 2, `${sourceAfter.sourceChanges} ${sourceAfter.mainChanges}`);

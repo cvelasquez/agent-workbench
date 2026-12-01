@@ -1137,6 +1137,9 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
   check('H10 prellenar: el texto solo con el cuadro vacio; si no, antes y con una linea en blanco',
     ui.mergePrefill('', 'Continuá.') === 'Continuá.' && ui.mergePrefill('  \n', 'Continuá.') === 'Continuá.' &&
     ui.mergePrefill('lo mio', 'Continuá.') === 'Continuá.\n\nlo mio');
+  check('H10 un texto que deja donde seguir escribiendo lo conserva con el cuadro vacio, y con algo escrito no suma lineas en blanco',
+    ui.mergePrefill('', 'Dónde estás.\n\n') === 'Dónde estás.\n\n' && ui.mergePrefill('lo mio', 'Dónde estás.\n\n') === 'Dónde estás.\n\nlo mio',
+    JSON.stringify(ui.mergePrefill('lo mio', 'Dónde estás.\n\n')));
   check('H10 el medidor apaga el boton mientras la sesion se descubre o si no hay sesion',
     ui.continueBlockedReason('abc', true, true) !== null && ui.continueBlockedReason('', false, true) !== null && ui.continueBlockedReason('abc', false, true) === null);
   // R29-5: Claude Code tiene id desde el lanzamiento, pero sin mensajes no hay nada en el historial que continuar.

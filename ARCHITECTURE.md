@@ -400,7 +400,10 @@ touch credentials.
   dialog that shows the git command: each one's folder in
   `<project>.worktrees/`, created and removed by git (`git worktree add` and
   `git worktree remove`, never with `--force`), with the ignored notes copied
-  from the main folder (never a CLI's configuration). The app deletes files
+  from the main folder (never a CLI's configuration). The rest of what git
+  ignores stays there, so a conversation that starts in the branch, or is moved
+  to it, opens with an unsent text in the composer that says where the main
+  folder is. The app deletes files
   there itself in two cases only, with `fs.rm` and never following a link: the
   untracked files the removal dialog listed, when everything uncommitted is new
   and the user chooses to lose them (their path, size and date are compared on

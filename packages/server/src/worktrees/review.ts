@@ -13,6 +13,7 @@
  */
 
 import type { ConversationEvent, WorktreeVerdict } from '@agent-workbench/shared';
+import { samePathShape } from './checkout.js';
 
 export const VERDICT_READY = 'Verdict: ready to integrate';
 export const VERDICT_CHANGES = 'Verdict: needs changes';
@@ -74,18 +75,49 @@ export function commitPrompt(files: readonly string[], count: number): string {
 }
 
 /**
- * "Pedirle al agente que se lleve los suyos" (Hito 54): la conversación pasó a
- * esta rama, y lo que quedó sin commit en la carpeta de donde salió no viaja
- * solo. La app no sabe qué cambió cada sesión; el agente sí, porque lo tiene en
- * su conversación. Para deshacer algo allá, todo lo de ese archivo tiene que
- * ser suyo: ahí puede estar trabajando otra sesión. Queda en el cuadro, sin
- * mandar: lo manda el usuario.
+ * Lo que git ignora y no llegó a la rama está en la carpeta principal
+ * (01-12-2026, §6.38). Las reglas se copian (`CLAUDE.md`, `AGENTS.md`, la
+ * memoria); lo demás, sólo lo que pida el `.worktreeinclude`. El agente no
+ * tiene de dónde saberlo: la CLI le dice que es un worktree, no de cuál.
+ */
+const IGNORED_FILES =
+  "files that git ignores and aren't here (such as .env or local docs) are there. Use them from there when you need them.";
+
+/**
+ * Para el agente de una conversación nueva en una rama aparte. Queda en el
+ * cuadro, sin mandar, y el usuario escribe su pedido debajo: por eso termina en
+ * una línea en blanco. `branch` es null con HEAD suelto.
+ */
+export function branchFolderPrompt(branch: string | null, mainRoot: string): string {
+  const checkout = branch === null ? 'this project' : `the branch \`${branch}\``;
+  return `This folder is a separate checkout of ${checkout}. The project's main folder is \`${mainRoot}\`: ${IGNORED_FILES}\n\n`;
+}
+
+/**
+ * Para el agente de una conversación que pasó a una rama (Hito 54): de dónde
+ * viene y dónde está lo que git ignora y, si el usuario lo pidió y allá quedó
+ * algo, que se lleve lo suyo. Como el de arriba, sin mandar y terminado en una
+ * línea en blanco.
+ */
+export function movedPrompt(fromFolder: string, mainRoot: string, left: { files: readonly string[]; count: number } | null): string {
+  const where = samePathShape(fromFolder, mainRoot)
+    ? `from \`${fromFolder}\`, the project's main folder: ${IGNORED_FILES}`
+    : `from \`${fromFolder}\`. The project's main folder is \`${mainRoot}\`: ${IGNORED_FILES}`;
+  const changes = left === null ? '' : `${moveChangesPrompt(fromFolder, left.files, left.count)}\n\n`;
+  return `You were moved to this branch folder ${where}\n\n${changes}`;
+}
+
+/**
+ * "Pedirle al agente que se lleve los suyos" (Hito 54): lo que quedó sin commit
+ * en la carpeta de donde salió no viaja solo. La app no sabe qué cambió cada
+ * sesión; el agente sí, porque lo tiene en su conversación. Para deshacer algo
+ * allá, todo lo de ese archivo tiene que ser suyo: ahí puede estar trabajando
+ * otra sesión. Queda en el cuadro, sin mandar: lo manda el usuario.
  */
 export function moveChangesPrompt(fromFolder: string, files: readonly string[], count: number): string {
   const more = count > files.length ? ` and ${count - files.length} more` : '';
   return (
-    `You were moved to this branch folder from \`${fromFolder}\`. ` +
-    `That folder has uncommitted changes in: ${files.join(', ')}${more}. ` +
+    `\`${fromFolder}\` has uncommitted changes in: ${files.join(', ')}${more}. ` +
     'Some may be yours from this conversation and some may come from other sessions. ' +
     'Bring here only the changes you made in this conversation. ' +
     `In \`${fromFolder}\`, undo a change only if everything that changed in that file is yours; ` +
