@@ -3953,6 +3953,77 @@ function fakeFolderCatalog(stale = []) {
     (service.status().notesElsewhere ?? []).length === 0 && offImport instanceof VaultError &&
     !timers.active().some((handle) => handle.ms === 30_000), show(service.status().notesElsewhere));
   service.dispose();
+
+  // --- 17e. Mudar el respaldo (30-11-2026): hasta ese dia las notas no llegaban a la carpeta nueva hasta que cambiara una o se reiniciara ---
+  {
+    const selfId = vaultPaths.notesSourceIdFor('PC-B', path.join(root, 'config-mudanza'), process.platform);
+    const otherId = vaultPaths.notesSourceIdFor('PC-A', path.join(root, 'config-otra'), process.platform);
+    const oldDir = path.join(root, 'notas-mudanza-vieja');
+    const newDir = path.join(root, 'notas-mudanza-nueva');
+    const listAt = async (folder, id) => JSON.parse(await readFile(vaultPaths.notesCopyFile(folder, id), 'utf8'));
+    const idsAt = async (folder, id) => (await listAt(folder, id)).notes.map((note) => note.noteId).sort();
+    const assetsAt = async (folder) => (await namesIn(vaultPaths.notesAssetsDir(folder))).sort();
+
+    const mine = await newStore('mudanza-mia');
+    mine.create('mia-17');
+    mine.update('mia-17', 'una nota de esta PC');
+    await mine.addFile('mia-17', 'informe.pdf', Buffer.from('%PDF-1.4 de la mudanza').toString('base64'));
+    const theirs = await newStore('mudanza-otra');
+    theirs.create('otra-17');
+    theirs.update('otra-17', 'una nota de la otra PC');
+    await theirs.addImage('otra-17', 'image/png', PNG);
+    await notesCopy.copyNotes(oldDir, { sourceId: otherId, host: 'PC-A', source: theirs });
+    // La carpeta nueva ya tenia una lista vieja de esta PC: mudar no pisa.
+    const stale = await newStore('mudanza-de-antes');
+    stale.create('vieja-17');
+    stale.update('vieja-17', 'de antes de mudar');
+    await notesCopy.copyNotes(newDir, { sourceId: selfId, host: 'PC-B', source: stale });
+
+    let at = Date.now() + 120_000;
+    const movingSettings = memorySettings({ enabled: true, dir: oldDir, notes: true });
+    const movingCatalog = new VaultCatalog();
+    await movingCatalog.load(oldDir);
+    const moving = new VaultService({
+      agents: serviceAgents(), index: fakeServiceIndex(), archived: noneArchived, settings: movingSettings, catalog: movingCatalog,
+      platform: process.platform, homeDir: home, reveal: () => undefined, log: quiet, timers: fakeTimers(), now: () => at,
+    });
+    moving.start();
+    moving.attachNotes(mine, { host: 'PC-B', configDir: path.join(root, 'config-mudanza') });
+    await waitFor(() => moving.writer.snapshot().activity === 'idle' && moving.writer.snapshot().lastPassAt !== null);
+    await moving.writer.pass();
+    check('17 (control) antes de mudar, la carpeta tiene la lista de esta PC y la de la otra, y la nueva solo una vieja',
+      same(await idsAt(oldDir, selfId), ['mia-17']) && same(await idsAt(oldDir, otherId), ['otra-17']) && same(await idsAt(newDir, selfId), ['vieja-17']) &&
+      (await assetsAt(oldDir)).length === 2 && (await assetsAt(newDir)).length === 0);
+    const oldAssets = await assetsAt(oldDir);
+
+    await moving.setDir(newDir);
+    const afterMove = await moving.writer.pass();
+    check('17 al mudar el respaldo, las notas de esta PC se ponen al dia en la carpeta nueva sin esperar un cambio ni un reinicio',
+      afterMove?.notesWritten === true && same(await idsAt(newDir, selfId), ['mia-17']), show({ written: afterMove?.notesWritten, ids: await idsAt(newDir, selfId) }));
+    check('17 y las de la otra PC viajan con sus archivos',
+      (await fileExists(vaultPaths.notesCopyFile(newDir, otherId))) && same(await assetsAt(newDir), oldAssets), show(await assetsAt(newDir)));
+    check('17 y desde la carpeta nueva se siguen ofreciendo e importan',
+      (await waitFor(() => (moving.status().notesElsewhere ?? [])[0]?.sourceId === otherId)) &&
+      (await moving.importNotes(otherId).catch((error) => error))?.imported === 1 && mine.get('otra-17')?.images.length === 1,
+      show(moving.status().notesElsewhere));
+    check('17 la carpeta vieja queda como estaba', same(await idsAt(oldDir, selfId), ['mia-17']) && same(await idsAt(oldDir, otherId), ['otra-17']) && same(await assetsAt(oldDir), oldAssets));
+
+    // Sin la casilla: lo copiado va (es lo que dice el dialogo), y nada nuevo se copia.
+    await moving.writer.pass();
+    at += 120_000;
+    await moving.writer.pass();
+    const withImported = await idsAt(newDir, selfId);
+    await moving.setNotes(false);
+    mine.create('mia-17-nueva');
+    const thirdDir = path.join(root, 'notas-mudanza-tercera');
+    await moving.setDir(thirdDir);
+    at += 120_000;
+    const offPass = await moving.writer.pass();
+    check('17 con la casilla desmarcada, mudar lleva lo copiado y no copia nada nuevo',
+      offPass?.notesWritten === false && same(withImported, ['mia-17', 'otra-17']) && same(await idsAt(thirdDir, selfId), withImported),
+      show({ written: offPass?.notesWritten, withImported, third: await idsAt(thirdDir, selfId).catch((error) => error.code) }));
+    moving.dispose();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3967,8 +4038,9 @@ function fakeFolderCatalog(stale = []) {
   const { MOVED_ENTRIES } = await import('../src/vault/move.ts');
 
   const dir = path.join(root, 'ramas-respaldo');
-  const idA = vaultPaths.notesSourceIdFor('PC-A', path.join(root, 'config-a'), 'win32');
-  const idB = vaultPaths.notesSourceIdFor('PC-B', path.join(root, 'config-b'), 'win32');
+  // Con la plataforma de los servicios de abajo: los de win32 solo casan con ellos en Windows.
+  const idA = vaultPaths.notesSourceIdFor('PC-A', path.join(root, 'config-a'), process.platform);
+  const idB = vaultPaths.notesSourceIdFor('PC-B', path.join(root, 'config-b'), process.platform);
   const main = path.join(root, 'ramas', 'proyecto');
   const branchDir = path.join(root, 'ramas', 'proyecto.worktrees', 'rediseno');
   const commit = 'a'.repeat(40);

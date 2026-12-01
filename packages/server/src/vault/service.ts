@@ -502,9 +502,10 @@ export class VaultService {
       this.scheduleStatus();
       // La carpeta nueva, si la mudanza salio; si fallo, se sigue vigilando la de antes.
       this.syncFolderWatch();
-      // Las listas de otras PCs, las de la carpeta que quedo; y la de esta, se compara con la que haya ahi.
+      // Las listas de otras PCs, las de la carpeta que quedo; y las de esta, se comparan con las que haya ahi.
       this.notesCache.clear();
       this.worktreesCache.clear();
+      this.writer.markNotesDirty();
       this.writer.markWorktreesDirty();
       this.syncPeersScan(true);
     }

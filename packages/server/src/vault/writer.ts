@@ -324,7 +324,7 @@ export class VaultWriter {
   private notesTarget: VaultNotesTarget | null = null;
   /** Cuando cambiaron por ultima vez; 0 si no cambiaron en este proceso. */
   private notesChangedAt = 0;
-  /** Hay algo de las notas que la pasada tiene que mirar. Al arrancar si: se compara con la copia en disco. */
+  /** Hay algo de las notas que la pasada tiene que mirar. Al arrancar y al mudar la carpeta si: se compara con la copia en disco. */
   private notesDirty = true;
 
   /** §13.17: las ramas que se publican, si el servidor las engancho. */
@@ -460,7 +460,7 @@ export class VaultWriter {
     this.notesDirty = true;
   }
 
-  /** Que la pasada siguiente mire las notas sin esperar la calma: se volvio a marcar la casilla. */
+  /** Que la pasada siguiente mire las notas sin esperar la calma: se volvio a marcar la casilla, o se mudo la carpeta. */
   markNotesDirty(): void {
     this.notesChangedAt = 0;
     this.notesDirty = true;
