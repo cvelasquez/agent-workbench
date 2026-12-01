@@ -2779,8 +2779,9 @@ export interface ServerWorktreeChangedMessage {
 
 /**
  * 29-11-2026. Las ramas aparte de la app que tienen su carpeta, por repo: con
- * alguna, el `+` de la barra de pestañas pregunta en cuál abrir (§6.38). Va al
- * conectar, con cada cambio de rama aparte y cuando una pestaña ve otra rama.
+ * alguna, el `+` de la barra de pestañas y el de su proyecto preguntan en cuál
+ * abrir (§6.38). Va al conectar, con cada cambio de rama aparte y cuando una
+ * pestaña ve otra rama.
  * Un servidor anterior no lo manda, y el `+` abre directo, como siempre.
  */
 export interface ServerWorktreeFoldersMessage {

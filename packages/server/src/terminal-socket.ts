@@ -536,8 +536,9 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
 
   /*
     29-11-2026: las ramas aparte de la app con su carpeta, por repo, para el `+`
-    de la barra de pestanas (§6.38). Van al conectar, con cada cambio de ramas
-    aparte y cuando una pestana ve otra rama: el menu nombra la de la principal.
+    de la barra de pestanas y el de cada proyecto (§6.38). Van al conectar, con
+    cada cambio de ramas aparte y cuando una pestana ve otra rama: el menu nombra
+    la de la principal.
     Solo lee los `.git`, sin lanzar git. Una lectura que empezo antes que otra
     no pisa a la mas nueva, y lo mismo que ya se mando no se repite.
   */

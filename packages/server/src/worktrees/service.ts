@@ -122,6 +122,7 @@ import { askedNotesNow, copyToWorktree, hashOf, notesIn, planCopy, returnNotes, 
 import { worktreeFolderFor, worktreesParentFor } from './names.js';
 import { NoteBases } from './note-bases.js';
 import { overlapsFor, pathsTouching, type BranchFiles } from './overlap.js';
+import type { WorktreePeers } from './peers.js';
 import { catchUpPrompt, commitPrompt, lastReplyText, moveChangesPrompt, readVerdict, reviewPrompt, sendBackPrompt } from './review.js';
 import { withNoteRequests, withReviewSession, type MovedSession, type WorktreeRecord, type WorktreeStore } from './store.js';
 import { deleteUntracked, scanUntracked, type UntrackedScan } from './untracked.js';
@@ -196,6 +197,11 @@ export interface WorktreeServiceDeps {
   noteBases?: NoteBases;
   /** Quién tiene abierta una carpeta (23-10-2026). Ausente: `folderHolders`. */
   folderHolders?: (folder: string) => Promise<WorktreeHolder[]>;
+  /**
+   * Las ramas que creó la app en otras PCs (30-11-2026, §13.17): sólo para el
+   * menú de los `+` y para el estado de las filas. Ausente: ninguna.
+   */
+  peers?: Pick<WorktreePeers, 'live' | 'byPath'>;
   now?: () => number;
 }
 
@@ -272,10 +278,10 @@ export interface AuthorRequest {
 }
 
 /**
- * `changed`: se creó, se quitó, se volvió a abrir o se integró una rama: cambia
- * a qué proyecto cae cada carpeta y lo que dice cada fila. `rows`: cambió sólo
- * lo que dice alguna fila (un revisor empezó o terminó), y la barra no tiene
- * nada que releer.
+ * `changed`: se creó, se quitó, se volvió a abrir o se integró una rama, o llegó
+ * lo que dice otra PC de las suyas (§13.17): cambia a qué proyecto cae cada
+ * carpeta y lo que dice cada fila. `rows`: cambió sólo lo que dice alguna fila
+ * (un revisor empezó o terminó), y la barra no tiene nada que releer.
  */
 export declare interface WorktreeService {
   on(event: 'changed' | 'rows', listener: () => void): this;
@@ -377,7 +383,7 @@ function toMerge(merge: { clean: boolean; files: string[] }): WorktreeMerge {
  * entró. Sin el commit de salida (una rama que ya existía, un registro
  * anterior) no se sabe, y queda como antes.
  */
-function stillAtStart(record: WorktreeRecord | null, tip: string | undefined): boolean {
+function stillAtStart(record: Pick<WorktreeRecord, 'startCommit'> | null, tip: string | undefined): boolean {
   return record !== null && record.startCommit !== null && tip !== undefined && tip === record.startCommit;
 }
 
@@ -629,9 +635,12 @@ export class WorktreeService extends EventEmitter {
    * Una carpeta cuenta si su `.git` la sigue haciendo una rama aparte de ese
    * repo: una que git soltó a medias o que se borró a mano, no. Un repo sin
    * ninguna, o cuya carpeta principal ya no está, no va.
+   *
+   * Desde el 30-11-2026, también las que creó la app en otra PC con el mismo
+   * respaldo (§13.17), con la misma condición: su carpeta tiene que estar acá.
    */
   async folders(): Promise<WorktreeRepoFolders[]> {
-    const live = this.deps.store.list().filter((record) => record.removedAt === null);
+    const live = [...this.deps.store.list().filter((record) => record.removedAt === null), ...(this.deps.peers?.live() ?? [])];
     const read = await Promise.all(live.map(async (record) => ({ record, checkout: await readCheckout(record.path) })));
     const repos = new Map<string, { mainRoot: string; worktrees: WorktreeFolder[]; seen: Set<string> }>();
     for (const { record, checkout } of read) {
@@ -666,14 +675,17 @@ export class WorktreeService extends EventEmitter {
     const read = await Promise.all(
       entries.map(async (entry) => {
         const record = this.liveRecord(entry.path);
-        const base = record?.base ?? mainBranch;
+        // La que creó la app en otra PC (§13.17): sin id, porque acá no se quita ni se integra, pero contra su base.
+        const peer = record === null && !entry.isMain ? (this.deps.peers?.byPath(entry.path) ?? null) : null;
+        const peerBase = peer !== null && tips.has(peer.base) ? peer.base : null;
+        const base = record?.base ?? peerBase ?? mainBranch;
         const branch = entry.branch;
         const comparable = branch !== null && base !== null && branch !== base && !entry.isMain;
         const [changes, pair] = await Promise.all([
           entry.prunable ? Promise.resolve(null) : uncommittedPaths(entry.path),
           comparable ? this.pairState(mainRoot, base, branch, tips) : Promise.resolve(null),
         ]);
-        return { entry, record, base, changes, pair };
+        return { entry, record, peer, base, changes, pair };
       }),
     );
     // Lo que toca cada rama aparte, para avisar cuando dos tocan lo mismo (decisión 3).
@@ -681,7 +693,7 @@ export class WorktreeService extends EventEmitter {
       entry.branch !== null && !entry.isMain && pair?.files ? [{ branch: entry.branch, files: pair.files }] : [],
     );
     return Promise.all(
-      read.map(async ({ entry, record, base, changes, pair }) => ({
+      read.map(async ({ entry, record, peer, base, changes, pair }) => ({
         id: record?.id ?? null,
         path: entry.path,
         branch: entry.branch,
@@ -689,7 +701,8 @@ export class WorktreeService extends EventEmitter {
         isMain: entry.isMain,
         changes: changes === null ? null : changes.length,
         ahead: pair?.ahead ?? null,
-        integrated: pair === null ? null : pair.ahead === 0 && !stillAtStart(record, entry.branch === null ? undefined : tips.get(entry.branch)),
+        integrated:
+          pair === null ? null : pair.ahead === 0 && !stillAtStart(record ?? peer, entry.branch === null ? undefined : tips.get(entry.branch)),
         behind: pair?.behind ?? null,
         merge: pair?.merge ? toMerge(pair.merge) : null,
         overlaps: entry.branch !== null && !entry.isMain ? overlapsFor(entry.branch, touched, WORKTREE_ROW_FILES_MAX) : [],
@@ -1249,14 +1262,18 @@ export class WorktreeService extends EventEmitter {
     );
   }
 
-  /** La sesión más reciente de la rama que no es de revisión, de cualquier CLI. */
-  private authorSession(record: WorktreeRecord): SessionSummary | null {
+  /**
+   * La sesión más reciente de la rama que no es de revisión, de cualquier CLI.
+   * Con `resumable`, sólo una que su CLI tiene: la que queda nada más en el
+   * respaldo cae también en la rama (§13.17), y retomarla abriría un error.
+   */
+  private authorSession(record: WorktreeRecord, resumable = false): SessionSummary | null {
     const reviews = new Set(record.reviewSessions);
     if (record.review !== null && record.review.sessionId.length > 0) reviews.add(record.review.sessionId);
     for (const tab of this.deps.registry.list()) if (tab.review && tab.sessionId.length > 0) reviews.add(tab.sessionId);
     return (
       (this.deps.sessionsUnder?.(record.path) ?? [])
-        .filter((session) => isAgentId(session.agent) && !reviews.has(session.sessionId))
+        .filter((session) => isAgentId(session.agent) && !reviews.has(session.sessionId) && (!resumable || session.storage !== 'vault'))
         .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null
     );
   }
@@ -1282,7 +1299,7 @@ export class WorktreeService extends EventEmitter {
   private async authorTarget(record: WorktreeRecord): Promise<{ terminal: TerminalDescriptor; opened: boolean }> {
     const open = this.authorTab(record);
     if (open !== null) return { terminal: open, opened: false };
-    const session = this.authorSession(record);
+    const session = this.authorSession(record, true);
     if (session !== null && isAgentId(session.agent) && session.cwd.length > 0 && (await exists(session.cwd))) {
       const terminal = await this.deps.registry.open({ cwd: session.cwd, agent: session.agent, resumeSessionId: session.sessionId });
       return { terminal, opened: true };
@@ -1656,6 +1673,14 @@ export class WorktreeService extends EventEmitter {
       this.emit('rows');
     }, REVIEW_ACTIVITY_DELAY_MS);
     this.activityTimer.unref?.();
+  }
+
+  /**
+   * Cambió lo que dicen las otras PCs de sus ramas (30-11-2026, §13.17): la
+   * barra, los `+` y las filas de Cambios vuelven a mirar, como con una de acá.
+   */
+  peersChanged(): void {
+    this.changed();
   }
 
   private changed(): void {

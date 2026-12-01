@@ -1071,6 +1071,7 @@
   "server.vaultTargetCliFolder": "Эта папка принадлежит CLI: хранить в ней резервную копию нельзя.",
   "server.vaultTargetInsideCurrent": "Новая папка не может находиться внутри текущей резервной копии.",
   "server.vaultTargetNotAbsolute": "Папка резервной копии должна быть задана абсолютным путём.",
+  "server.vaultWorktreesFailed": "отдельные ветки: {{detail}}",
   "server.waitingSubmit": "{{label}} ждёт ответа: ответьте, прежде чем отправлять следующее сообщение.",
   "server.worktreeBaseAdvanced": "{{base}} ушла вперёд: сначала ветке нужно её догнать. Ничего не влито.",
   "server.worktreeBaseMissing": "Ветки {{base}} нет в этом репозитории.",

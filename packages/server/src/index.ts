@@ -59,6 +59,7 @@ import { WorkspaceStore } from './workspace-store.js';
 import { ProjectLocationStore } from './project-locations.js';
 import { WorktreeLinks } from './worktrees/links.js';
 import { moveBlockNow } from './worktrees/move-block.js';
+import { WorktreePeers, publishedWorktrees } from './worktrees/peers.js';
 import { WorktreeService } from './worktrees/service.js';
 import { WorktreeStore } from './worktrees/store.js';
 
@@ -360,7 +361,9 @@ async function main(): Promise<void> {
   */
   const worktreeStore = new WorktreeStore();
   await worktreeStore.load();
-  const worktreeLinks = new WorktreeLinks(worktreeStore);
+  // Las que creo en otras PCs con el mismo respaldo (§13.17): las llena el respaldo, si esta encendido.
+  const worktreePeers = new WorktreePeers();
+  const worktreeLinks = new WorktreeLinks(worktreeStore, worktreePeers);
   /*
     A donde se movio la carpeta de cada proyecto en esta PC (hito 56, §13.14).
     Tambien antes del indice: de ahi sale en que proyecto cae el historial de
@@ -389,6 +392,7 @@ async function main(): Promise<void> {
   const worktrees = new WorktreeService({
     store: worktreeStore,
     registry,
+    peers: worktreePeers,
     projectCwd: (projectKey) => index.getProjects().find((project) => project.key === projectKey)?.cwd ?? null,
     findSession: (agent, sessionId) => index.find(agent, sessionId),
     // Hito 49: las conversaciones de una rama (para dejarle un pedido a su autor) y la respuesta del revisor.
@@ -435,10 +439,23 @@ async function main(): Promise<void> {
       };
     },
   });
+  /*
+    Las ramas aparte en el respaldo (§13.17): la pasada publica las de esta PC, y
+    lo que dicen las otras ubica las conversaciones que solo estan ahi y se
+    ofrece en los `+`. Lo que llega avisa igual que un cambio de aca; publicarlo
+    de nuevo no hace falta, y `worktreesChanged` se da cuenta solo.
+  */
+  vault.attachWorktrees({
+    list: () => publishedWorktrees(worktreeStore.list()),
+    onPeers: (lists) => {
+      if (worktreePeers.set(lists)) worktrees.peersChanged();
+    },
+  });
   // Crear o quitar una rama cambia en que proyecto cae cada sesion y la etiqueta de cada pestana.
   worktrees.on('changed', () => {
     void index.refreshWorktrees();
     void registry.refreshWorktrees();
+    vault.worktreesChanged();
   });
   // Hito 49: la conversacion de un revisor se anota cuando su CLI la descubre, haya o no una ventana mirando.
   registry.on('session', (terminalId: TerminalId) => {

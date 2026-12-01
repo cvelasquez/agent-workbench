@@ -972,6 +972,7 @@
   "server.vaultTargetCliFolder": "そのフォルダーは CLI のものなので、バックアップの保存先にはできません。",
   "server.vaultTargetInsideCurrent": "現在のバックアップの中にあるフォルダーは、新しい保存先にできません。",
   "server.vaultTargetNotAbsolute": "バックアップのフォルダーは絶対パスで指定する必要があります。",
+  "server.vaultWorktreesFailed": "別ブランチ：{{detail}}",
   "server.waitingSubmit": "{{label}} は応答を待っています。別のメッセージを送信する前に応答してください。",
   "server.worktreeBaseAdvanced": "{{base}} が先に進んでいます。先にブランチを追いつかせてください。何も統合していません。",
   "server.worktreeBaseMissing": "ブランチ {{base}} はこのリポジトリにありません。",

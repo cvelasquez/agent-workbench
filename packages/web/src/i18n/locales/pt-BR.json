@@ -1005,6 +1005,7 @@
   "server.vaultTargetCliFolder": "Essa pasta pertence a uma CLI: o backup não é guardado lá.",
   "server.vaultTargetInsideCurrent": "A nova pasta não pode ficar dentro do backup atual.",
   "server.vaultTargetNotAbsolute": "A pasta do backup precisa ser um caminho absoluto.",
+  "server.vaultWorktreesFailed": "branches separados: {{detail}}",
   "server.waitingSubmit": "{{label}} está aguardando uma resposta: responda antes de enviar outra mensagem.",
   "server.worktreeBaseAdvanced": "{{base}} avançou: primeiro o branch precisa se atualizar. Nada foi integrado.",
   "server.worktreeBaseMissing": "O branch {{base}} não existe neste repositório.",

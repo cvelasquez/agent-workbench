@@ -134,9 +134,10 @@ export interface WorktreeFolder {
 
 /**
  * Las ramas aparte que creó la app en un repo y siguen con su carpeta
- * (29-11-2026). Con alguna, el `+` de la barra de pestañas pregunta en cuál
- * abrir la sesión nueva (§6.38); sin ninguna, el repo no viaja y el `+` abre
- * directo, como siempre.
+ * (29-11-2026), en esta PC o en otra con el mismo respaldo (§13.17). Con alguna,
+ * el `+` de la barra de pestañas y el del proyecto preguntan en cuál abrir la
+ * sesión nueva (§6.38); sin ninguna, el repo no viaja y el `+` abre directo,
+ * como siempre.
  */
 export interface WorktreeRepoFolders {
   /** La carpeta principal del repo. */
@@ -230,7 +231,7 @@ export function worktreeMoveBlock(activity: TerminalActivity | null, pending: bo
 
 /** Una fila de "Ramas aparte" en Cambios. */
 export interface WorktreeRow {
-  /** El id del registro de la app; null si la creó otra herramienta: no se ofrece quitarla. */
+  /** El id del registro de esta PC; null si la creó otra herramienta, o la app en otra PC (§13.17): no se ofrece quitarla. */
   id: string | null;
   /** La carpeta, para mostrar y para abrir una pestaña ahí (`terminal.open`). */
   path: string;

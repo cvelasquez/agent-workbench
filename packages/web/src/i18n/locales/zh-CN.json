@@ -972,6 +972,7 @@
   "server.vaultTargetCliFolder": "该文件夹属于某个 CLI：备份不能保存在那里。",
   "server.vaultTargetInsideCurrent": "新文件夹不能位于当前备份内。",
   "server.vaultTargetNotAbsolute": "备份文件夹必须是绝对路径。",
+  "server.vaultWorktreesFailed": "独立分支：{{detail}}",
   "server.waitingSubmit": "{{label}} 正在等待回答：请先回答，再发送新消息。",
   "server.worktreeBaseAdvanced": "{{base}} 已经前进：分支需要先跟上。没有合并任何内容。",
   "server.worktreeBaseMissing": "此仓库中不存在分支 {{base}}。",

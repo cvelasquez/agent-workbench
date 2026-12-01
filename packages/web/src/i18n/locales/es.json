@@ -1005,6 +1005,7 @@
   "server.vaultTargetCliFolder": "Esa carpeta es de una CLI: el respaldo no se guarda ahí.",
   "server.vaultTargetInsideCurrent": "La carpeta nueva no puede estar dentro del respaldo actual.",
   "server.vaultTargetNotAbsolute": "La carpeta del respaldo tiene que ser una ruta absoluta.",
+  "server.vaultWorktreesFailed": "ramas aparte: {{detail}}",
   "server.waitingSubmit": "{{label}} está esperando una respuesta: contéstala antes de mandar otro mensaje.",
   "server.worktreeBaseAdvanced": "{{base}} avanzó: primero la rama tiene que ponerse al día. No se integró nada.",
   "server.worktreeBaseMissing": "La rama {{base}} no existe en este repositorio.",

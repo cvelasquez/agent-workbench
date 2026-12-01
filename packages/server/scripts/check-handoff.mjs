@@ -656,6 +656,18 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
     sameLiveOutcome.ok === false && sameLiveOutcome.code === 'continue-failed' && es(sameLiveOutcome.text).includes('ya es de esa CLI') &&
     sameLive.registry.opened.length === 0, show(sameLiveOutcome));
 
+  // 30-11-2026 (§13.17): la que solo esta en el respaldo y se paso a una rama, aca o en otra PC. La barra la
+  // ubica en la carpeta de la rama, y se sigue ahi, tambien con su misma CLI: no se puede retomar desde su fila.
+  const copyInBranch = continueDeps({ sessions: [summaryOf('opencode', 'ses_origen', { storage: 'vault' })], linkOf: branchLink(true) });
+  const copyOutcome = await continueSession(copyInBranch.deps, request({ target: 'opencode' }));
+  check('H6 una copia en una rama que sigue se continua en la carpeta de la rama, tambien con su misma CLI',
+    copyOutcome.ok && copyInBranch.registry.opened.length === 1 && copyInBranch.registry.opened[0].cwd === HANDOFF_CWD &&
+    copyInBranch.registry.opened[0].agent === 'opencode', show(copyOutcome));
+  const copyGone = continueDeps({ sessions: [summaryOf('opencode', 'ses_origen', { storage: 'vault' })], linkOf: branchLink(false) });
+  const copyGoneOutcome = await continueSession(copyGone.deps, request({ target: 'opencode' }));
+  check('H6 y si la carpeta de la rama no esta en esta PC, en la principal',
+    copyGoneOutcome.ok && copyGone.registry.opened[0]?.cwd === MAIN_CWD, show(copyGone.registry.opened));
+
   check('H6 la etiqueta corta el titulo a 40 con "…", y sin titulo dice solo Continuacion',
     continuationLabel('x'.repeat(60)) === `Continuación: ${'x'.repeat(40)}…` && continuationLabel('Corto') === 'Continuación: Corto' &&
     continuationLabel('  ') === 'Continuación');

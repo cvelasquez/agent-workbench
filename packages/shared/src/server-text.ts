@@ -259,6 +259,7 @@ export const SERVER_TEXTS = {
   vaultTargetCliFolder: [],
   vaultTargetInsideCurrent: [],
   vaultTargetNotAbsolute: [],
+  vaultWorktreesFailed: ['detail'],
   waitingSubmit: ['label'],
   worktreeBaseAdvanced: ['base'],
   worktreeBaseMissing: ['base'],

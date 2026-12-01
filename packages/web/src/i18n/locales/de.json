@@ -1005,6 +1005,7 @@
   "server.vaultTargetCliFolder": "Dieser Ordner gehört zu einer CLI: Die Sicherung wird dort nicht abgelegt.",
   "server.vaultTargetInsideCurrent": "Der neue Ordner darf nicht in der aktuellen Sicherung liegen.",
   "server.vaultTargetNotAbsolute": "Der Ordner der Sicherung muss ein absoluter Pfad sein.",
+  "server.vaultWorktreesFailed": "eigene Branches: {{detail}}",
   "server.waitingSubmit": "{{label}} wartet auf eine Antwort: Antworten Sie, bevor Sie eine weitere Nachricht senden.",
   "server.worktreeBaseAdvanced": "{{base}} ist weitergegangen: Der Branch muss zuerst aufholen. Nichts wurde integriert.",
   "server.worktreeBaseMissing": "Den Branch {{base}} gibt es in diesem Repository nicht.",

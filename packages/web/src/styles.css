@@ -6216,7 +6216,8 @@ kbd {
   font-size: 9.5px;
   line-height: 13px;
   white-space: nowrap;
-  vertical-align: 1px;
+  /* Con overflow, su base es el borde de abajo: asi queda a la altura de las otras marcas y la fila no crece. */
+  vertical-align: -3px;
   color: var(--text-dim);
 }
 

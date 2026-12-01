@@ -14,8 +14,8 @@
  *
  * **Desde el 29-11-2026, con `targets`, pregunta antes en que rama** (§6.38):
  * el `+` abre el menu de ramas, y la CLI que se elija en la flecha pasa a ese
- * mismo menu. Sin `targets` (un proyecto sin ramas aparte de la app, el `+` de
- * la barra lateral) nada cambia.
+ * mismo menu. Desde el 30-11-2026, tambien el `+` de cada proyecto de la barra
+ * lateral. Sin `targets` (un proyecto sin ramas aparte de la app) nada cambia.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';

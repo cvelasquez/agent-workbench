@@ -59,6 +59,7 @@ const wtGit = await import('../src/worktrees/git.ts');
 const include = await import('../src/worktrees/include.ts');
 const { WorktreeStore, parseWorktreesState } = await import('../src/worktrees/store.ts');
 const { WorktreeLinks } = await import('../src/worktrees/links.ts');
+const { WorktreePeers, parsePeerWorktree, publishedWorktrees } = await import('../src/worktrees/peers.ts');
 const { WorktreeService, WorktreeError, WorktreeInUseError, folderInUse, notesConflictPrompt } = await import('../src/worktrees/service.ts');
 const { parseHoldersOutput, holdersScript } = await import('../src/worktrees/holders.ts');
 const overlap = await import('../src/worktrees/overlap.ts');
@@ -431,6 +432,165 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
       /refreshWorktrees\(terminalId\);\s*sendWorktreeFolders\(null\);/.test(socketSource));
   check('B11 la barra, el teléfono y Alt+T preguntan la rama con la misma lista',
     (appSource.match(/newTabTargets=\{newTabTargets\}/g) ?? []).length === 2 && appSource.includes('if (newTabTargets !== null) setBranchMenuRequested(true);'));
+
+  // El `+` de un proyecto de la barra lateral (30-11-2026): el mismo menú, sin pestaña de por medio.
+  check('B12 el + de un proyecto: la principal y las demás por nombre, ninguna como "esta pestaña"',
+    shape(ui.projectSessionTargets({ cwd: main }, repos, process.platform)) === 'main* alfa feat/notas zeta' &&
+      ui.projectSessionTargets({ cwd: main }, repos, process.platform)?.[0]?.cwd === main,
+    shape(ui.projectSessionTargets({ cwd: main }, repos, process.platform)));
+  check('B13 sin ramas de la app, sin carpeta, en otro repo o en una subcarpeta: el + del proyecto, como siempre',
+    ui.projectSessionTargets({ cwd: main }, [], process.platform) === null &&
+      ui.projectSessionTargets({ cwd: main }, [{ ...repos[0], worktrees: [] }], process.platform) === null &&
+      ui.projectSessionTargets({ cwd: '' }, repos, process.platform) === null &&
+      ui.projectSessionTargets({ cwd: ghost }, repos, process.platform) === null &&
+      ui.projectSessionTargets({ cwd: path.join(main, 'docs') }, repos, process.platform) === null);
+  const winProject = ui.projectSessionTargets({ cwd: 'd:\\mi app\\' }, winRepos, 'win32');
+  check('B14 en Windows, sin mayúsculas ni la barra final; la principal abre en la carpeta del proyecto tal como la lista la barra',
+    winProject?.length === 2 && winProject[0].cwd === 'd:\\mi app\\' && ui.newSessionTargetLabel(winProject[1]) === 'suelta', JSON.stringify(winProject));
+  const sidebarSource = await readFile(new URL('../../web/src/Sidebar.tsx', import.meta.url), 'utf8');
+  check('B15 la barra lateral le pasa las ramas a su + y abre en la elegida; con todas en camino se apaga',
+    sidebarSource.includes('targets={targets}') && sidebarSource.includes('onOpen={(agent, cwd) => onOpenProject(cwd ?? project.cwd, agent)}') &&
+      sidebarSource.includes('targets === null ? openBlocked(project.cwd) : targets.every((target) => target.blocked)') &&
+      appSource.includes('newSessionTargets={projectTargets}') && /projectSessionTargets\(project, worktreeFolders, platform\)/.test(appSource));
+}
+
+// ---------------------------------------------------------------------------
+// A. Las ramas que creó la app en otra PC (30-11-2026, §13.17)
+// ---------------------------------------------------------------------------
+
+{
+  const main = path.resolve(repo);
+  const record = store.byPath(folder);
+  const moved = (sessionId, movedAt, agent = 'codex') => ({ agent, sessionId, movedAt });
+  const peer = (overrides = {}) => ({
+    mainRoot: main, path: folder, branch: 'feat/notas', base: 'main', startCommit: null, removed: false, movedSessions: [], ...overrides,
+  });
+
+  // Lo que cada PC publica de su registro.
+  const own = publishedWorktrees([{ ...record, movedSessions: [moved('s-0', 1)] }, { ...record, removedAt: 9 }]);
+  check('A1 se publica la carpeta, la rama, de dónde salió y lo que se le pasó; ni notas, ni revisiones, ni el id con que se actúa',
+    own.length === 2 &&
+      JSON.stringify(Object.keys(own[0]).sort()) === JSON.stringify(['base', 'branch', 'mainRoot', 'movedSessions', 'path', 'removed', 'startCommit']) &&
+      own[0].path === folder && own[0].mainRoot === main && own[0].branch === 'feat/notas' && own[0].base === 'main' &&
+      own[0].startCommit !== null && own[0].startCommit === record.startCommit && own[0].movedSessions[0].sessionId === 's-0' &&
+      own[0].removed === false && own[1].removed === true,
+    JSON.stringify(own));
+
+  // Lo que llega de otra PC se valida entero antes de usarse.
+  const roundTrip = parsePeerWorktree(JSON.parse(JSON.stringify(own[0])), process.platform);
+  const wrong = [
+    { path: 'relativa/x' }, { path: '' }, { path: `${folder}\n` }, { path: `${folder}${'x'.repeat(5_000)}` }, { path: 7 },
+    { mainRoot: '../afuera' }, { mainRoot: `${main}\u0000` }, { branch: 'a b' }, { branch: '-x' }, { branch: '' }, { branch: 'a..b' },
+    { base: '' }, { base: 'a\u0000b' }, { base: 'x'.repeat(500) }, { movedSessions: 'todas' },
+  ].filter((overrides) => parsePeerWorktree({ ...own[0], ...overrides }, process.platform) !== null);
+  check('A2 una rama de otra PC se lee igual que se publicó', JSON.stringify(roundTrip) === JSON.stringify(own[0]), JSON.stringify(roundTrip));
+  check('A2 con una ruta, un nombre o una lista que no sirven, no entra',
+    wrong.length === 0 && parsePeerWorktree(null, process.platform) === null && parsePeerWorktree([], process.platform) === null, JSON.stringify(wrong));
+  const loose = parsePeerWorktree({ ...own[0], startCommit: 'HEAD', removed: 'no', movedSessions: [moved('s-9', 3), moved('', 3), moved('s-8', 3, 'otra-cli'), { nada: true }] }, process.platform);
+  check('A2 un commit que no es un commit se ignora, una mudanza que no se entiende se descarta sola, y sin decir que sigue se da por quitada',
+    loose !== null && loose.startCommit === null && loose.removed === true && loose.movedSessions.length === 1 && loose.movedSessions[0].sessionId === 's-9',
+    JSON.stringify(loose));
+  check('A2 en Windows, una ruta de otro sistema no entra',
+    parsePeerWorktree({ ...own[0], path: '/home/u/app.worktrees/x', mainRoot: '/home/u/app' }, 'win32') === null &&
+      parsePeerWorktree({ ...own[0], path: '/home/u/app.worktrees/x', mainRoot: '/home/u/app' }, 'linux') !== null &&
+      parsePeerWorktree({ ...own[0], path: 'D:\\app.worktrees\\x', mainRoot: 'D:\\app' }, 'linux') === null);
+
+  // Lo que dijeron las otras PCs, en memoria.
+  const peers = new WorktreePeers();
+  check('A3 sin nada de otras PCs no hay ramas ni mudanzas', peers.live().length === 0 && peers.movedTo('codex', 's-1') === null && peers.byPath(folder) === null);
+  const lists = [
+    [peer({ movedSessions: [moved('s-1', 10), moved('s-3', 5)] }), peer({ path: path.join(root, 'quitada'), branch: 'quitada', removed: true, movedSessions: [moved('s-2', 10)] })],
+    [peer({ path: path.join(root, 'otra'), branch: 'otra', movedSessions: [moved('s-1', 20)] })],
+  ];
+  check('A3 set dice si cambió algo', peers.set(lists) === true && peers.set(JSON.parse(JSON.stringify(lists))) === false);
+  check('A3 de una conversación pasada dos veces, la última; la de una rama quitada también cuenta; la de otra CLI con ese id, no',
+    peers.movedTo('codex', 's-1') === path.join(root, 'otra') && peers.movedTo('codex', 's-2') === path.join(root, 'quitada') &&
+      peers.movedTo('codex', 's-3') === folder && peers.movedTo('claude-code', 's-1') === null);
+  check('A3 las que siguen, sin la quitada; y por su carpeta, tampoco la quitada',
+    peers.live().map((entry) => entry.branch).sort().join(' ') === 'feat/notas otra' && peers.byPath(folder)?.branch === 'feat/notas' &&
+      peers.byPath(path.join(root, 'quitada')) === null);
+  check('A3 vacía, se olvida todo', peers.set([]) === true && peers.live().length === 0 && peers.movedTo('codex', 's-1') === null);
+
+  // Dónde va una conversación que sólo está en el respaldo: lo de esta PC primero. Una nativa no mira a las otras.
+  peers.set([[peer({ movedSessions: [moved('s-1', 10), moved('s-5', 99)] })]]);
+  const here = { byPath: () => null, movedTo: (agent, id) => (agent === 'codex' && id === 's-5' ? path.join(root, 'de-aca') : null) };
+  const links = new WorktreeLinks(here, peers);
+  check('A4 la copia: lo que sabe esta PC, y si no, lo que dice la otra',
+    links.copyMovedTo('codex', 's-5') === path.join(root, 'de-aca') && links.copyMovedTo('codex', 's-1') === folder && links.copyMovedTo('codex', 'nadie') === null &&
+      new WorktreeLinks(here).copyMovedTo('codex', 's-1') === null);
+  check('A4 una conversación nativa de esta PC no la muda otra', links.movedTo('codex', 's-1') === null && links.movedTo('codex', 's-5') === path.join(root, 'de-aca'));
+
+  // El `+`: las ramas de las otras PCs, con las mismas condiciones que las de acá.
+  const emptyStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-a.json'));
+  await emptyStore.load();
+  const serviceWith = (from, otherPcs, registryA = fakeRegistry()) =>
+    new WorktreeService({ store: from, registry: registryA, projectCwd: () => null, findSession: () => null, peers: otherPcs });
+  const foldersOf = (otherLists, from = emptyStore) => {
+    const otherPcs = new WorktreePeers();
+    otherPcs.set(otherLists);
+    return serviceWith(from, otherPcs).folders();
+  };
+  const fromPeer = await foldersOf([[peer()]]);
+  check('A5 el + ofrece la rama que creó la app en otra PC, con su carpeta acá',
+    JSON.stringify(fromPeer) === JSON.stringify([{ mainRoot: main, mainBranch: 'main', worktrees: [{ path: folder, branch: 'feat/notas' }] }]), JSON.stringify(fromPeer));
+  const refused = await foldersOf([[
+    peer({ removed: true }),
+    peer({ path: path.join(`${main}.worktrees`, 'no-esta') }),
+    peer({ path: path.join(root, 'falsa') }), // su `.git` no apunta de vuelta (L5)
+    peer({ path: main }),
+    peer({ path: path.join(folder, 'docs') }),
+    peer({ mainRoot: path.join(root, 'fantasma') }), // la carpeta es de otro repo
+  ]]);
+  check('A5 no ofrece una quitada allá, una sin carpeta acá, una falsa, la principal, una subcarpeta ni la de otro repo', refused.length === 0, JSON.stringify(refused));
+  const twice = await foldersOf([[peer()], [peer()]], store);
+  check('A5 la misma rama en esta PC y en otras dos va una vez', twice.length === 1 && twice[0].worktrees.length === 1, JSON.stringify(twice));
+
+  // Cambios: una rama de otra PC, sin id (no se quita ni se integra desde acá), contra la base de la que salió allá.
+  const tip = git(repo, 'rev-parse', 'feat/notas').trim();
+  git(repo, 'branch', 'vieja', 'main');
+  const rowOf = async (otherLists) => {
+    const otherPcs = new WorktreePeers();
+    otherPcs.set(otherLists);
+    const registryA = fakeRegistry();
+    const tab = await registryA.open({ cwd: repo });
+    return (await serviceWith(emptyStore, otherPcs, registryA).rows(tab.terminalId)).find((row) => row.branch === 'feat/notas');
+  };
+  const unknown = await rowOf([]);
+  check('A6 (control) sin saber de otra PC, una rama sin commits propios cuenta como integrada, contra la rama de la principal',
+    unknown?.id === null && unknown.integrated === true && unknown.base === 'main', JSON.stringify(unknown));
+  const known = await rowOf([[peer({ base: 'vieja', startCommit: tip })]]);
+  check('A6 sabiéndolo, no dice integrada: no trajo nada; y se compara con la rama de la que salió',
+    known?.id === null && known.integrated === false && known.base === 'vieja', JSON.stringify(known));
+  const noBase = await rowOf([[peer({ base: 'no-esta', startCommit: tip })]]);
+  check('A6 si esa rama no está acá, con la de la carpeta principal', noBase?.base === 'main' && noBase.integrated === false, JSON.stringify(noBase));
+  git(repo, 'branch', '-D', 'vieja');
+
+  // Llegó algo de otra PC: las filas guardadas no valen, y la barra, las pestañas y los + se enteran.
+  const late = new WorktreePeers();
+  const registryLate = fakeRegistry();
+  const lateTab = await registryLate.open({ cwd: repo });
+  const lateService = serviceWith(emptyStore, late, registryLate);
+  const before = (await lateService.rows(lateTab.terminalId)).find((row) => row.branch === 'feat/notas');
+  let fired = 0;
+  lateService.on('changed', () => {
+    fired += 1;
+  });
+  late.set([[peer({ startCommit: tip })]]);
+  lateService.peersChanged();
+  const after = (await lateService.rows(lateTab.terminalId)).find((row) => row.branch === 'feat/notas');
+  check('A7 al llegar la lista de otra PC se avisa una vez y las filas se vuelven a leer',
+    fired === 1 && before?.integrated === true && after?.integrated === false, JSON.stringify({ fired, before: before?.integrated, after: after?.integrated }));
+
+  // El cableado, contra el fuente: el respaldo publica lo de acá, y lo de otra PC entra por un solo camino.
+  const indexSource = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
+  check('A8 el arranque engancha las ramas al respaldo: lo que se publica, lo que llega y cada cambio',
+    /new WorktreeLinks\(worktreeStore, worktreePeers\)/.test(indexSource) && /peers: worktreePeers/.test(indexSource) &&
+      indexSource.includes('list: () => publishedWorktrees(worktreeStore.list())') &&
+      indexSource.includes('if (worktreePeers.set(lists)) worktrees.peersChanged();') && indexSource.includes('vault.worktreesChanged();'));
+  // Quitar, integrar, revisar y devolver notas siguen saliendo sólo del registro de esta PC.
+  const serviceSource = await readFile(new URL('../src/worktrees/service.ts', import.meta.url), 'utf8');
+  check('A9 las ramas de otra PC sólo se miran en el + y en el estado de las filas', (serviceSource.match(/deps\.peers\b/g) ?? []).length === 2,
+    String((serviceSource.match(/deps\.peers\b/g) ?? []).length));
 }
 
 // ---------------------------------------------------------------------------
@@ -1111,12 +1271,15 @@ let reviewSession = '';
   teamSessions.push(
     { agent: 'codex', sessionId: 'autor-1', cwd: A.folder, updatedAt: 5, sizeBytes: 1, archived: false },
     { agent: 'claude-code', sessionId: reviewSession, cwd: A.folder, updatedAt: 10, sizeBytes: 1, archived: false },
+    // §13.17: una que sólo está en el respaldo cae también en la rama; su CLI no la tiene, y retomarla abriría un error.
+    { agent: 'claude-code', sessionId: 'solo-en-el-respaldo', cwd: A.folder, updatedAt: 20, sizeBytes: 1, archived: false, storage: 'vault' },
   );
   const reopened = await teamService.sendReview(A.id);
-  check('Y10 sin su pestaña, se reanuda la última conversación del autor, nunca la del revisor',
+  check('Y10 sin su pestaña, se reanuda la última conversación del autor, nunca la del revisor ni una que sólo está en el respaldo',
     reopened.opened === true && teamRegistry.opened.at(-1)?.resumeSessionId === 'autor-1' && teamRegistry.opened.at(-1)?.agent === 'codex',
     JSON.stringify(teamRegistry.opened.at(-1)));
   A.tab = reopened.terminal;
+  teamSessions.splice(teamSessions.findIndex((session) => session.storage === 'vault'), 1);
 
   // Un revisor que pone el id él mismo (Codex): la conversación se encuentra en su pestaña.
   const codexReview = await teamService.requestReview(A.id, 'codex');

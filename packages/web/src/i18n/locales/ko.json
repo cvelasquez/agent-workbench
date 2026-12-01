@@ -972,6 +972,7 @@
   "server.vaultTargetCliFolder": "해당 폴더는 CLI의 폴더이므로 백업을 둘 수 없습니다.",
   "server.vaultTargetInsideCurrent": "새 폴더는 현재 백업 안에 있을 수 없습니다.",
   "server.vaultTargetNotAbsolute": "백업 폴더는 절대 경로여야 합니다.",
+  "server.vaultWorktreesFailed": "별도 브랜치: {{detail}}",
   "server.waitingSubmit": "{{label}}에서 응답을 기다리고 있습니다. 다른 메시지를 보내기 전에 먼저 응답하세요.",
   "server.worktreeBaseAdvanced": "{{base}}가 앞서 나갔습니다. 먼저 브랜치가 따라잡아야 합니다. 아무것도 통합하지 않았습니다.",
   "server.worktreeBaseMissing": "브랜치 {{base}}가 이 저장소에 없습니다.",

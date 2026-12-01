@@ -61,12 +61,14 @@ import type { AgentRegistry } from '../agents/registry.js';
 import type { EventLimits } from '../agents/transport-limits.js';
 import type { IndexedSession } from '../session-index.js';
 import type { AppSettings } from '../settings-store.js';
+import type { PeerWorktree } from '../worktrees/peers.js';
 import type { VaultCatalog } from './catalog.js';
 import { copyProjectMemory, measureProjectMemory } from './memory-copy.js';
 import { copyNotes, type NotesCopySource } from './notes-copy.js';
-import { assetFile, notesRoot, sessionsRoot } from './paths.js';
+import { assetFile, notesRoot, sessionsRoot, worktreesRoot } from './paths.js';
 import { readWholeSession } from './read-session.js';
 import { imageKey, serializeSession, type SerializedSession, type VaultImageInput } from './serialize.js';
+import { copyWorktrees } from './worktrees-copy.js';
 import { DEFAULT_WRITE_DEPS, writeSessionFile, type VaultWriteDeps } from './write.js';
 
 /**
@@ -173,8 +175,17 @@ export interface VaultPassReport {
   notesAssets: number;
   /** Hito 59: las notas cambiaron hace menos de un minuto y esperan su calma. */
   notesPending: boolean;
+  /** §13.17: se reescribio la lista de ramas de esta PC. */
+  worktreesWritten: boolean;
   /** El motivo si la pasada se corto (disco lleno). */
   aborted: string | null;
+}
+
+/** §13.17: las ramas aparte de esta PC y la carpeta donde va su lista en el respaldo. */
+export interface VaultWorktreesTarget {
+  list(): readonly PeerWorktree[];
+  sourceId: string;
+  host: string;
 }
 
 /** Hito 59: las notas de esta PC y la carpeta donde van en el respaldo. */
@@ -316,6 +327,11 @@ export class VaultWriter {
   /** Hay algo de las notas que la pasada tiene que mirar. Al arrancar si: se compara con la copia en disco. */
   private notesDirty = true;
 
+  /** §13.17: las ramas que se publican, si el servidor las engancho. */
+  private worktreesTarget: VaultWorktreesTarget | null = null;
+  /** La pasada tiene que mirar la lista. Al arrancar y al mudar la carpeta si: se compara con la que este escrita. */
+  private worktreesDirty = true;
+
   private readonly now: () => number;
   private readonly timers: VaultWriterTimers;
   private readonly writeDeps: VaultWriteDeps;
@@ -450,6 +466,17 @@ export class VaultWriter {
     this.notesDirty = true;
   }
 
+  /** §13.17: engancha las ramas aparte de esta PC. Sin esto la pasada no las publica. */
+  attachWorktrees(target: VaultWorktreesTarget): void {
+    this.worktreesTarget = target;
+    this.worktreesDirty = true;
+  }
+
+  /** Que la pasada siguiente mire la lista de ramas. No pide la pasada: eso lo hace el servicio. */
+  markWorktreesDirty(): void {
+    this.worktreesDirty = true;
+  }
+
   /** Cancela los temporizadores. No espera la pasada en curso: lo que quede se copia en el proximo arranque. */
   dispose(): void {
     this.disposed = true;
@@ -544,6 +571,7 @@ export class VaultWriter {
       notesWritten: false,
       notesAssets: 0,
       notesPending: false,
+      worktreesWritten: false,
       aborted: null,
     };
     let thrown: ServerText | null = null;
@@ -610,6 +638,28 @@ export class VaultWriter {
       }
       this.setProgress(position + 1, candidates.length);
       await nextTurn();
+    }
+
+    if (report.aborted === null && !this.disposed) {
+      // §13.17: las ramas de esta PC, para las otras. Sin calma: son pocos KB y cambian al crear, quitar o pasar algo a una rama.
+      const worktrees = this.worktreesTarget;
+      if (worktrees !== null && this.worktreesDirty) {
+        // Antes de leerla: un cambio mientras se escribe la vuelve a marcar.
+        this.worktreesDirty = false;
+        try {
+          report.worktreesWritten = await copyWorktrees(
+            dir,
+            { sourceId: worktrees.sourceId, host: worktrees.host, worktrees: worktrees.list() },
+            this.writeDeps,
+          );
+        } catch (error) {
+          this.worktreesDirty = true;
+          const message = messageOf(error);
+          thrown = serverText('vaultWorktreesFailed', { detail: message });
+          this.log.warn(`[vault] couldn't copy the list of separate branches: ${message}`);
+          if (isNoSpace(error)) report.aborted = message;
+        }
+      }
     }
 
     if (report.aborted === null && !this.disposed) {
@@ -961,8 +1011,8 @@ export class VaultWriter {
       folders.push(...(await subfolders(agentDir)).filter((folder) => folder.endsWith('.assets')));
     }
     folders.push(...(await subfolders(path.join(dir, 'memory'))));
-    // Hito 59: la lista de notas de cada PC y sus assets.
-    folders.push(...(await subfolders(notesRoot(dir))));
+    // Hito 59: la lista de notas de cada PC y sus assets. Y §13.17: la de sus ramas.
+    folders.push(...(await subfolders(notesRoot(dir))), ...(await subfolders(worktreesRoot(dir))));
 
     for (const folder of folders) {
       let names: string[];

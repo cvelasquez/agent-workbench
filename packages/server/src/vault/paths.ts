@@ -18,6 +18,7 @@
  *   export/sesiones/<agent>-<sessionId>.md
  *   notes/<equipo>-<hash8>/notes.json
  *   notes/assets/<sha256>.<ext>
+ *   worktrees/<equipo>-<hash8>/worktrees.json
  * ```
  */
 
@@ -148,10 +149,22 @@ export function notesAssetFile(dir: string, asset: string): string {
   return path.join(notesAssetsDir(dir), asset);
 }
 
+/** §13.17: las ramas aparte de cada PC, una carpeta por PC. */
+export function worktreesRoot(dir: string): string {
+  return path.join(dir, 'worktrees');
+}
+
+/** La lista de ramas de una PC. Lanza si la carpeta no tiene la forma de una fuente. */
+export function worktreesCopyFile(dir: string, sourceId: string): string {
+  if (!isNotesSourceId(sourceId)) throw new Error(`Invalid branches source: ${JSON.stringify(sourceId)}`);
+  return path.join(worktreesRoot(dir), sourceId, 'worktrees.json');
+}
+
 /**
- * La carpeta de las notas de esta PC: el nombre del equipo, para que se
- * reconozca a simple vista, y 8 hex del nombre con la carpeta de configuracion,
- * para que dos PCs con el mismo nombre no se pisen. Cumple `NOTES_SOURCE_ID_PATTERN`.
+ * La carpeta de esta PC en `notes/` y en `worktrees/`: el nombre del equipo, para
+ * que se reconozca a simple vista, y 8 hex del nombre con la carpeta de
+ * configuracion, para que dos PCs con el mismo nombre no se pisen. Cumple
+ * `NOTES_SOURCE_ID_PATTERN`.
  */
 export function notesSourceIdFor(host: string, configDir: string, platform: string): string {
   let name = sanitizeFileName(host.trim().length > 0 ? host.trim() : 'PC', 40);

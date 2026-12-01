@@ -1005,6 +1005,7 @@
   "server.vaultTargetCliFolder": "Ce dossier appartient à une CLI : la sauvegarde n'y est pas conservée.",
   "server.vaultTargetInsideCurrent": "Le nouveau dossier ne peut pas se trouver dans la sauvegarde actuelle.",
   "server.vaultTargetNotAbsolute": "Le dossier de la sauvegarde doit être un chemin absolu.",
+  "server.vaultWorktreesFailed": "branches à part : {{detail}}",
   "server.waitingSubmit": "{{label}} attend une réponse : répondez-y avant d'envoyer un autre message.",
   "server.worktreeBaseAdvanced": "{{base}} a avancé : la branche doit d'abord se mettre à jour. Rien n'a été intégré.",
   "server.worktreeBaseMissing": "La branche {{base}} n'existe pas dans ce dépôt.",

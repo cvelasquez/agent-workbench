@@ -98,7 +98,15 @@ import { WorktreeDeleteBranchDialog } from './WorktreeDeleteBranchDialog.js';
 import { WorktreeIntegrateDialog } from './WorktreeIntegrateDialog.js';
 import { WorktreeRemoveDialog } from './WorktreeRemoveDialog.js';
 import { WorktreeReviewDialog } from './WorktreeReviewDialog.js';
-import { canMoveToBranch, moveTabOf, newSessionTargets, tabColorCwd, type NewSessionChoice } from './worktree-ui.js';
+import {
+  canMoveToBranch,
+  moveTabOf,
+  newSessionTargets,
+  projectSessionTargets,
+  tabColorCwd,
+  type NewSessionChoice,
+  type NewSessionTarget,
+} from './worktree-ui.js';
 import type { GitPanelWorktrees } from './GitPanel.js';
 import { useLocale } from './i18n/useLocale.js';
 import { t, type MessageKey } from './i18n/index.js';
@@ -367,12 +375,25 @@ export function App(): JSX.Element {
     Sin ramas de la app en el proyecto, null y el `+` de siempre.
   */
   const worktreeFolders = useWorktreeFolders(connection);
-  const newTabTargets = useMemo((): NewSessionChoice[] | null => {
-    const targets = newSessionTargets(activeTerminal, worktreeFolders, platform);
-    return targets === null
-      ? null
-      : targets.map((target) => ({ ...target, blocked: openBlockedFor(pendingOpens, target.cwd, platform) }));
-  }, [activeTerminal, worktreeFolders, platform, pendingOpens]);
+  // Una carpeta con una pestana en camino se ve apagada en el menu (§6.12.1).
+  const asChoices = useCallback(
+    (targets: readonly NewSessionTarget[] | null): NewSessionChoice[] | null =>
+      targets?.map((target) => ({ ...target, blocked: openBlockedFor(pendingOpens, target.cwd, platform) })) ?? null,
+    [pendingOpens, platform],
+  );
+  const newTabTargets = useMemo(
+    () => asChoices(newSessionTargets(activeTerminal, worktreeFolders, platform)),
+    [activeTerminal, worktreeFolders, platform, asChoices],
+  );
+  // 30-11-2026: el mismo menu en el `+` de cada proyecto de la barra lateral. Sin ramas de la app, el de siempre.
+  const projectTargets = useMemo(() => {
+    const byProject = new Map<string, NewSessionChoice[]>();
+    for (const project of projects) {
+      const targets = asChoices(projectSessionTargets(project, worktreeFolders, platform));
+      if (targets !== null) byProject.set(project.key, targets);
+    }
+    return byProject;
+  }, [projects, worktreeFolders, platform, asChoices]);
   /** `Alt+T` pidio el menu de ramas: lo abre el `+` que este a la vista. */
   const [branchMenuRequested, setBranchMenuRequested] = useState(false);
   const branchMenuShown = useCallback(() => setBranchMenuRequested(false), []);
@@ -1498,6 +1519,7 @@ export function App(): JSX.Element {
       onRefresh={refreshIndex}
       openSessionIds={openSessionIds}
       openBlocked={(cwd) => openBlockedFor(pendingOpens, cwd, platform)}
+      newSessionTargets={projectTargets}
       onArchive={archiveSessions}
       onHide={narrow ? leaveDrawer : toggleSidebar}
       width={sidebarWidth}

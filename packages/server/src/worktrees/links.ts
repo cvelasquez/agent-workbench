@@ -14,6 +14,9 @@
  *
  * Todo esto sólo agrupa y rotula. Lo que escribe en una carpeta principal lo
  * decide el registro, nunca esto.
+ *
+ * Desde el 30-11-2026, a dónde se pasó una conversación que sólo está en el
+ * respaldo lo puede decir también otra PC (`copyMovedTo`, §13.17).
  */
 
 import { stat } from 'node:fs/promises';
@@ -35,6 +38,11 @@ export interface WorktreeRegistryView {
   byPath(folder: string): WorktreeRecord | null;
   /** Hito 54. La carpeta a la que la app pasó una conversación. Ausente: ninguna. */
   movedTo?(agent: AgentId, sessionId: string): string | null;
+}
+
+/** Lo que dijeron las otras PCs por el respaldo (`WorktreePeers`, §13.17). */
+export interface WorktreePeersView {
+  movedTo(agent: AgentId, sessionId: string): string | null;
 }
 
 async function exists(candidate: string): Promise<boolean> {
@@ -63,15 +71,28 @@ function recordAbove(
 }
 
 export class WorktreeLinks {
-  constructor(private readonly registry: WorktreeRegistryView) {}
+  constructor(
+    private readonly registry: WorktreeRegistryView,
+    private readonly peers?: WorktreePeersView,
+  ) {}
 
   /**
    * Hito 54. La carpeta de la rama aparte a la que la app pasó una
    * conversación, o null: ahí va en la barra, y ahí se retoma. Sale sólo del
-   * registro de la app, sin tocar el disco.
+   * registro de la app, sin tocar el disco. Nunca de otra PC: una conversación
+   * que esta tiene se retoma donde dice su propio registro.
    */
   movedTo(agent: AgentId, sessionId: string): string | null {
     return this.registry.movedTo?.(agent, sessionId) ?? null;
+  }
+
+  /**
+   * Lo mismo para una conversación que sólo está en el respaldo (30-11-2026,
+   * §13.17): la que pasó esta PC, aunque su CLI ya la haya borrado, y si no, la
+   * que haya pasado otra. No se retoma; se ubica, y se continúa ahí.
+   */
+  copyMovedTo(agent: AgentId, sessionId: string): string | null {
+    return this.movedTo(agent, sessionId) ?? this.peers?.movedTo(agent, sessionId) ?? null;
   }
 
   /** La rama aparte de una carpeta del historial, o null si es la de un proyecto (o no es de git). */

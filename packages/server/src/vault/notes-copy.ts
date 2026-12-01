@@ -22,7 +22,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   MAX_NOTES,
@@ -31,7 +31,6 @@ import {
   MAX_NOTE_TEXT_CHARS,
   MAX_SUBMIT_FILE_BYTES,
   MAX_SUBMIT_IMAGE_BYTES,
-  isNotesSourceId,
   isValidNoteId,
   type Note,
   type NoteFile,
@@ -39,6 +38,7 @@ import {
 } from '@agent-workbench/shared';
 import { detectImageFormat } from '../image-signature.js';
 import type { IncomingNote } from '../notes-store.js';
+import { listPeerLists, readPeerList, type PeerListCache } from './peer-lists.js';
 import { NOTES_ASSET_NAME_PATTERN, notesAssetFile, notesAssetsDir, notesCopyFile, notesRoot } from './paths.js';
 import { DEFAULT_WRITE_DEPS, ensureVaultMarker, writeFileAtomic, type VaultWriteDeps } from './write.js';
 
@@ -161,15 +161,8 @@ export function parseNotesCopy(raw: string, sourceId: string): NotesCopy | null 
   return { sourceId, host: host.slice(0, 120), copiedAt, notes: valid };
 }
 
-async function readCopy(file: string, sourceId: string): Promise<NotesCopy | null> {
-  try {
-    const info = await stat(file);
-    if (!info.isFile() || info.size > NOTES_COPY_MAX_BYTES) return null;
-    return parseNotesCopy(await readFile(file, 'utf8'), sourceId);
-  } catch {
-    return null;
-  }
-}
+const readCopy = (file: string, sourceId: string): Promise<NotesCopy | null> =>
+  readPeerList(file, sourceId, NOTES_COPY_MAX_BYTES, parseNotesCopy);
 
 async function assetPresent(file: string, size: number): Promise<boolean> {
   try {
@@ -278,46 +271,20 @@ export async function copyNotes(
   return result;
 }
 
-/** Lo que se recuerda de cada lista leida, para no releerla si no cambio. */
-export type NotesCopyCache = Map<string, { mtimeMs: number; size: number; copy: NotesCopy | null }>;
+export type NotesCopyCache = PeerListCache<NotesCopy>;
 
-/**
- * Las listas de las otras PCs: cada carpeta de `notes/` con forma de fuente,
- * menos la de esta PC y `assets`. Una que no es nuestra (otro formato, JSON
- * roto, demasiado grande) no se lista (D15).
- */
+/** Las listas de las otras PCs (`peer-lists.ts`), la mas nueva primero. `assets` no tiene forma de fuente. */
 export async function listNotesCopies(dir: string, selfId: string, cache: NotesCopyCache = new Map()): Promise<NotesCopy[]> {
-  let entries;
-  try {
-    entries = await readdir(notesRoot(dir), { withFileTypes: true });
-  } catch {
-    cache.clear();
-    return [];
-  }
-  const copies: NotesCopy[] = [];
-  const present = new Set<string>();
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === selfId || !isNotesSourceId(entry.name)) continue;
-    const file = notesCopyFile(dir, entry.name);
-    present.add(entry.name);
-    let info;
-    try {
-      info = await stat(file);
-    } catch {
-      cache.delete(entry.name);
-      continue;
-    }
-    const cached = cache.get(entry.name);
-    let copy: NotesCopy | null;
-    if (cached !== undefined && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
-      copy = cached.copy;
-    } else {
-      copy = info.isFile() && info.size <= NOTES_COPY_MAX_BYTES ? await readCopy(file, entry.name) : null;
-      cache.set(entry.name, { mtimeMs: info.mtimeMs, size: info.size, copy });
-    }
-    if (copy !== null) copies.push(copy);
-  }
-  for (const name of [...cache.keys()]) if (!present.has(name)) cache.delete(name);
+  const copies = await listPeerLists(
+    {
+      root: notesRoot(dir),
+      fileOf: (sourceId) => notesCopyFile(dir, sourceId),
+      selfId,
+      maxBytes: NOTES_COPY_MAX_BYTES,
+      parse: parseNotesCopy,
+    },
+    cache,
+  );
   return copies.sort((a, b) => b.copiedAt - a.copiedAt);
 }
 

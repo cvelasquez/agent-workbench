@@ -160,7 +160,7 @@ packages/
       narrator-state.ts       the one tab read aloud, and the window that reads it
       handoff/                continue a conversation with another CLI
       global-search.ts        search across the text of every conversation
-      vault/                  the app's own copy of the history, and of this PC's notes
+      vault/                  the app's own copy of the history, of this PC's notes and of its list of separate branches
     scripts/                  the checks run by `pnpm check`
   web/        Vite, React 18, xterm.js, highlight.js
     src/i18n/   the interface texts, nine languages
@@ -355,6 +355,16 @@ touch credentials.
   imported only when the user asks: importing only adds, skips what this PC
   already has or closed, and leaves for later a note whose files haven't all
   arrived. The client names that PC by an id the server listed, never by a path.
+- Also in the history copy, a list of this PC's separate branches
+  (`worktrees/<host>-<hash>/worktrees.json`): the folder, the branch, the one it
+  came from, whether it was removed and which conversations were moved to it. It
+  carries no note hashes, no reviews and no id to act on a branch with. Another
+  PC's list is validated whole and used for three things, none of which writes:
+  showing on its branch a conversation that is only in the copy, offering those
+  branches in the `+` (only if their folder is here and its `.git` makes it a
+  worktree of that repository) and comparing them with their base in Changes.
+  Removing, merging and returning notes only ever come from this PC's own
+  registry.
 - The system temp folder: pasted images and attachments, per-tab CLI logs,
   temporary database copies, and the object folder of a branch's conflict
   check (`git merge-tree` writes its objects there instead of the repository,
@@ -440,9 +450,11 @@ clock and fake tabs, two instances that never send one twice, and, for the CLIs
 that don't say when they're ready, their measured ready screens and the check
 that the message showed up in the conversation), relocating a project, the CLIs'
 own voice (against measured screens), the narrator, the notes in the backup (a
-tampered copy, a file that hasn't arrived yet), the effort a CLI is launched
-with (no level that isn't its own reaches the command line), and the nine
-locale files. The Android app has its own tests, on the JVM (section 7).
+tampered copy, a file that hasn't arrived yet), each PC's list of separate
+branches (a tampered one, a folder that isn't a worktree, two PCs end to end),
+the effort a CLI is launched with (no level that isn't its own reaches the
+command line), and the nine locale files. The Android app has its own tests, on
+the JVM (section 7).
 
 Two rules for writing one:
 

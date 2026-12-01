@@ -20,6 +20,7 @@ import {
   type AgentId,
   type AgentInfo,
   type BranchNameProblem,
+  type ProjectSummary,
   type ReadOnlyGuard,
   type ServerTextKey,
   type TerminalDescriptor,
@@ -110,8 +111,9 @@ export function newSessionTargetLabel(target: Pick<NewSessionTarget, 'cwd' | 'br
  * Dónde ofrece abrir el `+` de la barra de pestañas, en orden, o null si abre
  * directo, como siempre (pedido del usuario el 29-11-2026: se equivocaba de
  * rama al abrir desde la pestaña de una). Sólo en un proyecto con alguna rama
- * aparte que creó la app: primero la carpeta principal, después la de la
- * pestaña activa si es otra, y las demás por nombre.
+ * aparte que creó la app, en esta PC o en otra con el mismo respaldo (§13.17):
+ * primero la carpeta principal, después la de la pestaña activa si es otra, y
+ * las demás por nombre.
  */
 export function newSessionTargets(
   active: Pick<TerminalDescriptor, 'kind' | 'cwd' | 'worktree'> | null,
@@ -131,11 +133,34 @@ export function newSessionTargets(
     current: inMain,
   };
   const current: NewSessionTarget[] = inMain ? [] : [{ cwd: active.cwd, branch: active.worktree.branch, main: false, current: true }];
-  const others = repo.worktrees
-    .filter((folder) => normalizeCwdKey(folder.path, platform) !== here)
+  return [main, ...current, ...branchTargets(repo, platform, here)];
+}
+
+/** Las ramas aparte de un repo, por nombre, sin la de la carpeta `except` (su clave normalizada). */
+function branchTargets(repo: WorktreeRepoFolders, platform: string, except: string | null): NewSessionTarget[] {
+  return repo.worktrees
+    .filter((folder) => normalizeCwdKey(folder.path, platform) !== except)
     .map((folder): NewSessionTarget => ({ cwd: folder.path, branch: folder.branch, main: false, current: false }))
     .sort((a, b) => newSessionTargetLabel(a).localeCompare(newSessionTargetLabel(b)));
-  return [main, ...current, ...others];
+}
+
+/**
+ * Dónde ofrece abrir el `+` de un proyecto de la barra lateral, o null si abre
+ * directo, como siempre (pedido del usuario el 30-11-2026: el mismo menú que el
+ * de la barra de pestañas). La principal primero, con la carpeta del proyecto
+ * tal como la lista la barra, y las demás por nombre. No hay pestaña de por
+ * medio, así que ninguna es "esta pestaña".
+ */
+export function projectSessionTargets(
+  project: Pick<ProjectSummary, 'cwd'>,
+  repos: readonly WorktreeRepoFolders[],
+  platform: string,
+): NewSessionTarget[] | null {
+  if (project.cwd.length === 0) return null;
+  const key = normalizeCwdKey(project.cwd, platform);
+  const repo = repos.find((entry) => normalizeCwdKey(entry.mainRoot, platform) === key);
+  if (repo === undefined || repo.worktrees.length === 0) return null;
+  return [{ cwd: project.cwd, branch: repo.mainBranch, main: true, current: false }, ...branchTargets(repo, platform, null)];
 }
 
 /** Lo que dice una fila del menú al lado de la rama: si es la principal y si es la de esta pestaña. */

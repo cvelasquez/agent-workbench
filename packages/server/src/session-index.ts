@@ -588,9 +588,10 @@ export class SessionIndex extends EventEmitter {
     /**
      * Hito 48: de que proyecto y que rama es cada carpeta. Ausente: cada carpeta
      * es su proyecto, como siempre. Hito 54: y a que rama paso la app cada
-     * conversacion (`movedTo`).
+     * conversacion (`movedTo`). §13.17: y cada una que solo esta en la copia,
+     * esta PC u otra (`copyMovedTo`).
      */
-    private readonly links?: Pick<WorktreeLinks, 'sessionLink' | 'isGitRepo'> & Partial<Pick<WorktreeLinks, 'movedTo'>>,
+    private readonly links?: Pick<WorktreeLinks, 'sessionLink' | 'isGitRepo'> & Partial<Pick<WorktreeLinks, 'movedTo' | 'copyMovedTo'>>,
     /**
      * Hito 56: a donde se movio la carpeta de cada proyecto en esta PC. Ausente:
      * cada carpeta es la suya, como siempre.
@@ -625,14 +626,41 @@ export class SessionIndex extends EventEmitter {
     return this.projectsWith(this.vaultCopies());
   }
 
-  /** Las copias que entran a la barra ahora (`vaultOnlySessions`). */
+  /** Las copias que entran a la barra ahora (`vaultOnlySessions`), cada una donde va. */
   private vaultCopies(): ProjectInput[] {
     return vaultOnlySessions(
       this.sessions.values(),
       this.catalog?.summaries() ?? [],
       this.listState,
       this.status.state === 'ready',
-    );
+    ).map((copy) => this.placedCopy(copy));
+  }
+
+  /**
+   * §13.17: la carpeta de la rama a la que se paso una conversacion que solo esta
+   * en la copia, segun el registro de esta PC o el de otra. null si ninguna, o si
+   * es una importada: esa no se abre en ninguna pestana.
+   */
+  private copyFolder(agent: SessionAgentId, sessionId: string): string | null {
+    return isAgentId(agent) ? (this.links?.copyMovedTo?.(agent, sessionId) ?? null) : null;
+  }
+
+  /**
+   * Una copia donde va en la barra: la que se paso a una rama, en su rama, como
+   * una nativa (`placed`). La cabecera de la copia dice la carpeta donde nacio.
+   * **Solo si esa carpeta es una rama aparte** (por su `.git` o por la forma de
+   * su ruta, `sessionLink`): lo que diga otra PC no lleva una fila a cualquier
+   * carpeta. Con su propio grupo, como toda copia con carpeta.
+   */
+  private placedCopy(copy: ProjectInput): ProjectInput {
+    const folder = this.copyFolder(copy.agent, copy.summary.sessionId);
+    if (folder === null || this.linkOf(folder) === null) return copy;
+    return {
+      ...copy,
+      group: `vault:${copy.agent}:${copy.summary.sessionId}`,
+      cwd: folder,
+      summary: { ...copy.summary, cwd: folder },
+    };
   }
 
   /** La rama aparte de una carpeta del historial, tal como la ve la barra. */
@@ -747,9 +775,18 @@ export class SessionIndex extends EventEmitter {
    * nativas.
    */
   private async learnVaultCwds(): Promise<void> {
+    for (const cwd of this.vaultCwds()) await this.learnCwd(cwd);
+  }
+
+  /** La carpeta de cada copia, y la de la rama a la que se paso (§13.17). */
+  private vaultCwds(): Set<string> {
+    const cwds = new Set<string>();
     for (const copy of this.catalog?.summaries() ?? []) {
-      if (copy.cwd.length > 0) await this.learnCwd(copy.cwd);
+      if (copy.cwd.length > 0) cwds.add(copy.cwd);
+      const folder = this.copyFolder(copy.agent, copy.sessionId);
+      if (folder !== null) cwds.add(folder);
     }
+    return cwds;
   }
 
   /**
@@ -801,9 +838,8 @@ export class SessionIndex extends EventEmitter {
 
   /** Cada carpeta que conoce el indice, donde va en la barra: la de una conversacion pasada a una rama (Hito 54) y las copias. */
   private knownCwds(): Set<string> {
-    const cwds = new Set<string>();
+    const cwds = this.vaultCwds();
     for (const session of this.placedSessions()) if (session.cwd !== null) cwds.add(session.cwd);
-    for (const copy of this.catalog?.summaries() ?? []) if (copy.cwd.length > 0) cwds.add(copy.cwd);
     return cwds;
   }
 

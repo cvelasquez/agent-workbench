@@ -70,7 +70,7 @@ export interface MovedSession {
   movedAt: number;
 }
 
-function parseMovedSession(value: unknown): MovedSession | null {
+export function parseMovedSession(value: unknown): MovedSession | null {
   const record = asRecord(value);
   const agent = asLiteral(record?.['agent'], AGENT_IDS);
   const sessionId = asNonEmptyString(record?.['sessionId']);

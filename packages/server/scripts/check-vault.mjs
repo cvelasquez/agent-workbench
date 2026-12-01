@@ -62,6 +62,11 @@
  *    mentira (tandas, comparar al estar listo, la mudanza, la raiz que se va y
  *    vuelve, nunca sobre el padre) y, con chokidar de verdad, el servicio de
  *    punta a punta hasta la barra.
+ *  - 17: las notas sueltas en el respaldo (§13.16): copiar, lo que llega de otra
+ *    PC y se valida, importar y el servicio con su calma y su casilla.
+ *  - 18: las ramas aparte de cada PC en el respaldo (§13.17): publicar y leer las
+ *    listas, el servicio, la barra con una copia que se paso a una rama, y dos
+ *    PCs de punta a punta.
  *
  * Trabaja con `HOME`, `USERPROFILE`, `APPDATA` y las carpetas XDG apuntando a
  * una carpeta temporal propia, fijadas **antes** de importar nada: nunca lee
@@ -3948,6 +3953,339 @@ function fakeFolderCatalog(stale = []) {
     (service.status().notesElsewhere ?? []).length === 0 && offImport instanceof VaultError &&
     !timers.active().some((handle) => handle.ms === 30_000), show(service.status().notesElsewhere));
   service.dispose();
+}
+
+// ---------------------------------------------------------------------------
+// 18. Las ramas aparte de cada PC en el respaldo (§13.17)
+// ---------------------------------------------------------------------------
+
+{
+  const worktreesCopy = await import('../src/vault/worktrees-copy.ts');
+  const { WorktreePeers, publishedWorktrees } = await import('../src/worktrees/peers.ts');
+  const { WorktreeLinks } = await import('../src/worktrees/links.ts');
+  const { WorktreeStore } = await import('../src/worktrees/store.ts');
+  const { MOVED_ENTRIES } = await import('../src/vault/move.ts');
+
+  const dir = path.join(root, 'ramas-respaldo');
+  const idA = vaultPaths.notesSourceIdFor('PC-A', path.join(root, 'config-a'), 'win32');
+  const idB = vaultPaths.notesSourceIdFor('PC-B', path.join(root, 'config-b'), 'win32');
+  const main = path.join(root, 'ramas', 'proyecto');
+  const branchDir = path.join(root, 'ramas', 'proyecto.worktrees', 'rediseno');
+  const commit = 'a'.repeat(40);
+  const entry = (overrides = {}) => ({
+    mainRoot: main, path: branchDir, branch: 'rediseno', base: 'main', startCommit: commit, removed: false, movedSessions: [], ...overrides,
+  });
+  const readList = async (id, from = dir) => JSON.parse(await readFile(vaultPaths.worktreesCopyFile(from, id), 'utf8'));
+  const listOf = (copies) => copies.map((copy) => copy.worktrees);
+
+  check('18 una fuente que no tiene la forma no se vuelve ruta',
+    ['../fuera-a1b2c3d4', 'PC-A', '.PC-a1b2c3d4', 'PC/x-a1b2c3d4'].every((bad) => {
+      try {
+        vaultPaths.worktreesCopyFile(dir, bad);
+        return false;
+      } catch {
+        return true;
+      }
+    }));
+
+  // --- 18a. Publicar ---
+  const nothing = await worktreesCopy.copyWorktrees(dir, { sourceId: idA, host: 'PC-A', worktrees: [] });
+  check('18 sin ramas y sin una lista anterior no se crea nada', nothing === false && !(await fileExists(dir)));
+  const first = await worktreesCopy.copyWorktrees(dir, { sourceId: idA, host: 'PC-A', worktrees: [entry()] });
+  const listA = await readList(idA);
+  check('18 la lista se escribe con su formato y su PC, y la carpeta queda marcada como respaldo',
+    first === true && listA.format === 1 && listA.host === 'PC-A' && typeof listA.copiedAt === 'number' &&
+    same(listA.worktrees, [entry()]) && (await fileExists(vaultPaths.vaultMarkerFile(dir))), show(listA));
+  const firstMtime = await mtimeOf(vaultPaths.worktreesCopyFile(dir, idA));
+  const again = await worktreesCopy.copyWorktrees(dir, { sourceId: idA, host: 'PC-A', worktrees: [entry()] });
+  check('18 sin cambios no se reescribe', again === false && (await mtimeOf(vaultPaths.worktreesCopyFile(dir, idA))) === firstMtime);
+  const changed = await worktreesCopy.copyWorktrees(dir, { sourceId: idA, host: 'PC-A', worktrees: [entry({ removed: true })] });
+  check('18 un cambio si', changed === true && (await readList(idA)).worktrees[0].removed === true);
+  const emptied = await worktreesCopy.copyWorktrees(dir, { sourceId: idA, host: 'PC-A', worktrees: [] });
+  check('18 sin ramas pero con una lista anterior, queda vacia: la otra PC deja de ofrecerlas', emptied === true && (await readList(idA)).worktrees.length === 0);
+  await writeFile(vaultPaths.worktreesCopyFile(dir, idA), '{ roto');
+  check('18 una lista propia rota se reescribe', (await worktreesCopy.copyWorktrees(dir, { sourceId: idA, host: 'PC-A', worktrees: [entry()] })) === true &&
+    same((await readList(idA)).worktrees, [entry()]));
+
+  // --- 18b. Las de otras PCs ---
+  const cache = new Map();
+  const listAFile = vaultPaths.worktreesCopyFile(dir, idA);
+  // Una fecha redonda: `utimes` no devuelve las fracciones de milisegundo que pone el disco.
+  const when = new Date(1_700_000_000_000);
+  await utimes(listAFile, when, when);
+  check('18 la lista propia no se lee; la de otra PC si',
+    (await worktreesCopy.listWorktreesCopies(dir, idA, process.platform)).length === 0 &&
+    same(listOf(await worktreesCopy.listWorktreesCopies(dir, idB, process.platform, cache)), [[entry()]]));
+  const replaced = JSON.stringify({ format: 1, host: 'PC-A', copiedAt: 7, worktrees: [] });
+  await writeFile(listAFile, replaced.padEnd((await stat(listAFile)).size, ' '));
+  await utimes(listAFile, when, when);
+  check('18 una lista que no cambio de tamano ni de fecha no se relee',
+    same(listOf(await worktreesCopy.listWorktreesCopies(dir, idB, process.platform, cache)), [[entry()]]) &&
+    same(listOf(await worktreesCopy.listWorktreesCopies(dir, idB, process.platform)), [[]]));
+  await worktreesCopy.copyWorktrees(dir, { sourceId: idA, host: 'PC-A', worktrees: [entry()] });
+
+  const writeRaw = async (id, text, name = 'worktrees.json') => {
+    const file = path.join(path.dirname(vaultPaths.worktreesCopyFile(dir, id)), name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
+  };
+  const foreign = 'Otra-11111111';
+  await writeRaw(foreign, JSON.stringify({ format: 2, host: 'futura', copiedAt: 1, worktrees: [entry()] }));
+  const tampered = 'Manipulada-22222222';
+  await writeRaw(tampered, JSON.stringify({
+    format: 1, host: 'manipulada', copiedAt: 2, worktrees: [
+      entry({ path: '../../fuera' }), entry({ mainRoot: 'relativa' }), entry({ branch: '--upload-pack=x' }), { nada: true }, 'x', null,
+      entry({ path: path.join(root, 'ramas', 'proyecto.worktrees', 'bien'), branch: 'bien', movedSessions: [{ agent: 'codex', sessionId: 's', movedAt: 'ayer' }] }),
+    ] }));
+  const huge = 'Enorme-33333333';
+  await writeRaw(huge, `{"format":1,"host":"enorme","copiedAt":3,"worktrees":[],"relleno":"${'x'.repeat(worktreesCopy.WORKTREES_COPY_MAX_BYTES)}"}`);
+  const conflict = 'Conflicto-44444444';
+  await writeRaw(conflict, JSON.stringify({ format: 1, host: 'conflicto', copiedAt: 4, worktrees: [entry()] }), 'worktrees-PC-A.json');
+  await mkdir(path.join(vaultPaths.worktreesRoot(dir), 'no es fuente'), { recursive: true });
+  await writeFile(path.join(vaultPaths.worktreesRoot(dir), 'Suelto-55555555'), 'un archivo, no una carpeta');
+  const listed = await worktreesCopy.listWorktreesCopies(dir, idB, process.platform);
+  check('18 otro formato, una enorme, una copia de conflicto y una carpeta cualquiera no se leen; de una manipulada, solo lo valido',
+    listed.length === 2 && same(listed.map((copy) => copy.sourceId).sort(), [tampered, idA].sort()) &&
+    listed.find((copy) => copy.sourceId === tampered)?.worktrees.length === 1 &&
+    listed.find((copy) => copy.sourceId === tampered).worktrees[0].branch === 'bien' &&
+    listed.find((copy) => copy.sourceId === tampered).worktrees[0].movedSessions.length === 0, show(listed));
+  for (const id of [foreign, tampered, huge, conflict]) await rm(path.dirname(vaultPaths.worktreesCopyFile(dir, id)), { recursive: true, force: true });
+  check('18 sin la carpeta no hay listas', (await worktreesCopy.listWorktreesCopies(path.join(root, 'no-existe'), idB, process.platform, cache)).length === 0 && cache.size === 0);
+
+  // --- 18c. El servicio: publica lo de esta PC y lee lo de las otras ---
+  {
+    const serviceDir = path.join(root, 'ramas-servicio');
+    const timers = fakeTimers();
+    const settings = memorySettings({ enabled: true, dir: serviceDir, notes: true });
+    const catalog = new VaultCatalog();
+    await catalog.load(serviceDir);
+    let mine = [entry({ path: path.join(root, 'ramas', 'proyecto.worktrees', 'mia'), branch: 'mia' })];
+    const seen = [];
+    const service = new VaultService({
+      agents: serviceAgents(), index: fakeServiceIndex(), archived: noneArchived, settings, catalog, platform: process.platform,
+      homeDir: home, reveal: () => undefined, log: quiet, timers,
+    });
+    service.start();
+    await waitFor(() => service.writer.snapshot().activity === 'idle' && service.writer.snapshot().lastPassAt !== null);
+    service.attachWorktrees({ list: () => mine, onPeers: (lists) => seen.push(lists) }, { host: 'PC-B', configDir: path.join(root, 'config-b') });
+    const pass = await service.writer.pass();
+    check('18 la pasada publica las ramas de esta PC, sin esperar la calma', pass?.worktreesWritten === true && same((await readList(idB, serviceDir)).worktrees, mine), show(pass));
+    const still = await service.writer.pass();
+    check('18 sin cambios, la pasada no mira la lista', still?.worktreesWritten === false);
+
+    const scans = () => timers.active().filter((handle) => handle.ms === 30_000);
+    check('18 las listas de otras PCs se miran cada 30 s, con o sin notas enganchadas', await waitFor(() => scans().length === 1), show(timers.active().map((handle) => handle.ms)));
+    await worktreesCopy.copyWorktrees(serviceDir, { sourceId: idA, host: 'PC-A', worktrees: [entry()] });
+    timers.fire(scans()[0]);
+    const arrived = await waitFor(() => seen.length === 1 && scans().length === 1);
+    timers.fire(scans()[0]);
+    const settledScan = await waitFor(() => scans().length === 1);
+    check('18 lo que publico otra PC llega una vez; sin cambios no se avisa de nuevo',
+      arrived && settledScan && seen.length === 1 && same(seen[0], [[entry()]]), show(seen));
+
+    // Cambio algo aca: se pide una pasada solo si cambia lo que se publica.
+    const pendingPass = () => timers.active().filter((handle) => handle.ms === 5_000).length;
+    const before = pendingPass();
+    service.worktreesChanged();
+    check('18 un cambio de ramas que no cambia la lista no pide una pasada', pendingPass() === before, show({ before, now: pendingPass() }));
+    mine = [...mine, entry({ path: path.join(root, 'ramas', 'proyecto.worktrees', 'nueva'), branch: 'nueva' })];
+    service.worktreesChanged();
+    check('18 una rama nueva si', pendingPass() === before + 1);
+    const published = await service.writer.pass();
+    check('18 y queda publicada', published?.worktreesWritten === true && (await readList(idB, serviceDir)).worktrees.length === 2, show(published));
+
+    // Mudar: la lista de la otra PC va con el respaldo, y la de esta se publica en la carpeta nueva (que tenia una vieja: mudar no pisa).
+    const movedDir = path.join(root, 'ramas-servicio-nueva');
+    await worktreesCopy.copyWorktrees(movedDir, { sourceId: idB, host: 'PC-B', worktrees: [entry({ branch: 'de-antes' })] });
+    await service.setDir(movedDir);
+    const afterMove = await service.writer.pass();
+    check('18 al mudar el respaldo, la lista de la otra PC viaja y la propia se pone al dia en la carpeta nueva',
+      MOVED_ENTRIES.includes('worktrees') && same((await readList(idA, movedDir)).worktrees, [entry()]) &&
+      afterMove?.worktreesWritten === true && same((await readList(idB, movedDir)).worktrees, mine), show(afterMove));
+
+    // Un disco que no deja escribir la lista: se ve como error y se reintenta en la pasada siguiente.
+    mine = [entry({ path: path.join(root, 'ramas', 'proyecto.worktrees', 'tercera'), branch: 'tercera' })];
+    service.worktreesChanged();
+    const ownFile = vaultPaths.worktreesCopyFile(movedDir, idB);
+    await rm(ownFile);
+    await mkdir(ownFile);
+    const failedPass = await service.writer.pass();
+    const errorShown = service.status().lastError?.key;
+    await rm(ownFile, { recursive: true });
+    const retried = await service.writer.pass();
+    check('18 si la lista no se puede escribir, el estado lo dice, la pasada sigue y la siguiente lo reintenta',
+      failedPass?.worktreesWritten === false && failedPass.aborted === null && errorShown === 'vaultWorktreesFailed' &&
+      retried?.worktreesWritten === true && service.status().lastError === null, show({ failedPass, errorShown, retried: retried?.worktreesWritten }));
+
+    // Apagado: ni se publica ni se lee, y lo que se sabia de otras PCs se olvida.
+    seen.length = 0;
+    await service.setEnabled(false);
+    mine = [];
+    service.worktreesChanged();
+    check('18 con el respaldo apagado no se lee ni se publica nada, y lo de otras PCs se olvida',
+      same(seen, [[]]) && scans().length === 0 && (await service.writer.pass()) === null && (await readList(idB, movedDir)).worktrees.length === 1, show(seen));
+    await service.setEnabled(true);
+    check('18 al encenderlo se vuelve a leer', await waitFor(() => seen.length === 2 && same(seen[1], [[entry()]])), show(seen));
+    service.dispose();
+    check('18 al cerrar no queda ninguna vuelta pendiente', scans().length === 0);
+  }
+
+  // --- 18d. La barra: una copia que se paso a una rama, aca o en otra PC ---
+  {
+    const copyDir = path.join(root, 'ramas-barra');
+    await mkdir(main, { recursive: true });
+    const ids = {
+      far: '18d00001-0000-4000-8000-000000001801', // la paso otra PC
+      near: '18d00002-0000-4000-8000-000000001802', // la paso esta, y su CLI ya la borro
+      plain: '18d00003-0000-4000-8000-000000001803',
+      odd: '18d00004-0000-4000-8000-000000001804', // la lista dice una carpeta que no es una rama aparte
+      gone: '18d00005-0000-4000-8000-000000001805', // la carpeta de su rama no esta en esta PC
+      native: '18d00006-0000-4000-8000-000000001806',
+      lost: '18d00007-0000-4000-8000-000000001807', // sin carpeta en la cabecera
+      lostTwin: '18d00008-0000-4000-8000-000000001808', // del mismo grupo, y no se paso a ninguna rama
+    };
+    for (const id of Object.values(ids)) await writeCopy(copyDir, 'codex', id, { cwd: main, title: id });
+    for (const id of [ids.lost, ids.lostTwin]) await writeCopy(copyDir, 'codex', id, { cwd: '', group: 'sin-carpeta' });
+    await writeCopy(copyDir, 'gemini-cli', ids.far, { cwd: main, source: { kind: 'import', importer: 'gemini-cli-chats', importedAt: 1 } });
+    const catalog = new VaultCatalog();
+    await catalog.load(copyDir);
+
+    const goneDir = path.join(root, 'ramas', 'proyecto.worktrees', 'se-fue');
+    const oddDir = path.join(root, 'ramas', 'otra-carpeta');
+    const moves = { [ids.far]: branchDir, [ids.near]: branchDir, [ids.odd]: oddDir, [ids.gone]: goneDir, [ids.native]: branchDir, [ids.lost]: branchDir };
+    const linksOf = (known) => ({
+      sessionLink: async (cwd) =>
+        cwd === branchDir
+          ? { mainCwd: main, worktree: { branch: 'rediseno', exists: true, reopenable: false } }
+          : cwd === goneDir
+            ? { mainCwd: main, worktree: { branch: 'se-fue', exists: false, reopenable: false } }
+            : null,
+      isGitRepo: async () => true,
+      movedTo: () => null,
+      copyMovedTo: (_agent, id) => (known() ? (moves[id] ?? null) : null),
+    });
+    const nativeCodex = fakeAdapter('codex', {
+      list: async () => [{ ref: 'ref-18', sessionId: ids.native, group: 'g-18', mtimeMs: 5, sizeBytes: 7 }],
+      scan: async () => ({ cwd: main, summary: { sessionId: ids.native, title: 'Nativa', titleSource: 'first-message', updatedAt: 5, sizeBytes: 7 }, extra: {} }),
+    });
+    let known = false;
+    const index = new VaultIndex(fakeRegistry(nativeCodex), undefined, catalog, linksOf(() => known));
+    await index.scan();
+    const rowOf = (id, agent = 'codex') => {
+      for (const project of index.getProjects()) {
+        const session = project.sessions.find((candidate) => candidate.sessionId === id && candidate.agent === agent);
+        if (session !== undefined) return { project: project.cwd, cwd: session.cwd, branch: session.worktree?.branch ?? null, exists: session.worktree?.exists ?? null, storage: session.storage };
+      }
+      return null;
+    };
+    check('18 (control) sin saber de la mudanza, la copia va a la carpeta donde nacio, sin rama',
+      same(rowOf(ids.far), { project: main, cwd: main, branch: null, exists: null, storage: 'vault' }) && index.find('codex', ids.far)?.cwd === main, show(rowOf(ids.far)));
+
+    const emitted = [];
+    index.on('projects', (projects, replace) => {
+      if (replace) emitted.push(projects);
+    });
+    known = true;
+    await index.refreshWorktrees();
+    check('18 al llegar la lista de la otra PC la barra se reemite, con la copia en su rama y dentro de su proyecto',
+      emitted.length === 1 && same(rowOf(ids.far), { project: main, cwd: branchDir, branch: 'rediseno', exists: true, storage: 'vault' }), show(rowOf(ids.far)));
+    check('18 continuarla la encuentra en la carpeta de la rama', index.find('codex', ids.far)?.cwd === branchDir && index.linkOf(branchDir)?.worktree.exists === true);
+    check('18 tambien la que paso esta PC y su CLI ya borro', rowOf(ids.near)?.branch === 'rediseno' && rowOf(ids.near).cwd === branchDir);
+    check('18 una que no se paso a ninguna rama queda donde estaba', same(rowOf(ids.plain), { project: main, cwd: main, branch: null, exists: null, storage: 'vault' }));
+    check('18 una lista que nombra una carpeta que no es una rama aparte no mueve la fila',
+      same(rowOf(ids.odd), { project: main, cwd: main, branch: null, exists: null, storage: 'vault' }) && index.find('codex', ids.odd)?.cwd === main, show(rowOf(ids.odd)));
+    check('18 si la carpeta de la rama no esta en esta PC, la fila lo dice y sigue en su proyecto',
+      same(rowOf(ids.gone), { project: main, cwd: goneDir, branch: 'se-fue', exists: false, storage: 'vault' }), show(rowOf(ids.gone)));
+    check('18 una nativa de esta PC no la mueve lo que diga otra',
+      same(rowOf(ids.native), { project: main, cwd: main, branch: null, exists: null, storage: 'native' }), show(rowOf(ids.native)));
+    check('18 una importada con el mismo id tampoco', rowOf(ids.far, 'gemini-cli')?.branch === null);
+    check('18 una copia sin carpeta que se paso a una rama toma la de la rama, y no se la presta a otra de su grupo',
+      rowOf(ids.lost)?.cwd === branchDir && rowOf(ids.lost).project === main && rowOf(ids.lostTwin)?.project === '' && rowOf(ids.lostTwin).branch === null,
+      show([rowOf(ids.lost), rowOf(ids.lostTwin)]));
+
+    // La copia de esa sesion se reescribe (siguio en la otra PC): sigue en su rama.
+    await writeCopy(copyDir, 'codex', ids.far, { cwd: main, title: 'siguio en la otra PC', updatedAt: 1_700_000_950_000 });
+    await catalog.refresh('codex', ids.far);
+    check('18 si la otra PC la sigue, la fila se actualiza en su rama',
+      await waitFor(() => emitted.length === 2) && rowOf(ids.far)?.branch === 'rediseno' && sessionIn(index.getProjects(), ids.far)?.title === 'siguio en la otra PC',
+      show({ emitted: emitted.length, row: rowOf(ids.far) }));
+    known = false;
+    await index.refreshWorktrees();
+    check('18 si la lista deja de decirlo (respaldo apagado), la copia vuelve a donde nacio', rowOf(ids.far)?.cwd === main && rowOf(ids.far).branch === null);
+    index.dispose();
+
+    // Con la lista ya leida antes del primer escaneo, sale bien de entrada.
+    const ready = new VaultIndex(fakeRegistry(nativeCodex), undefined, catalog, linksOf(() => true));
+    await ready.scan();
+    check('18 con la lista leida antes del escaneo, la primera barra ya la trae en su rama',
+      ready.getProjects().flatMap((project) => project.sessions).find((session) => session.sessionId === ids.near)?.worktree?.branch === 'rediseno');
+    ready.dispose();
+  }
+
+  // --- 18e. De punta a punta: dos PCs con el mismo respaldo, sin nada de mentira salvo el historial ---
+  {
+    const shared18 = path.join(root, 'ramas-dos-pcs');
+    const repoMain = path.join(root, 'dos-pcs', 'proyecto');
+    const repoBranch = path.join(root, 'dos-pcs', 'proyecto.worktrees', 'feat-login');
+    // Un repositorio con una rama aparte, escrito a mano: es lo que lee `readCheckout`, sin lanzar git.
+    const admin = path.join(repoMain, '.git', 'worktrees', 'feat-login');
+    await mkdir(admin, { recursive: true });
+    await mkdir(repoBranch, { recursive: true });
+    await writeFile(path.join(repoMain, '.git', 'HEAD'), 'ref: refs/heads/develop\n');
+    await writeFile(path.join(admin, 'commondir'), '../..\n');
+    await writeFile(path.join(admin, 'gitdir'), `${path.join(repoBranch, '.git')}\n`);
+    await writeFile(path.join(admin, 'HEAD'), 'ref: refs/heads/feat/login\n');
+    await writeFile(path.join(repoBranch, '.git'), `gitdir: ${admin}\n`);
+    const sessionId = '18e00001-0000-4000-8000-000000001818';
+    await writeCopy(shared18, 'codex', sessionId, { cwd: repoMain, title: 'Nacio en la principal' });
+
+    // La PC A creo la rama y paso la conversacion (su registro de verdad).
+    const storeA = new WorktreeStore(path.join(root, 'dos-pcs', 'a', 'worktrees.json'));
+    await storeA.load();
+    await storeA.add({
+      id: 'rama-a', mainRoot: repoMain, path: repoBranch, branch: 'feat/login', base: 'develop', createdBranch: true, startCommit: commit,
+      copyNotes: true, copied: [{ path: 'CLAUDE.md', hash: 'secreto' }], copiedDirs: ['docs'], createdAt: 1, removedAt: null, endCommit: null,
+      review: null, reviewSessions: ['una-revision'], notesAsked: [], movedSessions: [{ agent: 'codex', sessionId, movedAt: 5 }],
+    });
+    const makePc = async (host, worktrees) => {
+      const catalog = new VaultCatalog();
+      await catalog.load(shared18);
+      const service = new VaultService({
+        agents: serviceAgents(), index: fakeServiceIndex(), archived: noneArchived, settings: memorySettings({ enabled: true, dir: shared18, notes: true }),
+        catalog, platform: process.platform, homeDir: home, reveal: () => undefined, log: quiet, timers: fakeTimers(),
+      });
+      service.start();
+      service.attachWorktrees(worktrees, { host, configDir: path.join(root, 'dos-pcs', host) });
+      await waitFor(() => service.writer.snapshot().activity === 'idle' && service.writer.snapshot().lastPassAt !== null);
+      return { service, catalog };
+    };
+    const pcA = await makePc('LAPTOP', { list: () => publishedWorktrees(storeA.list()), onPeers: () => undefined });
+    await pcA.service.writer.pass();
+    const publishedFile = vaultPaths.worktreesCopyFile(shared18, vaultPaths.notesSourceIdFor('LAPTOP', path.join(root, 'dos-pcs', 'LAPTOP'), process.platform));
+    const publishedText = await readFile(publishedFile, 'utf8');
+    check('18 lo publicado no lleva notas, revisiones ni el id del registro',
+      !publishedText.includes('CLAUDE.md') && !publishedText.includes('secreto') && !publishedText.includes('una-revision') && !publishedText.includes('rama-a'), publishedText);
+
+    // La PC B no tiene nada en su registro: solo el respaldo y la carpeta, que llego por el sincronizador.
+    const storeB = new WorktreeStore(path.join(root, 'dos-pcs', 'b', 'worktrees.json'));
+    await storeB.load();
+    const peersB = new WorktreePeers();
+    const linksB = new WorktreeLinks(storeB, peersB);
+    const pcB = await makePc('ESCRITORIO', { list: () => publishedWorktrees(storeB.list()), onPeers: (lists) => { peersB.set(lists); } });
+    const learned = await waitFor(() => peersB.movedTo('codex', sessionId) !== null);
+    const indexB = new VaultIndex(fakeRegistry(fakeAdapter('codex')), undefined, pcB.catalog, linksB);
+    await indexB.scan();
+    const row = sessionIn(indexB.getProjects(), sessionId);
+    check('18 de punta a punta: la otra PC muestra la conversacion en su rama, dentro de su proyecto, y continuarla abre ahi',
+      learned && row?.storage === 'vault' && row.worktree?.branch === 'feat/login' && row.worktree.exists === true && row.cwd === repoBranch &&
+      indexB.getProjects().find((project) => project.sessions.includes(row) || project.sessions.some((session) => session.sessionId === sessionId))?.cwd === repoMain &&
+      indexB.find('codex', sessionId)?.cwd === repoBranch, show({ learned, row }));
+    check('18 y esa PC no publica nada: su registro esta vacio',
+      !(await fileExists(vaultPaths.worktreesCopyFile(shared18, vaultPaths.notesSourceIdFor('ESCRITORIO', path.join(root, 'dos-pcs', 'ESCRITORIO'), process.platform)))));
+    indexB.dispose();
+    pcA.service.dispose();
+    pcB.service.dispose();
+  }
 }
 
 await rm(root, { recursive: true, force: true });

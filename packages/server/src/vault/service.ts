@@ -15,7 +15,8 @@
  *
  * **Encendida, se vigila la carpeta que tiene cargada el catalogo** (§13.15,
  * `folder-watch.ts`): lo que escribe ahi la app de otra PC, por un
- * sincronizador, aparece en la barra sin ⟳.
+ * sincronizador, aparece en la barra sin ⟳. Y cada `PEERS_SCAN_MS` se miran las
+ * listas que dejan las otras PCs: sus notas (§13.16) y sus ramas aparte (§13.17).
  *
  * Tres reglas:
  *
@@ -63,6 +64,7 @@ import { HANDOFF_MAX_EVENTS } from '../handoff/transcript.js';
 import { revealPath } from '../reveal.js';
 import type { SessionIndex } from '../session-index.js';
 import type { SettingsStore } from '../settings-store.js';
+import type { PeerWorktree } from '../worktrees/peers.js';
 import type { VaultCatalog } from './catalog.js';
 import { watchVaultFolder, type VaultFolderWatchOptions } from './folder-watch.js';
 import { renderProjectIndex, renderSessionMarkdown, formatFileDay, type ProjectIndexEntry } from './markdown.js';
@@ -85,6 +87,7 @@ import {
 } from './paths.js';
 import { readWholeSession } from './read-session.js';
 import { buildHeader } from './serialize.js';
+import { listWorktreesCopies, type WorktreesCopyCache } from './worktrees-copy.js';
 import { DEFAULT_WRITE_DEPS, writeFileAtomic, type VaultWriteDeps } from './write.js';
 import {
   VaultBusyError,
@@ -97,10 +100,11 @@ import {
 /** Minimo entre dos `vault.status`. */
 export const STATUS_INTERVAL_MS = 500;
 /**
- * Hito 59: cada cuanto se mira si llegaron notas de otra PC. Es un `stat` por
- * PC: son pocas carpetas, y un watcher mas no vale lo que cuesta (§13.16).
+ * Cada cuanto se miran las listas de las otras PCs: sus notas (Hito 59) y sus
+ * ramas aparte (§13.17). Es un `stat` por lista: son pocas carpetas, y un watcher
+ * mas no vale lo que cuesta (§13.16).
  */
-export const NOTES_SCAN_MS = 30_000;
+export const PEERS_SCAN_MS = 30_000;
 
 /** Lo que el respaldo usa del almacen de notas (`notes-store.ts`). */
 export interface VaultNotesStore extends NotesCopySource {
@@ -108,6 +112,14 @@ export interface VaultNotesStore extends NotesCopySource {
   usage(): { count: number; bytes: number };
   onChange(listener: () => void): () => void;
   importNotes(incoming: readonly IncomingNote[]): Promise<NotesImportResult>;
+}
+
+/** Lo que el respaldo usa de las ramas aparte (`worktrees/`, §13.17). */
+export interface VaultWorktrees {
+  /** Las de esta PC, como se publican. */
+  list(): readonly PeerWorktree[];
+  /** Lo que dicen ahora las otras PCs, una lista por cada una. Se llama solo si cambio. */
+  onPeers(lists: readonly (readonly PeerWorktree[])[]): void;
 }
 
 /** Lo que paso al importar las notas de otra PC. */
@@ -212,8 +224,17 @@ export class VaultService {
   private notesCopies: NotesCopy[] = [];
   private notesElsewhere: VaultNotesSource[] = [];
   private readonly notesCache: NotesCopyCache = new Map();
-  private notesScanTimer: unknown = null;
+
+  /** §13.17: las ramas aparte, la carpeta de esta PC en `worktrees/` y lo ultimo que se supo de cada lado. */
+  private worktrees: { target: VaultWorktrees; sourceId: string } | null = null;
+  private worktreesSignature = '[]';
+  private peerWorktrees = '[]';
+  private readonly worktreesCache: WorktreesCopyCache = new Map();
+
+  /** La vuelta por las listas de las otras PCs, y la lectura en curso de cada una. */
+  private peersScanTimer: unknown = null;
   private notesScan: Promise<void> | null = null;
+  private worktreesScan: Promise<void> | null = null;
 
   private readonly statusListeners = new Set<(status: VaultStatus) => void>();
   private statusTimer: unknown = null;
@@ -264,7 +285,7 @@ export class VaultService {
     this.stops.push(this.writer.onChange(() => this.scheduleStatus()));
     this.stops.push(catalog.onChange(() => this.scheduleStatus()));
     this.syncFolderWatch();
-    this.syncNotesScan();
+    this.syncPeersScan();
 
     // Si el indice ya estaba listo (un servicio que arranca tarde), cuenta como la primera vez.
     if (index.getStatus().state === 'ready') this.onIndexStatus(index.getStatus());
@@ -282,8 +303,36 @@ export class VaultService {
     this.notes = { store, sourceId };
     this.writer.attachNotes({ source: store, sourceId, host });
     this.stops.push(store.onChange(() => this.onNotesChanged()));
-    this.syncNotesScan();
+    this.syncPeersScan(true);
     this.scheduleStatus();
+  }
+
+  /**
+   * §13.17: engancha las ramas aparte. Desde aca la pasada publica las de esta
+   * PC y se leen las de las otras. La carpeta de esta PC es la misma que en
+   * `notes/`: el nombre del equipo con la carpeta de configuracion.
+   */
+  attachWorktrees(target: VaultWorktrees, identity: { host?: string; configDir?: string } = {}): void {
+    if (this.worktrees !== null || this.disposed) return;
+    const host = identity.host ?? hostname();
+    const sourceId = notesSourceIdFor(host, identity.configDir ?? appConfigDir(), this.options.platform);
+    this.worktrees = { target, sourceId };
+    this.worktreesSignature = JSON.stringify(target.list());
+    this.writer.attachWorktrees({ list: () => target.list(), sourceId, host });
+    this.syncPeersScan(true);
+  }
+
+  /**
+   * Cambio algo de las ramas de esta PC. Si cambia lo que se publica, se pide
+   * una pasada; si no (una revision, un commit, la lista de otra PC), nada.
+   */
+  worktreesChanged(): void {
+    if (this.worktrees === null || this.disposed) return;
+    const signature = JSON.stringify(this.worktrees.target.list());
+    if (signature === this.worktreesSignature) return;
+    this.worktreesSignature = signature;
+    this.writer.markWorktreesDirty();
+    this.writer.requestPass();
   }
 
   /** La casilla "Incluir las notas". Desmarcarla no borra lo copiado (§13.12). */
@@ -306,7 +355,7 @@ export class VaultService {
     if (notes === null || !this.options.settings.get().vault.enabled) {
       throw new VaultError(serverText('vaultNotesSourceGone'));
     }
-    await this.scanNotesNow();
+    await this.scanPeersNow();
     const copy = this.notesCopies.find((candidate) => candidate.sourceId === sourceId);
     if (copy === undefined) throw new VaultError(serverText('vaultNotesSourceGone'));
     const { incoming, incomplete } = await readIncomingNotes(this.activeDir(), copy, notes.store.knownIds());
@@ -320,7 +369,7 @@ export class VaultService {
   dispose(): void {
     this.disposed = true;
     this.syncFolderWatch();
-    this.syncNotesScan();
+    this.syncPeersScan();
     for (const stop of this.stops.splice(0)) stop();
     if (this.statusTimer !== null) this.timers.clear(this.statusTimer);
     this.statusTimer = null;
@@ -393,7 +442,7 @@ export class VaultService {
     this.nativeSignature = null;
     this.scheduleStatus();
     this.syncFolderWatch();
-    this.syncNotesScan();
+    this.syncPeersScan();
     if (!enabled) return;
 
     if (this.options.index.getStatus().state === 'ready') {
@@ -453,9 +502,11 @@ export class VaultService {
       this.scheduleStatus();
       // La carpeta nueva, si la mudanza salio; si fallo, se sigue vigilando la de antes.
       this.syncFolderWatch();
-      // Hito 59: las notas de otras PCs, las de la carpeta que quedo.
+      // Las listas de otras PCs, las de la carpeta que quedo; y la de esta, se compara con la que haya ahi.
       this.notesCache.clear();
-      this.syncNotesScan(true);
+      this.worktreesCache.clear();
+      this.writer.markWorktreesDirty();
+      this.syncPeersScan(true);
     }
     /*
       Una carpeta que ya tiene un respaldo, escrito por una pasada (la de otra
@@ -480,7 +531,7 @@ export class VaultService {
   async reload(): Promise<void> {
     if (this.writer.snapshot().activity === 'moving') return;
     await this.options.catalog.load(this.dir());
-    await this.scanNotesNow();
+    await this.scanPeersNow();
   }
 
   /**
@@ -710,55 +761,90 @@ export class VaultService {
   }
 
   /**
-   * Mira las listas de las otras PCs ahora y cada `NOTES_SCAN_MS` mientras la
-   * copia esta encendida y hay notas enganchadas; con la copia apagada, nada
-   * (regla de oro del servicio). `now` fuerza una vuelta enseguida.
+   * Mira las listas de las otras PCs ahora y cada `PEERS_SCAN_MS` mientras la
+   * copia esta encendida y hay notas o ramas enganchadas; con la copia apagada,
+   * nada (regla de oro del servicio). `now` fuerza una vuelta enseguida.
    */
-  private syncNotesScan(now = false): void {
-    const on = this.started && !this.disposed && this.notes !== null && this.options.settings.get().vault.enabled;
+  private syncPeersScan(now = false): void {
+    const attached = this.notes !== null || this.worktrees !== null;
+    const on = this.started && !this.disposed && attached && this.options.settings.get().vault.enabled;
     if (!on) {
-      if (this.notesScanTimer !== null) this.timers.clear(this.notesScanTimer);
-      this.notesScanTimer = null;
+      if (this.peersScanTimer !== null) this.timers.clear(this.peersScanTimer);
+      this.peersScanTimer = null;
       if (this.notesCopies.length > 0 || this.notesElsewhere.length > 0) {
         this.notesCopies = [];
         this.notesElsewhere = [];
         this.scheduleStatus();
       }
+      // Al cerrar no hay a quien avisarle.
+      if (!this.disposed) this.setPeerWorktrees([]);
       return;
     }
-    if (this.notesScanTimer !== null && !now) return;
-    if (this.notesScanTimer !== null) this.timers.clear(this.notesScanTimer);
-    this.notesScanTimer = null;
-    void this.scanNotesNow().finally(() => {
-      if (this.disposed || this.notesScanTimer !== null) return;
+    if (this.peersScanTimer !== null && !now) return;
+    if (this.peersScanTimer !== null) this.timers.clear(this.peersScanTimer);
+    this.peersScanTimer = null;
+    void this.scanPeersNow().finally(() => {
+      if (this.disposed || this.peersScanTimer !== null) return;
       if (!this.options.settings.get().vault.enabled) return;
-      this.notesScanTimer = this.timers.set(() => {
-        this.notesScanTimer = null;
-        this.syncNotesScan(true);
-      }, NOTES_SCAN_MS);
+      this.peersScanTimer = this.timers.set(() => {
+        this.peersScanTimer = null;
+        this.syncPeersScan(true);
+      }, PEERS_SCAN_MS);
     });
   }
 
-  /** Una vuelta por las listas de las otras PCs. Dos pedidos a la vez comparten la misma vuelta. */
-  private scanNotesNow(): Promise<void> {
-    if (this.notesScan !== null) return this.notesScan;
-    const notes = this.notes;
-    if (notes === null || !this.options.settings.get().vault.enabled || this.writer.snapshot().activity === 'moving') {
-      return Promise.resolve();
+  /**
+   * Una vuelta por las listas de las otras PCs. Dos pedidos a la vez comparten la
+   * lectura en curso, cada lista por su lado: la que se engancha con la otra
+   * leyendose no espera a la vuelta siguiente.
+   */
+  private async scanPeersNow(): Promise<void> {
+    if (!this.options.settings.get().vault.enabled || this.writer.snapshot().activity === 'moving') return;
+    const { notes, worktrees } = this;
+    const scans: Promise<void>[] = [];
+    if (notes !== null) {
+      this.notesScan ??= this.scanNotes(notes.sourceId).finally(() => {
+        this.notesScan = null;
+      });
+      scans.push(this.notesScan);
     }
-    this.notesScan = (async () => {
-      try {
-        this.notesCopies = await listNotesCopies(this.activeDir(), notes.sourceId, this.notesCache);
-      } catch (error) {
-        this.log.warn("[vault] couldn't read the notes of other PCs:", error);
-      }
-      const before = JSON.stringify(this.notesElsewhere);
-      this.recountNotes();
-      if (JSON.stringify(this.notesElsewhere) !== before) this.scheduleStatus();
-    })().finally(() => {
-      this.notesScan = null;
-    });
-    return this.notesScan;
+    if (worktrees !== null) {
+      this.worktreesScan ??= this.scanWorktrees(worktrees.sourceId).finally(() => {
+        this.worktreesScan = null;
+      });
+      scans.push(this.worktreesScan);
+    }
+    await Promise.all(scans);
+  }
+
+  private async scanNotes(sourceId: string): Promise<void> {
+    try {
+      this.notesCopies = await listNotesCopies(this.activeDir(), sourceId, this.notesCache);
+    } catch (error) {
+      this.log.warn("[vault] couldn't read the notes of other PCs:", error);
+    }
+    const before = JSON.stringify(this.notesElsewhere);
+    this.recountNotes();
+    if (JSON.stringify(this.notesElsewhere) !== before) this.scheduleStatus();
+  }
+
+  private async scanWorktrees(sourceId: string): Promise<void> {
+    try {
+      const copies = await listWorktreesCopies(this.activeDir(), sourceId, this.options.platform, this.worktreesCache);
+      // Apagada mientras se leia: ya se olvido lo de las otras PCs, y no vuelve.
+      if (this.disposed || !this.options.settings.get().vault.enabled) return;
+      this.setPeerWorktrees(copies.map((copy) => copy.worktrees));
+    } catch (error) {
+      this.log.warn("[vault] couldn't read the separate branches of other PCs:", error);
+    }
+  }
+
+  /** Lo que dicen las otras PCs de sus ramas: se avisa solo si cambio. */
+  private setPeerWorktrees(lists: PeerWorktree[][]): void {
+    const text = JSON.stringify(lists);
+    if (this.worktrees === null || text === this.peerWorktrees) return;
+    this.peerWorktrees = text;
+    this.worktrees.target.onPeers(lists);
   }
 
   private refuseWhileMoving(): void {

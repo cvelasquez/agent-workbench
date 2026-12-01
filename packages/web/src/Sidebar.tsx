@@ -85,6 +85,7 @@ import {
   vaultName,
   type ExportButtonState,
 } from './vault-ui.js';
+import type { NewSessionChoice } from './worktree-ui.js';
 
 /** Cuanto dura el tilde de "exportado". Como el de copiar una ruta. */
 const EXPORTED_ACK_MS = 1_000;
@@ -101,7 +102,13 @@ interface SidebarProps {
    * segunda pestana.
    */
   openBlocked: (cwd: string) => boolean;
-  /** Sin `agent` decide el servidor: con una sola CLI es lo de siempre. */
+  /**
+   * 30-11-2026 (§6.38): en que carpetas ofrece abrir el `+` de cada proyecto con
+   * ramas aparte de la app, por su `key`, con la principal primero
+   * (`projectSessionTargets`). Un proyecto que no esta abre directo, como siempre.
+   */
+  newSessionTargets: ReadonlyMap<string, readonly NewSessionChoice[]>;
+  /** Sin `agent` decide el servidor: con una sola CLI es lo de siempre. `cwd`, la del proyecto o la de una de sus ramas. */
   onOpenProject: (cwd: string, agent?: AgentId) => void;
   /** Las CLIs anunciadas: el menu del `+` y las insignias de las filas. */
   agents: readonly AgentInfo[];
@@ -482,6 +489,7 @@ export function Sidebar({
   disabled,
   openSessionIds,
   openBlocked,
+  newSessionTargets,
   onOpenProject,
   agents,
   offerAgentChoice,
@@ -967,8 +975,9 @@ export function Sidebar({
         {!showingSearch && visibleProjects.map((project) => {
           const isOpen = expanded.has(project.key) || filtering;
           const canOpen = !disabled && project.cwdExists;
-          // Una pestana pedida en esta carpeta y todavia sin confirmar.
-          const opening = openBlocked(project.cwd);
+          const targets = newSessionTargets.get(project.key) ?? null;
+          // Una pestana pedida en esta carpeta y todavia sin confirmar. Con ramas para elegir, en todas.
+          const opening = targets === null ? openBlocked(project.cwd) : targets.every((target) => target.blocked);
 
           return (
             <div className="project" key={project.key}>
@@ -1069,7 +1078,8 @@ export function Sidebar({
                   offerAgentChoice={offerAgentChoice}
                   agents={agents}
                   agent={offerAgentChoice ? agentForProject(project) : null}
-                  onOpen={(agent) => onOpenProject(project.cwd, agent)}
+                  targets={targets}
+                  onOpen={(agent, cwd) => onOpenProject(cwd ?? project.cwd, agent)}
                 />
               </div>
 

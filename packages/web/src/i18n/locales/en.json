@@ -1005,6 +1005,7 @@
   "server.vaultTargetCliFolder": "That folder belongs to a CLI: the backup isn't kept there.",
   "server.vaultTargetInsideCurrent": "The new folder can't be inside the current backup.",
   "server.vaultTargetNotAbsolute": "The backup folder has to be an absolute path.",
+  "server.vaultWorktreesFailed": "separate branches: {{detail}}",
   "server.waitingSubmit": "{{label}} is waiting for an answer: answer it before sending another message.",
   "server.worktreeBaseAdvanced": "{{base}} moved ahead: the branch has to catch up first. Nothing was merged.",
   "server.worktreeBaseMissing": "The branch {{base}} doesn't exist in this repository.",

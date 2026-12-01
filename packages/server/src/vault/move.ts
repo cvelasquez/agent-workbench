@@ -13,8 +13,9 @@
  * propio: `copyFile` con `COPYFILE_EXCL` —un archivo que ya esta en el destino
  * no se toca, sea igual o distinto— y `mkdir` recursivo.
  *
- * Se mudan `vault.json`, `sessions/` y `memory/`. `export/` no: son archivos
- * derivados que se vuelven a generar desde la copia.
+ * Se mudan `vault.json`, `sessions/`, `memory/` y `worktrees/` (las ramas de cada
+ * PC, §13.17: la de la otra no se vuelve a escribir desde aca). `export/` no: son
+ * archivos derivados que se vuelven a generar desde la copia.
  */
 
 import { constants } from 'node:fs';
@@ -26,7 +27,7 @@ import { isAbsoluteDir } from '../settings-store.js';
 import { temporaryPathFor } from './write.js';
 
 /** Lo que se muda, en este orden. */
-export const MOVED_ENTRIES = ['vault.json', 'sessions', 'memory'] as const;
+export const MOVED_ENTRIES = ['vault.json', 'sessions', 'memory', 'worktrees'] as const;
 
 /** Un temporal de la copia (`temporaryPathFor`): quedo de una escritura a medias y no se muda. */
 const OWN_TEMP_FILE = /\.\d+\.[0-9a-f]{12}\.tmp$/;
