@@ -3,6 +3,54 @@
 All notable changes to Agent Workbench. Versions follow
 [semantic versioning](https://semver.org).
 
+## 1.2.1 - 2026-12-02
+
+### Changed
+
+- **A note stays the same on both PCs.** A note imported from another PC is now
+  the same note on both: what you change on one reaches the other when you open
+  it, with **Undo** next to it. If both changed, the two versions are merged
+  line by line, or kept as two notes if they clash. Closing a note on one PC
+  doesn't close it on the other, which tells you and lets you choose. Notes
+  reach the backup five seconds after you stop typing, instead of a minute.
+- **Separate branches travel with the backup.** On your other PC, a
+  conversation you moved to a separate branch shows up on it, **↪** continues
+  it there, and the `+` offers that branch if its folder is there too. Merging
+  and removing a branch still happen on the PC that created it.
+- **The project's `+` in the sidebar asks which branch**, like the one in the
+  tab bar. Projects without separate branches open right away, as before.
+- **A conversation in a separate branch knows where the main folder is.** A new
+  conversation in a branch, one moved to it or one continued there with **↪**
+  starts with a line in the message box, not yet sent, that tells the agent
+  where the main folder is: files git ignores, like an `.env`, stay there. You
+  write your request below it.
+- **Closing a tab goes back to the last one you were in**, instead of the
+  first. Closing several walks back, and **Shift+Tab** follows the same
+  history, also right after closing a tab or reloading. The consoles at the
+  bottom do the same, each project with its own.
+- **Compact takes the place of the Context label**, so nothing moves: hovering
+  or focusing the meter shows it, and from 70% the two take turns every five
+  seconds while the conversation can be compacted.
+- **Closing the app copies what was waiting** to the backup: the notes, the
+  list of branches and the last of each conversation, with a time limit. This
+  works with Ctrl+C and, on Windows, the window's close button.
+
+### Fixed
+
+- The conversation bar no longer paints over the right column: when it doesn't
+  fit, it drops pieces in order, at any width and in any language. On phones,
+  the second plan window wraps to its own line instead of running off the
+  screen.
+- Holding the microphone with Claude Code's dictation off no longer types
+  spaces into the CLI's box and ends in "No speech was detected": the app takes
+  them out, says the dictation is off and offers **Turn on**. Canceling before
+  the CLI starts recording no longer interrupts the agent.
+- Changing the backup folder no longer leaves the notes behind.
+- A `.worktreeinclude` too large to copy no longer keeps `CLAUDE.md` out of a
+  new branch.
+- From source, `pnpm start` closes in order on Ctrl+C: before, it was often
+  killed before saving, and left the OpenCode server running.
+
 ## 1.2.0 - 2026-11-30
 
 ### Added
