@@ -461,11 +461,13 @@ clock and fake tabs, two instances that never send one twice, and, for the CLIs
 that don't say when they're ready, their measured ready screens and the check
 that the message showed up in the conversation), relocating a project, the CLIs'
 own voice (against measured screens), the narrator, the notes in the backup (a
-tampered copy, a file that hasn't arrived yet), each PC's list of separate
-branches (a tampered one, a folder that isn't a worktree, two PCs end to end),
-the effort a CLI is launched with (no level that isn't its own reaches the
-command line), and the nine locale files. The Android app has its own tests, on
-the JVM (section 7).
+tampered copy, a file that hasn't arrived yet, a note both PCs changed, which is
+merged or kept as two without losing a line, also over random sequences), each
+PC's list of separate branches (a tampered one, a folder that isn't a worktree,
+two PCs end to end), the effort a CLI is launched with (no level that isn't its
+own reaches the command line), which tab or console you go back to when you
+close one, and the nine locale files. The Android app has its own tests, on the
+JVM (section 7).
 
 Two rules for writing one:
 
