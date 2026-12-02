@@ -22,7 +22,8 @@
  *    tiene, sin carpeta, ilegible o importada sin copia; destino que no esta,
  *    la misma CLI, un fallo al abrir o al guardar. `SessionIndex.find` con una
  *    sesion nativa real y una fila de la copia, y el seguidor real de Claude Code.
- *    `resolveLaunchPlan` (M1a).
+ *    `resolveLaunchPlan` (M1a). H6b: en la carpeta de una rama de la app, el
+ *    texto de la rama delante del mensaje (02-12-2026, §6.38).
  *  - H7: todas las CLIs dejan la continuacion editable, con o sin senal de lista.
  *  - H8: `deliverWhenReady` (M3): sin sesion en el plazo, sin "lista", sin senal
  *    de "lista", imagenes que la CLI no recibe: cero escrituras. Con Claude
@@ -481,7 +482,7 @@ function fakeRegistry({ fail = null } = {}) {
 const pasteRoot = path.join(root, 'pegados');
 
 /** Deps de `continueSession` con todo falso salvo lo que se pise. */
-function continueDeps({ sessions = [summaryOf('opencode', 'ses_origen')], history = fakeHistory(events), archive = null, registry = fakeRegistry(), pasteStore = new PasteStore(pasteRoot), targets, maxEvents, linkOf, relocationOf } = {}) {
+function continueDeps({ sessions = [summaryOf('opencode', 'ses_origen')], history = fakeHistory(events), archive = null, registry = fakeRegistry(), pasteStore = new PasteStore(pasteRoot), targets, maxEvents, linkOf, relocationOf, branchText } = {}) {
   const closed = [];
   const agents = new Map([
     ['claude-code', registered('claude-code', 'Claude Code', CLAUDE_CODE_CAPABILITIES, CLAUDE_CODE_INPUT, fakeHistory([]))],
@@ -504,6 +505,7 @@ function continueDeps({ sessions = [summaryOf('opencode', 'ses_origen')], histor
       pasteStore,
       archive,
       ...(maxEvents !== undefined ? { maxEvents } : {}),
+      ...(branchText !== undefined ? { branchText } : {}),
     },
   };
 }
@@ -765,6 +767,86 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
   const noFolderOutcome = await continueSession(noFolder.deps, request());
   check('H6r.7 una sesion que no dice su carpeta se rechaza antes de abrir nada',
     noFolderOutcome.ok === false && es(noFolderOutcome.text).includes('no dice en qué carpeta') && noFolder.registry.opened.length === 0);
+}
+
+// ---------------------------------------------------------------------------
+// H6b (02-12-2026). En la carpeta de una rama de la app, el mensaje empieza con
+// el texto de la rama, como una conversacion nueva con el `+` (§6.38): la sesion
+// que continua es nueva y no sabe donde esta lo que git ignora
+// ---------------------------------------------------------------------------
+
+{
+  const { branchFolderPrompt } = await import('../src/worktrees/review.ts');
+  const MAIN_CWD = path.join(root, 'principal');
+  const BRANCH_TEXT = branchFolderPrompt('feat/x', MAIN_CWD);
+  const branchLink = (exists) => (cwd) => (cwd === HANDOFF_CWD ? { mainCwd: MAIN_CWD, worktree: { branch: 'feat/x', exists, reopenable: false } } : null);
+  // Como `WorktreeService.newSessionText`: el texto solo para la carpeta de la rama, y anota por cual le preguntaron.
+  const branchTextSpy = () => {
+    const asked = [];
+    return { asked, branchText: async (cwd) => { asked.push(cwd); return cwd === HANDOFF_CWD ? BRANCH_TEXT : null; } };
+  };
+  /** El mensaje sin la ruta del transcript, que cambia de una continuacion a otra. */
+  const withoutPath = (message) => {
+    const file = pathInMessage(message);
+    return file === null ? message : message.replace(file, '<transcript>');
+  };
+  const plain = await continueSession(continueDeps({ linkOf: branchLink(true) }).deps, request());
+  check('H6b el fixture: sin branchText el mensaje es el de siempre, nombra el transcript y no dice nada de la rama',
+    plain.ok && pathInMessage(plain.message) !== null && !plain.message.includes('separate checkout'), show(plain));
+
+  const spy = branchTextSpy();
+  const inBranch = continueDeps({ linkOf: branchLink(true), branchText: spy.branchText });
+  const outcome = await continueSession(inBranch.deps, request());
+  check('H6b.1 en la carpeta de una rama de la app: el texto de la rama primero, y despues el mensaje de siempre',
+    outcome.ok && plain.ok && outcome.message.startsWith(BRANCH_TEXT) &&
+    withoutPath(outcome.message.slice(BRANCH_TEXT.length)) === withoutPath(plain.message), show(outcome.ok ? outcome.message : outcome));
+  check('H6b.1 se pregunta por la carpeta donde se abrio la pestana, una vez',
+    spy.asked.length === 1 && spy.asked[0] === inBranch.registry.opened[0]?.cwd && spy.asked[0] === HANDOFF_CWD, show(spy.asked));
+
+  // El caso del 02-12-2026: una conversacion que solo esta en el respaldo, pasada a una rama en otra PC.
+  const copySpy = branchTextSpy();
+  const copy = continueDeps({ sessions: [summaryOf('opencode', 'ses_origen', { storage: 'vault' })], linkOf: branchLink(true), branchText: copySpy.branchText });
+  const copyOutcome = await continueSession(copy.deps, request());
+  const copySame = await continueSession(continueDeps({
+    sessions: [summaryOf('opencode', 'ses_origen', { storage: 'vault' })], linkOf: branchLink(true), branchText: branchTextSpy().branchText,
+  }).deps, request({ target: 'opencode' }));
+  check('H6b.2 una fila del respaldo en una rama tambien, con otra CLI y con la suya',
+    copyOutcome.ok && copyOutcome.message.startsWith(BRANCH_TEXT) && copySame.ok && copySame.message.startsWith(BRANCH_TEXT),
+    show(copyOutcome.ok ? copyOutcome.message : copyOutcome));
+
+  // Una rama quitada se sigue en la principal: ahi no va, aunque la sesion haya corrido en la rama.
+  const goneSpy = branchTextSpy();
+  const gone = continueDeps({ linkOf: branchLink(false), branchText: goneSpy.branchText });
+  const goneOutcome = await continueSession(gone.deps, request());
+  check('H6b.3 la de una rama quitada abre en la principal y va sin el texto: cuenta la carpeta donde abre, no la del historial',
+    goneOutcome.ok && gone.registry.opened[0]?.cwd === MAIN_CWD && !goneOutcome.message.includes('separate checkout') &&
+    goneSpy.asked.length === 1 && goneSpy.asked[0] === MAIN_CWD, show(goneSpy.asked));
+
+  const mainSpy = branchTextSpy();
+  const inMain = continueDeps({ sessions: [summaryOf('opencode', 'ses_origen', { cwd: MAIN_CWD })], branchText: mainSpy.branchText });
+  const mainOutcome = await continueSession(inMain.deps, request());
+  check('H6b.4 en una carpeta que no es una rama de la app, el mensaje de siempre',
+    mainOutcome.ok && withoutPath(mainOutcome.message) === withoutPath(plain.message) && mainSpy.asked[0] === MAIN_CWD,
+    show(mainOutcome.ok ? mainOutcome.message : mainOutcome));
+
+  // Si no se puede saber, se continua igual: el texto ayuda, pero no es motivo para dejar la pestana sin mensaje.
+  const unreadable = [
+    ['una promesa rechazada', async () => { throw new Error('.git ilegible'); }],
+    ['un throw sincronico', () => { throw new Error('.git ilegible'); }],
+  ];
+  for (const [label, branchText] of unreadable) {
+    const broken = continueDeps({ linkOf: branchLink(true), branchText });
+    // Si continueSession lanza, el caso falla y el chequeo sigue con los demas.
+    const brokenOutcome = await continueSession(broken.deps, request()).catch((error) => ({ ok: false, thrown: String(error) }));
+    check(`H6b.5 con ${label} al leer la rama, se continua con el mensaje de siempre y la pestana no se cierra`,
+      brokenOutcome.ok && withoutPath(brokenOutcome.message) === withoutPath(plain.message) && broken.closed.length === 0,
+      show(brokenOutcome.ok ? brokenOutcome.message : brokenOutcome));
+  }
+
+  // El cableado: el socket le pasa a la continuacion lo mismo que usa para el `+`.
+  const socketSource = await readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  check('H6b.6 terminal-socket le da a continueSession el texto de WorktreeService.newSessionText',
+    /const continueDeps: ContinueDeps = \{[\s\S]{0,1500}?branchText: \(cwd\) => worktrees\.newSessionText\(cwd\)/.test(socketSource));
 }
 
 // H6 con piezas reales: el indice encuentra la fila, y el seguidor de Claude Code la lee.

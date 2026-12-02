@@ -109,6 +109,13 @@ export interface ContinueDeps {
   archive: ArchiveReader | null;
   /** Tope de eventos que se leen de la sesion de origen. Por omision, `HANDOFF_MAX_EVENTS`. */
   maxEvents?: number;
+  /**
+   * Lo que queda en el cuadro de una conversacion nueva en la carpeta de una
+   * rama aparte de la app (§6.38): de que rama es y donde esta la principal,
+   * que tiene lo que git ignora. null en cualquier otra carpeta. Ausente, el
+   * mensaje de siempre.
+   */
+  branchText?(cwd: string): Promise<string | null>;
 }
 
 export type ContinueOutcome =
@@ -282,19 +289,23 @@ export async function continueSession(
     return failed(serverText('continueTranscriptFailed'), messageOf(error));
   }
 
-  // 7. El mensaje, nombrando el archivo como lo lee esa CLI (D18).
+  // 7. El mensaje, nombrando el archivo como lo lee esa CLI (D18). En la carpeta
+  // de una rama de la app empieza con el texto de la rama, como una conversacion
+  // nueva con el `+` (02-12-2026, §6.38): la sesion que continua tampoco sabe
+  // donde esta lo que git ignora, y el transcript puede no decirlo.
   const message = buildContinuationMessage({
     sourceLabel,
     includedTurns: plan.includedTurns,
     reference: transcriptReferenceFor(saved.path, target.adapter.input.transcriptReference),
     lastRequest: plan.lastRequest,
   });
+  const branch = await branchTextOf(deps, descriptor.cwd);
 
   // 8. Como llega. La entrega en si es del socket.
   return {
     ok: true,
     descriptor,
-    message,
+    message: branch === null ? message : `${branch}${message}`,
     continued: {
       terminalId: descriptor.terminalId,
       source: { agent: request.agent, sessionId: summary.sessionId, title: summary.title },
@@ -304,6 +315,19 @@ export async function continueSession(
       delivery: 'prefilled',
     },
   };
+}
+
+/**
+ * El texto de la rama de la carpeta donde se abrio la pestana, o null. Si no
+ * se puede saber, null: no es motivo para dejar la pestana sin su mensaje.
+ */
+async function branchTextOf(deps: ContinueDeps, cwd: string): Promise<string | null> {
+  if (deps.branchText === undefined) return null;
+  try {
+    return await deps.branchText(cwd);
+  } catch {
+    return null;
+  }
 }
 
 /** La copia si la tiene y sirve; si no, el seguidor de la CLI de origen. null si ninguno la encuentra. */

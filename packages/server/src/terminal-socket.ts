@@ -1304,6 +1304,9 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     // La copia propia, si tiene la sesion y sirve (D15). Con la copia apagada y
     // vacia no encuentra nada y lee el seguidor de la CLI.
     archive: { events: (agent, sessionId) => vault.handoffEvents(agent, sessionId) },
+    // En la carpeta de una rama de la app, el mensaje empieza con lo mismo que
+    // una conversacion nueva con el `+`: donde esta la principal (§6.38).
+    branchText: (cwd) => worktrees.newSessionText(cwd),
   };
 
   /** El archivo se reemplazo: hay que rehacer la vista, no agregarle nada. */
