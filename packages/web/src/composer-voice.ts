@@ -41,6 +41,50 @@ export function dictationInsertion(value: string, start: number, end: number, te
   return `${spaceBefore ? ' ' : ''}${text}${spaceAfter ? ' ' : ''}`;
 }
 
+/** En que anda la voz de la pestana que se muestra. */
+export type VoicePhase = 'idle' | 'listening' | 'transcribing';
+
+/**
+ * Si lo que la CLI lleva transcrito (`agent.voice.partial`, 03-12-2026) se
+ * muestra en el cuadro: solo el de un dictado abierto en la pestana que se ve.
+ * Uno que llega tarde, con el dictado ya cancelado o entregado, pintaria en gris
+ * un texto que no va a llegar nunca.
+ */
+export function acceptsPartial(
+  voice: { phase: VoicePhase; mode: NativeVoiceMode | null; terminalId: string | null },
+  message: { terminalId: string; mode: NativeVoiceMode },
+): boolean {
+  return (
+    message.mode === 'dictation' &&
+    voice.mode === 'dictation' &&
+    voice.phase !== 'idle' &&
+    voice.terminalId !== null &&
+    message.terminalId === voice.terminalId
+  );
+}
+
+/** El cuadro mientras se dicta, en tres pedazos: lo de antes del cursor, lo dictado y lo de despues. */
+export interface DictationPreview {
+  before: string;
+  /** Lo dictado hasta ahora, con los espacios que lo separan de lo demas. Va en gris. */
+  partial: string;
+  after: string;
+}
+
+/**
+ * Lo que se pinta en el cuadro mientras se dicta: lo dictado hasta ahora en el
+ * lugar exacto donde va a quedar el texto final, con la misma separacion
+ * (`dictationInsertion`). Asi, cuando llega el final, nada se mueve de lugar.
+ * null sin nada que mostrar todavia.
+ */
+export function dictationPreview(value: string, start: number, end: number, partial: string): DictationPreview | null {
+  const text = partial.trim();
+  if (text.length === 0) return null;
+  const from = Math.max(0, Math.min(start, end, value.length));
+  const to = Math.max(from, Math.min(Math.max(start, end), value.length));
+  return { before: value.slice(0, from), partial: dictationInsertion(value, from, to, text), after: value.slice(to) };
+}
+
 /** El cuadro justo antes del primer espacio de una pulsacion larga. */
 export interface SpaceSnapshot {
   value: string;

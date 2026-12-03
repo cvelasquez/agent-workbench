@@ -9,7 +9,9 @@
  *  - **Dictado** (Claude Code, Antigravity): se mantiene el boton (o Espacio) y,
  *    al soltar, el servidor espera a que la CLI termine de transcribir, saca el
  *    texto de su caja y lo manda en un `agent.voice.text`. Mientras tanto el
- *    boton queda ocupado y Enviar apagado.
+ *    boton queda ocupado y Enviar apagado. Con una CLI que va escribiendo lo que
+ *    oye (Claude Code), el servidor lo cuenta mientras la tecla sigue abajo
+ *    (`agent.voice.partial`, 03-12-2026) y el cuadro lo pinta en gris: `partial`.
  *  - **En vivo** (Codex, Antigravity): un clic arranca y otro detiene.
  *
  * Sacado de `Composer.tsx` porque el gesto de mantener Espacio se engancha a las
@@ -20,15 +22,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeVoiceCapability, NativeVoiceMode, TerminalId } from '@agent-workbench/shared';
 import {
   SpaceHoldGesture,
+  acceptsPartial,
   isHoldControl,
   spaceHoldMode,
   voiceNoticeMs,
   type SpaceSnapshot,
   type VoiceNotice,
+  type VoicePhase,
 } from './composer-voice.js';
 import type { AgentConnection } from './connection.js';
 
-export type VoicePhase = 'idle' | 'listening' | 'transcribing';
+export type { VoicePhase };
 
 /** Si el servidor nunca contesta (un corte de red), el boton no queda ocupado para siempre. */
 const TRANSCRIBING_FAILSAFE_MS = 30_000;
@@ -96,6 +100,12 @@ export interface ComposerVoice {
   available: boolean;
   /** Un dictado en curso (grabando o transcribiendo): lo escrito todavia no esta completo. */
   dictating: boolean;
+  /**
+   * Lo que la CLI lleva transcrito del dictado en curso, para pintarlo en el
+   * cuadro. null sin dictado, o sin nada todavia. Al soltar queda lo ultimo,
+   * hasta que llega el texto final (que puede decir otra cosa) o se cancela.
+   */
+  partial: string | null;
   notice: VoiceNotice | null;
   dismissNotice: () => void;
   /** El boton del aviso de dictado apagado. */
@@ -112,11 +122,14 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
   const { connection, terminalId, disabled, nativeVoice, blocked, onDictated, onHeldSpace, onTurnOn } = options;
   const [state, setStateValue] = useState<VoiceState>(IDLE);
   const [notice, setNotice] = useState<VoiceNotice | null>(null);
+  const [partial, setPartial] = useState<string | null>(null);
   const session = useRef<VoiceSession | null>(null);
   const stateRef = useRef<VoiceState>(IDLE);
   const setState = useCallback((next: VoiceState) => {
     stateRef.current = next;
     setStateValue(next);
+    // Lo dictado a medias es de un dictado abierto: sin ninguno (entregado, cancelado, cortado), se va.
+    if (next.phase === 'idle') setPartial(null);
   }, []);
 
   const modes = useMemo(() => nativeVoice?.modes ?? [], [nativeVoice]);
@@ -153,6 +166,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
       if (!connection.send({ type: 'agent.voice', terminalId: id, mode: wanted, action: 'start' })) return false;
       session.current = { terminalId: id, mode: wanted, hold: isHoldControl(option.control), bySpace };
       setNotice(null);
+      setPartial(null);
       setState({ phase: 'listening', mode: wanted });
       return true;
     },
@@ -241,6 +255,11 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
         const current = session.current;
         if (current !== null && current.mode === message.mode) session.current = null;
         setState(message.transcribing === true ? { phase: 'transcribing', mode: message.mode } : IDLE);
+        return;
+      }
+      if (message.type === 'agent.voice.partial') {
+        const voice = { ...stateRef.current, terminalId: latest.current.terminalId };
+        if (acceptsPartial(voice, message)) setPartial(message.text.trim().length > 0 ? message.text : null);
         return;
       }
       if (message.type === 'agent.voice.text') {
@@ -369,6 +388,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
     controls,
     available,
     dictating: state.mode === 'dictation' && state.phase !== 'idle',
+    partial: state.mode === 'dictation' && state.phase !== 'idle' ? partial : null,
     notice,
     dismissNotice: () => setNotice(null),
     turnOn,

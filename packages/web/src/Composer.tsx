@@ -27,13 +27,14 @@
  * coincida con la pantalla es lo unico que lo hace predecible.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { CODEX_QUEUE_MAX_TEXT_LENGTH, type NativeVoiceCapability, type TerminalActivity, type TerminalId } from '@agent-workbench/shared';
 import { mergePrefill, type VoiceSetupCommands } from './agent-ui.js';
 import {
   actionSlots,
   composerButtons,
   dictationInsertion,
+  dictationPreview,
   typedSpaceRange,
   type SpaceSnapshot,
 } from './composer-voice.js';
@@ -278,6 +279,9 @@ export function Composer({
   const codexQueueRequests = useRef(new Map<string, TerminalId>());
   const attachments = useComposerAttachments(imagesAllowed);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // El dictado en curso, pintado encima del cuadro (03-12-2026, §5.3.3): la capa y, dentro, lo dictado.
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const previewPartialRef = useRef<HTMLSpanElement | null>(null);
   const touch = useTouch();
   const disabled = terminalId === null || !alive;
   // Hito 53 (§5.3.2): la sugerencia de la CLI se pinta en el cuadro vacio, sin contar como texto.
@@ -325,11 +329,26 @@ export function Composer({
     */
     const ghost = element.value.length === 0 ? shownSuggestionRef.current : null;
     if (ghost !== null) element.value = ghost;
-    const needed = element.scrollHeight + border;
+    let needed = element.scrollHeight + border;
     if (ghost !== null) element.value = '';
+    /*
+      Con un dictado en curso (03-12-2026) el cuadro mide lo que mediria con lo
+      dictado ya escrito: la capa que lo pinta tiene su misma letra y sus mismos
+      margenes, y aca el cuadro esta encogido, asi que su `scrollHeight` es el de
+      su contenido. El cuadro no se toca: lo dictado todavia no esta escrito.
+    */
+    const preview = previewRef.current;
+    if (preview !== null) needed = Math.max(needed, preview.scrollHeight + border);
     const height = resizing ? maxHeight : Math.min(needed, maxHeight);
     element.style.height = `${height}px`;
     element.style.overflowY = needed > height ? 'auto' : 'hidden';
+    if (preview !== null) {
+      // Lo ultimo dictado queda a la vista, como el cursor de un cuadro en el que se escribe.
+      const partial = previewPartialRef.current;
+      const padding = Number.parseFloat(window.getComputedStyle(preview).paddingBottom) || 0;
+      const bottom = partial === null ? preview.scrollHeight : partial.offsetTop + partial.offsetHeight + padding;
+      preview.scrollTop = Math.max(0, Math.ceil(bottom - preview.clientHeight));
+    }
   }, [maxHeight, resizing]);
 
   // La letra del hilo tambien cambia el alto de una linea: se vuelve a medir.
@@ -603,6 +622,29 @@ export function Composer({
   });
   // Con un dictado en curso (grabando o transcribiendo) lo escrito todavia no esta completo.
   const dictating = voice.dictating;
+
+  /*
+    Lo que la CLI lleva transcrito se pinta en el cuadro, en gris, donde va a
+    quedar (03-12-2026, §5.3.3): en el cursor, con la misma separacion que usa
+    `dictated`. No se escribe en el cuadro: es una capa encima, y asi el texto
+    final sigue entrando de una vez y un Ctrl+Z lo saca entero. El cursor se lee
+    del cuadro en cada pintada, que es de donde lo va a leer `dictated`; si se
+    mueve con la capa puesta, se pinta de nuevo.
+  */
+  const [, repaintPreview] = useReducer((count: number) => count + 1, 0);
+  const previewBox = voice.partial === null ? null : textareaRef.current;
+  const preview =
+    voice.partial === null
+      ? null
+      : dictationPreview(
+          text,
+          previewBox?.selectionStart ?? text.length,
+          previewBox?.selectionEnd ?? text.length,
+          voice.partial,
+        );
+  const previewShown = preview !== null;
+  // Antes de pintar: si no, la capa se veria un instante recortada, en un cuadro con el alto de antes.
+  useLayoutEffect(resize, [resize, preview?.before, preview?.partial, preview?.after]);
 
   const submit = useCallback(() => {
     if (terminalId === null || blockedReason !== null || dictating) return;
@@ -1329,8 +1371,27 @@ export function Composer({
         onKeyUp={voice.textKeyUp}
         onBlur={voice.textBlur}
         onPaste={onPaste}
+        // Con el dictado pintado, mover el cursor mueve tambien donde se pinta.
+        onSelect={previewShown ? repaintPreview : undefined}
         spellCheck={false}
       />
+      {/*
+        El dictado en curso (03-12-2026, §5.3.3): tapa el cuadro por dentro del
+        borde y pinta lo mismo que hay escrito, con lo dictado en gris donde va
+        a quedar. No recibe el mouse ni el teclado: el cuadro sigue siendo el de
+        abajo. El espacio sin ancho del final guarda la linea de un salto final,
+        que un cuadro de texto cuenta y una capa no.
+      */}
+      {preview !== null && (
+        <div className="composer-dictation" ref={previewRef} aria-hidden="true">
+          {preview.before}
+          <span className="composer-dictation-partial" ref={previewPartialRef}>
+            {preview.partial}
+          </span>
+          {preview.after}
+          {'\u200b'}
+        </div>
+      )}
       </div>
 
       {/*

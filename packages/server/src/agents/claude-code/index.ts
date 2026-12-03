@@ -49,8 +49,9 @@ import { autoAnswerResumeDialog } from './resume-dialog.js';
 import { createClaudeCodeHandback } from './handback.js';
 import { CLAUDE_CODE_DRAFT_STASH } from './draft-stash.js';
 import { sessionFileOf } from './paths.js';
-import { CLEAR_LINE, createClaudeCodeQueueEdit, readClaudeCodeBox } from './queue-edit.js';
+import { CLEAR_LINE, createClaudeCodeQueueEdit } from './queue-edit.js';
 import { createClaudeCodeRewind } from './rewind-menu.js';
+import { readClaudeCodeBoxWindow, readClaudeCodeVoiceBox } from './voice-box.js';
 import { createClaudeCodeScreenQuestions } from './question-screen.js';
 import { CLAUDE_CODE_PROMPT_SUGGESTION } from './suggestion-screen.js';
 import {
@@ -138,13 +139,22 @@ export const CLAUDE_CODE_VOICE_STARTUP_DIALOG = /allow external CLAUDE\.md file 
  * `hold`, con la 2.1.333 (01-12-2026): con el dictado apagado cada espacio entra
  * en la caja y la CLI no dice nada; un DEL por espacio, juntos en una escritura,
  * la deja como estaba. `toggle` sale de su documentacion (`/voice tap`), sin medir.
+ *
+ * Con la 2.1.335 y el microfono abierto (03-12-2026): al soltar ya no dice
+ * `Voice: processing…` sino `Transcribing…`, y puede decirlo con la caja todavia
+ * vacia y entregar el texto despues. Mientras graba escribe en su caja lo que va
+ * entendiendo (`interim`), en gris y sin atenuar, con el medidor detras. Y una
+ * caja de mas filas de las que muestra se lee subiendo el cursor (`long`,
+ * `voice-box.ts`).
  */
 export const CLAUDE_CODE_VOICE_DICTATION: NativeVoiceDictation = {
-  readBox: readClaudeCodeBox,
-  busy: /listening|Voice: processing|keep holding/i,
+  readBox: readClaudeCodeVoiceBox,
+  busy: /listening|Voice: processing|Transcribing|keep holding/i,
   noSpeech: /No speech detected/i,
   clearKeys: CLEAR_LINE,
   hold: { warmup: /keep holding/i, toggle: /REC · tap to send/i, eraseKey: '\x7f' },
+  long: { readWindow: readClaudeCodeBoxWindow, upKey: '\x1b[A' },
+  interim: true,
 };
 
 /** true si la version tiene la tripleta minima pedida. Una version que no se lee no la tiene. */

@@ -1340,6 +1340,34 @@ kbd {
 }
 
 /*
+  El dictado en curso (03-12-2026): lo que la CLI lleva transcrito, en gris,
+  donde va a quedar. Es una capa que tapa el cuadro por dentro del borde (por
+  eso el `inset` de 1 px, y el borde del foco se sigue viendo), con su misma
+  letra, su mismo interlineado y sus mismos margenes: asi el texto corta en las
+  mismas palabras y, cuando llega el final, nada salta de lugar. No recibe el
+  mouse: un clic cae en el cuadro de abajo.
+*/
+.composer-dictation {
+  position: absolute;
+  inset: 1px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: calc(13px * var(--thread-scale, 1));
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.composer-dictation-partial {
+  color: var(--text-dim);
+}
+
+/*
   El lugar de los botones lo dice `--composer-slots` (Composer.tsx, `actionSlots`):
   cuantos pueden aparecer, con el de Enviar siempre contado aunque no se vea. Asi
   Enviar no corre a los demas al aparecer. Un boton mide 28 px mas 6 de separacion.

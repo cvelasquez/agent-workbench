@@ -25,6 +25,7 @@ import type { TerminalId } from '@agent-workbench/shared';
 import type { AgentConnection } from './connection.js';
 import { isConsolePasteKey } from './console-paste.js';
 import { t } from './i18n/index.js';
+import { recallTerminalSize, rememberTerminalSize } from './terminal-size.js';
 import { isDrag, momentumStep, releaseVelocity, wholePixels, type TouchSample } from './touch-scroll.js';
 
 /** Espera a que el contenedor deje de cambiar de tamano antes de avisar al pty. */
@@ -102,6 +103,13 @@ interface TerminalViewProps {
    * del agente la tecla le llega a la CLI tal cual (§5).
    */
   pasteOnCtrlV?: boolean;
+  /**
+   * Las terminales que comparten lugar en la pantalla, y por eso miden lo mismo.
+   * La que se engancha sin estar a la vista toma lo ultimo que midio una de su
+   * grupo, en vez del 80x24 con el que nace xterm (`terminal-size.ts`). Ausente:
+   * 80x24, como siempre.
+   */
+  sizeGroup?: string;
 }
 
 export function TerminalView({
@@ -111,6 +119,7 @@ export function TerminalView({
   theme,
   autoFocus = true,
   pasteOnCtrlV = false,
+  sizeGroup,
 }: TerminalViewProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -172,9 +181,17 @@ export function TerminalView({
      */
     const hasBox = (): boolean => container.clientWidth > 0 && container.clientHeight > 0;
 
+    /** Recien medida con caja: lo que mide vale para las de su grupo que no se ven. */
+    const rememberSize = (): void => {
+      if (sizeGroup !== undefined && terminal.cols > 0 && terminal.rows > 0) {
+        rememberTerminalSize(sizeGroup, { cols: terminal.cols, rows: terminal.rows });
+      }
+    };
+
     const sendResize = (force: boolean): void => {
       const { cols, rows } = terminal;
       if (cols <= 0 || rows <= 0) return;
+      rememberSize();
       if (!force && cols === lastSize.cols && rows === lastSize.rows) return;
       lastSize = { cols, rows };
       connection.send({ type: 'resize', terminalId, cols, rows });
@@ -446,8 +463,25 @@ export function TerminalView({
       if (hasBox()) {
         try {
           fitAddon.fit();
+          rememberSize();
         } catch {
           // Sin tamano todavia; el ResizeObserver reintenta enseguida.
+        }
+      } else if (lastSize.cols === 0 && sizeGroup !== undefined) {
+        /*
+          Sin caja y sin haberse medido nunca: xterm sigue en el 80x24 con el que
+          nace, y el servidor le aplica a la pty lo que diga el enganche. Con la
+          columna de la CLI oculta eso dejaba una CLI de 24 filas (03-12-2026).
+          Se toma lo ultimo que midio una terminal de su grupo, tambien para
+          xterm: asi el replay se pinta con el ancho con el que la CLI lo dibujo.
+        */
+        const known = recallTerminalSize(sizeGroup);
+        if (known !== null) {
+          try {
+            terminal.resize(known.cols, known.rows);
+          } catch {
+            // Se engancha con lo que tenga.
+          }
         }
       }
       const cols = terminal.cols > 0 ? terminal.cols : 80;

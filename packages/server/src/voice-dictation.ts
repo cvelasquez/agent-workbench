@@ -32,12 +32,30 @@
  * sola, una CLI atrasada o una version que lo diga con otras palabras perderia el
  * dictado a medias.
  *
+ * **Con el microfono abierto** (03-12-2026, Claude Code 2.1.335, voz sintetica
+ * por los parlantes):
+ *
+ *  - **Al soltar dice `Transcribing…`**, y puede decirlo con la caja vacia y
+ *    entregar el texto despues. Sin reconocerlo, la app daba el dictado por
+ *    vacio al segundo y medio y el texto caia despues en la caja de la CLI.
+ *  - **Mientras graba escribe lo que va entendiendo**, en gris y sin atenuar,
+ *    con el medidor detras (`❯ Hola, esto es▇`). Eso se le muestra al usuario
+ *    (`followDictation`), y no se toma por el dictado mientras la CLI diga que
+ *    sigue: sacarlo antes le hace descartar el texto final.
+ *  - **Un texto de mas filas de las que la caja muestra** no se lee de una vez:
+ *    se sube el cursor de a una ventana, sin apretar nunca la flecha en la
+ *    primera fila (ahi trae el historial), y se junta por numero de fila.
+ *    Recien con todo leido se vacia; si algo no cierra, el texto queda en la CLI.
+ *  - **Una tanda de teclas larga se ignora entera**: 28 veces Ctrl+U Ctrl+K en
+ *    una escritura (56 bytes) borran, 32 (64 bytes) no borran nada. Por eso van
+ *    de a pocas, mirando la pantalla entre una tanda y la siguiente.
+ *
  * Puro salvo `io`: lo prueba `check-native-voice.mjs` con pantallas medidas.
  * Sin nombrar ninguna CLI: lo que cada una dice lo declara su adaptador.
  */
 
-import type { NativeVoiceDictation, NativeVoiceHold } from './agents/adapter.js';
-import { waitForStableScreen, type ScreenWaitTiming } from './agents/screen-wait.js';
+import type { BoxWindow, NativeVoiceDictation, NativeVoiceHold } from './agents/adapter.js';
+import type { ScreenWaitTiming } from './agents/screen-wait.js';
 import type { CursorSpot, ScreenSnapshot } from './pty-screen.js';
 
 export interface DictationTiming {
@@ -98,22 +116,45 @@ export const HOLD_TIMING: HoldTiming = {
   erase: { timeoutMs: 1_500, pollMs: 50 },
 };
 
-/** Cuantas tandas de borrar se intentan antes de dejar el texto en la CLI. */
+/** Cuantas tandas de borrar seguidas, sin que la caja cambie, se intentan antes de dejar el texto en la CLI. */
 const CLEAR_ROUNDS = 4;
+/**
+ * Cuantas veces van las teclas de vaciar en una escritura. Una tanda larga la
+ * CLI la ignora entera (medido: 28 veces borran, 32 no borran nada); la mitad
+ * queda lejos de ese borde.
+ */
+const CLEAR_BURST = 16;
+/** Tope de tandas al vaciar una caja larga: mientras se achique se sigue, pero no para siempre. */
+const CLEAR_MAX_ROUNDS = 60;
+/** Cuantas flechas de subir van en una escritura: tres bytes cada una, por lo mismo. */
+const SCROLL_BURST = 10;
+/** Cada cuanto se mira la caja mientras la CLI graba, para mostrar lo que lleva. */
+export const FOLLOW_POLL_MS = 120;
 
 /** Cancela un dictado en curso. Sin nada grabando interrumpe al agente, asi que solo sale viendolo grabar. */
 const ESC = '\u001b';
 
-const RULE = /^─{8,}/;
+/** Una regla de la caja. La de arriba puede traer en medio cuantas filas esconde: sin lo atenuado queda un hueco. */
+const RULE = /^─{8,}|^─{3,}[^─]{4,24}─{8,}/;
 /** El medidor de nivel que Claude Code dibuja en su caja mientras graba. */
 const LEVEL_METER = /^[▁▂▃▄▅▆▇█]+$/;
+/** El mismo, detras de lo que lleva escrito del dictado. */
+const TRAILING_METER = /[▁▂▃▄▅▆▇█]+$/;
 
 export interface DictationIo {
   /** La pantalla de la CLI, sin lo atenuado, de arriba abajo. */
   screen(): Promise<readonly string[]>;
+  /**
+   * La misma con lo atenuado aparte y el cursor. Hace falta para leer una caja
+   * que no entra entera en lo que la CLI muestra; sin ella no se intenta.
+   */
+  view?(): Promise<ScreenSnapshot>;
   wait(ms: number): Promise<void>;
   now(): number;
-  /** Escribe las teclas de vaciar por la fila de la pestana; false si no se pudo. */
+  /**
+   * Escribe teclas por la fila de la pestana: las de vaciar, y la que sube el
+   * cursor en una caja larga. false si no se pudo.
+   */
   clear(keys: string): Promise<boolean>;
 }
 
@@ -218,23 +259,158 @@ function saysNoSpeech(spec: NativeVoiceDictation, lines: readonly string[]): boo
   return spec.noSpeech !== undefined && outsideBox(lines).some((line) => spec.noSpeech?.test(line) === true);
 }
 
-/** Vacia la caja con las teclas de la CLI, de a tandas y mirando la pantalla. */
+/** Lo que se ve de la caja en una lectura. */
+interface BoxLook {
+  /** Se ve, y sin nada escrito. */
+  empty: boolean;
+  /** Cuantas filas tiene el texto, contando las que la CLI esconde; null si la caja no se ve. */
+  rows: number | null;
+  /** Para compararla con otra lectura. */
+  key: string;
+  /** La caja como ventana, cuando el texto no entra entero en lo que la CLI muestra. */
+  window: BoxWindow | null;
+  /** En que fila de esa ventana esta el cursor, desde 0; null si esta en otro lado. */
+  cursorRow: number | null;
+}
+
+function lookOf(spec: NativeVoiceDictation, lines: readonly string[], shot: ScreenSnapshot | null): BoxLook {
+  const text = boxText(spec, lines);
+  if (text !== null) {
+    return { empty: text.length === 0, rows: spec.readBox(lines)?.length ?? 1, key: `box\n${text}`, window: null, cursorRow: null };
+  }
+  const window = shot === null || spec.long === undefined ? null : spec.long.readWindow(shot.clean, shot.faint ?? []);
+  if (window === null) return { empty: false, rows: null, key: 'none', window: null, cursorRow: null };
+  const at = shot === null || shot.cursor === null ? -1 : shot.cursor.row - window.top;
+  const cursorRow = at >= 0 && at < window.rows.length ? at : null;
+  return {
+    empty: window.above === 0 && window.below === 0 && window.rows.every((row) => row.length === 0),
+    rows: window.above + window.rows.length + window.below,
+    key: ['long', window.above, window.below, cursorRow, ...window.rows].join('\n'),
+    window,
+    cursorRow,
+  };
+}
+
+async function lookAtBox(spec: NativeVoiceDictation, io: DictationIo): Promise<BoxLook> {
+  const shot = io.view === undefined ? null : await io.view();
+  return lookOf(spec, shot?.clean ?? (await io.screen()), shot);
+}
+
+/**
+ * Despues de escribirle, espera a que la caja quede quieta: vacia, o distinta de
+ * como estaba, en dos lecturas seguidas. Si no cambia, devuelve lo ultimo que se
+ * vio al vencer el plazo.
+ */
+async function afterKeys(spec: NativeVoiceDictation, io: DictationIo, before: BoxLook, timing: ScreenWaitTiming): Promise<BoxLook> {
+  const deadline = io.now() + timing.timeoutMs;
+  let previous: string | null = null;
+  for (;;) {
+    const look = await lookAtBox(spec, io);
+    if (look.key === previous && (look.empty || look.key !== before.key)) return look;
+    previous = look.key;
+    if (io.now() >= deadline) return look;
+    await io.wait(timing.pollMs);
+  }
+}
+
+/**
+ * Vacia la caja con las teclas de la CLI, de a tandas y mirando la pantalla.
+ * Mientras la caja cambie se sigue: una larga no se vacia de una vez, porque
+ * una tanda larga la CLI la ignora entera. Si no cambia en varias seguidas, el
+ * texto queda en la CLI.
+ */
 async function moveOut(spec: NativeVoiceDictation, io: DictationIo, text: string, timing: DictationTiming): Promise<DictationOutcome> {
-  for (let round = 0; round < CLEAR_ROUNDS; round += 1) {
-    const rows = spec.readBox(await io.screen())?.length ?? 1;
+  let look = await lookAtBox(spec, io);
+  let stalled = 0;
+  for (let round = 0; round < CLEAR_MAX_ROUNDS && stalled < CLEAR_ROUNDS; round += 1) {
     // Una pasada por linea de pantalla, y de mas: con la caja vacia no hacen nada.
-    if (!(await io.clear(spec.clearKeys.repeat(Math.max(1, rows) * 2 + 2)))) return { kind: 'kept' };
-    const gone = await waitForStableScreen(io, (lines) => (boxText(spec, lines) === '' ? 'empty' : null), timing.clear);
-    if (gone !== null) return { kind: 'text', text };
+    const passes = Math.min(Math.max(1, look.rows ?? 1) * 2 + 2, CLEAR_BURST);
+    if (!(await io.clear(spec.clearKeys.repeat(passes)))) return { kind: 'kept' };
+    const after = await afterKeys(spec, io, look, timing.clear);
+    if (after.empty) return { kind: 'text', text };
+    stalled = after.key === look.key ? stalled + 1 : 0;
+    look = after;
   }
   return { kind: 'kept' };
+}
+
+/** Espera a ver el cursor quieto en esa fila del texto, contando las escondidas; null si no llega. */
+async function cursorAt(spec: NativeVoiceDictation, io: DictationIo, goal: number, timing: ScreenWaitTiming): Promise<BoxLook | null> {
+  const deadline = io.now() + timing.timeoutMs;
+  let previous: string | null = null;
+  for (;;) {
+    const look = await lookAtBox(spec, io);
+    const there = look.window !== null && look.cursorRow !== null && look.window.above + look.cursorRow === goal;
+    if (there && look.key === previous) return look;
+    previous = there ? look.key : null;
+    if (io.now() >= deadline) return null;
+    await io.wait(timing.pollMs);
+  }
+}
+
+/**
+ * Lee entero un texto del que la CLI muestra solo una ventana: sube el cursor de
+ * a una ventana y junta las filas por su numero. null si algo no cierra (el
+ * texto cambio mientras se leia, el cursor no esta donde se lo espera, la
+ * escritura se nego): ahi no se escribe nada mas, y el texto queda en la CLI.
+ */
+async function readLongBox(spec: NativeVoiceDictation, io: DictationIo, timing: ScreenWaitTiming): Promise<string | null> {
+  const upKey = spec.long?.upKey;
+  if (upKey === undefined) return null;
+  let look = await lookAtBox(spec, io);
+  const first = look.window;
+  // Con filas escondidas por debajo alguien movio el cursor: lo de ahi abajo no se llega a ver subiendo.
+  if (first === null || first.below > 0) return null;
+  const total = first.above + first.rows.length + first.below;
+  const known = new Map<number, string>();
+  // Cada vuelta sube al menos una fila: con tantas como filas, alcanza.
+  for (let step = 0; step <= total; step += 1) {
+    const window = look.window;
+    if (window === null || window.above + window.rows.length + window.below !== total) return null;
+    for (const [index, row] of window.rows.entries()) {
+      const at = window.above + index;
+      const seen = known.get(at);
+      // Una fila leida dos veces dice lo mismo, o el texto cambio mientras se leia.
+      if (seen !== undefined && seen !== row) return null;
+      known.set(at, row);
+    }
+    if (window.above === 0) break;
+    if (look.cursorRow === null) return null;
+    /*
+      Tantas flechas como la fila del cursor dentro de lo que se ve, y una mas:
+      queda en la fila de arriba de la ventana, que nunca es anterior a la
+      primera del texto. En esa, la flecha traeria el historial.
+    */
+    const from = window.above + look.cursorRow;
+    const goal = from - Math.min(look.cursorRow + 1, SCROLL_BURST);
+    if (!(await io.clear(upKey.repeat(from - goal)))) return null;
+    const next = await cursorAt(spec, io, goal, timing);
+    if (next === null) return null;
+    look = next;
+  }
+  const rows: string[] = [];
+  for (let at = 0; at < total; at += 1) {
+    const row = known.get(at);
+    if (row === undefined) return null;
+    if (row.length > 0 && !(spec.hint?.test(row) ?? false)) rows.push(row);
+  }
+  return rows.join(' ');
+}
+
+/** Un dictado mas largo que la ventana de la caja: se lee entero y recien entonces se vacia. */
+async function takeLongBox(spec: NativeVoiceDictation, io: DictationIo, timing: DictationTiming): Promise<DictationOutcome> {
+  const text = await readLongBox(spec, io, timing.clear);
+  if (text === null || text.length === 0) return { kind: 'kept' };
+  return moveOut(spec, io, text, timing);
 }
 
 /**
  * Espera a que la CLI termine con el dictado y saca el texto de su caja.
  *
  * Se acepta una lectura solo si la siguiente da lo mismo (un redibujo a medias
- * no decide), y nunca mientras se vean los indicadores de la CLI.
+ * no decide), y nunca mientras se vean los indicadores de la CLI. Un texto que
+ * no entra entero en lo que la CLI muestra de su caja se lee aparte
+ * (`readLongBox`), y solo si se la vio grabar.
  *
  * Con una tecla mantenida (`held`), lo que ya estaba en la caja al arrancar no es
  * un dictado mientras no se haya visto grabar: es del usuario, y se queda ahi.
@@ -252,11 +428,14 @@ export async function takeDictation(
   let recorded = held === undefined || held.state === 'recording';
   let quietSince: number | null = null;
   let previous: string | null = null;
+  let previousLong: string | null = null;
   for (;;) {
-    const lines = await io.screen();
+    const shot = io.view === undefined ? null : await io.view();
+    const lines = shot?.clean ?? (await io.screen());
     const now = io.now();
     const busy = dictationBusy(spec, lines);
     const text = boxText(spec, lines);
+    let long: string | null = null;
 
     if (busy) {
       sawBusy = true;
@@ -266,9 +445,13 @@ export async function takeDictation(
       if (state === 'recording') recorded = true;
       held?.onState(state);
     } else if (text === null) {
-      // Un dialogo tapa la caja: no se puede decir que este vacia.
+      // Un dialogo tapa la caja, o el texto no entra entero en lo que la CLI muestra de ella.
       quietSince = null;
       previous = null;
+      const look = lookOf(spec, lines, shot);
+      long = look.window === null ? null : look.key;
+      // Como con un texto corto: dos lecturas seguidas iguales. Y solo de una CLI que se vio grabar.
+      if (recorded && long !== null && long === previousLong) return takeLongBox(spec, io, timing);
     } else if (text.length > 0 && (recorded || before === null || !sameText(text, before))) {
       quietSince = null;
       if (text === previous) return moveOut(spec, io, text, timing);
@@ -280,9 +463,72 @@ export async function takeDictation(
       const told = saysNoSpeech(spec, lines) && (sawBusy || now - startedAt >= timing.settleMs);
       if (told || now - quietSince >= timing.emptyGraceMs) return { kind: 'empty' };
     }
+    previousLong = long;
 
-    if (now >= deadline) return { kind: 'empty' };
+    if (now >= deadline) {
+      // Con algo escrito que no llego a quedarse quieto, "no se oyo nada" seria mentira: queda en la CLI.
+      const written = text === null ? long !== null : text.length > 0 && !LEVEL_METER.test(text);
+      return { kind: recorded && written ? 'kept' : 'empty' };
+    }
     await io.wait(timing.pollMs);
+  }
+}
+
+/** Lo que hace falta para seguir un dictado mientras la CLI graba. */
+export interface DictationFollowIo {
+  snapshot(): Promise<ScreenSnapshot>;
+  wait(ms: number): Promise<void>;
+  /** La tecla sigue abajo. */
+  held(): boolean;
+  /** Lo que la CLI lleva escrito del dictado, cada vez que cambia. */
+  onPartial(text: string): void;
+}
+
+/**
+ * Lo que la CLI lleva escrito del dictado en su caja mientras graba, sin el
+ * medidor de nivel. null si no esta grabando o la caja no se ve.
+ *
+ * `known` guarda las filas ya vistas, por su numero: cuando el texto pasa de lo
+ * que la caja muestra, las primeras se esconden y se siguen contando con lo que
+ * decian. Es una vista previa; el dictado se lee de nuevo, entero, al terminar.
+ */
+export function partialOf(spec: NativeVoiceDictation, shot: ScreenSnapshot, known: Map<number, string>): string | null {
+  if (holdState(spec, shot.clean) !== 'recording') return null;
+  const box = spec.readBox(shot.clean);
+  const window: Pick<BoxWindow, 'rows' | 'above' | 'below'> | null =
+    box !== null ? { rows: box, above: 0, below: 0 } : (spec.long?.readWindow(shot.clean, shot.faint ?? []) ?? null);
+  if (window === null) return null;
+  const total = window.above + window.rows.length + window.below;
+  for (const at of [...known.keys()]) if (at >= total) known.delete(at);
+  window.rows.forEach((row, index) => known.set(window.above + index, row.trim()));
+  const rows: string[] = [];
+  for (let at = 0; at < total; at += 1) {
+    // El medidor va detras de lo ultimo escrito; en una fila que ya no es la ultima, quedo de una lectura anterior.
+    const row = (known.get(at) ?? '').replace(TRAILING_METER, '').trimEnd();
+    if (row.length > 0 && !(spec.hint?.test(row) ?? false)) rows.push(row);
+  }
+  return rows.join(' ');
+}
+
+/**
+ * Sigue un dictado mientras la tecla esta abajo y cuenta lo que la CLI lleva
+ * escrito, para mostrarlo en el cuadro (03-12-2026). No escribe nada. Termina al
+ * soltar: desde ahi la caja la lee y la vacia `takeHeldDictation`, y eso no es
+ * para mostrar.
+ */
+export async function followDictation(spec: NativeVoiceDictation, io: DictationFollowIo, pollMs: number = FOLLOW_POLL_MS): Promise<void> {
+  const known = new Map<number, string>();
+  let last = '';
+  for (;;) {
+    const shot = await io.snapshot();
+    // Despues de leer, que es asincrono: se cuenta solo lo visto con la tecla abajo.
+    if (!io.held()) return;
+    const text = partialOf(spec, shot, known);
+    if (text !== null && text !== last) {
+      last = text;
+      io.onPartial(text);
+    }
+    await io.wait(pollMs);
   }
 }
 
@@ -434,6 +680,7 @@ export async function takeHeldDictation(
     spec,
     {
       screen: async () => (await io.snapshot()).clean,
+      view: () => io.snapshot(),
       wait: (ms) => io.wait(ms),
       now: () => io.now(),
       clear: (keys) => io.clear(keys),

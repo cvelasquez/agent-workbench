@@ -63,7 +63,7 @@ Das Terminal bleibt das Terminal: Alles, was Sie tippen, geht direkt an die CLI.
 
 Bei Codex bietet die Unterhaltung auch Steuerelemente für Modell und Berechtigungen, Pläne sowie Karten für erkannte Befehlsfreigaben, Dateiänderungen, Terminaleingaben, MCP-Werkzeuge, Planentscheidungen und Fragen, auch in schmalen Terminals. Die verfügbaren Steuerelemente hängen von Ihrer Codex-Version ab; nicht erkannte Menüs bleiben in der CLI. Antigravity CLI unterstützt Bilder, Fragekarten, Pläne und Markdown-Dokumente und zeigt laufende Unteragenten. Vorschläge von Claude Code lassen sich im Eingabefeld übernehmen.
 
-Die Sprachfunktionen nutzen die Audio-Unterstützung der CLI auf dem Computer, auf dem sie läuft. Halten Sie die Diktier-Schaltfläche oder im Eingabefeld eine Sekunde lang die Leertaste gedrückt, um zu diktieren; Live-Gespräche haben ein eigenes Steuerelement. Das Diktat von Claude Code wird auf jedem Computer einmal eingeschaltet: Solange es aus ist, sagt die App das und bietet **Einschalten** an. Agent Workbench nimmt selbst keinen Ton auf und transkribiert ihn nicht.
+Die Sprachfunktionen nutzen die Audio-Unterstützung der CLI auf dem Computer, auf dem sie läuft. Halten Sie die Diktier-Schaltfläche oder im Eingabefeld eine Sekunde lang die Leertaste gedrückt, um zu diktieren; Live-Gespräche haben ein eigenes Steuerelement. Mit Claude Code erscheint das Gesprochene schon beim Sprechen im Eingabefeld. Das Diktat von Claude Code wird auf jedem Computer einmal eingeschaltet: Solange es aus ist, sagt die App das und bietet **Einschalten** an. Agent Workbench nimmt selbst keinen Ton auf und transkribiert ihn nicht.
 
 Optional und standardmäßig ausgeschaltet: ein
 [gemeinsames Gedächtnis](#gemeinsames-gedächtnis-für-alle-clis) für alle CLIs,

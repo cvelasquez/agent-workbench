@@ -63,7 +63,7 @@ CLI.
 
 With Codex, the conversation also offers model and permission controls, plans, and cards for recognized command approvals, file edits, terminal input, MCP tools, plan choices and questions, including in narrow terminals. Available controls depend on your Codex version; unrecognized menus stay in the CLI. Antigravity CLI supports images, question cards, plans and Markdown artifacts, and shows running subagents. Claude Code suggestions can be accepted in the message box.
 
-Voice uses the CLI's own audio support on the computer running it. Hold the dictation button, or Space for a second in the message box, to start dictating; live conversation has its own control. Claude Code's dictation has to be turned on once on each computer: while it's off, the app says so and offers **Turn on**. Agent Workbench does not record audio or transcribe it itself.
+Voice uses the CLI's own audio support on the computer running it. Hold the dictation button, or Space for a second in the message box, to start dictating; live conversation has its own control. With Claude Code, what you say shows up in the message box as you speak. Claude Code's dictation has to be turned on once on each computer: while it's off, the app says so and offers **Turn on**. Agent Workbench does not record audio or transcribe it itself.
 
 Optional, and off by default: [shared memory](#shared-memory-between-clis)
 between CLIs, a [backup](#backup-of-your-history) of your history, Claude

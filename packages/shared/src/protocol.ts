@@ -119,7 +119,10 @@
  * la capacidad de esa terminal antes de escribir, y no se encola para despues
  * de una reconexion); `agent.voice.status` dice en que estado quedo, y
  * `agent.voice.text` trae el dictado terminado, para el cuadro. Un servidor
- * anterior no manda la capacidad `nativeVoice` y la web no ofrece voz.
+ * anterior no manda la capacidad `nativeVoice` y la web no ofrece voz. Desde el
+ * 03-12-2026, `agent.voice.partial` trae lo que la CLI lleva escrito mientras
+ * graba: una pagina anterior lo ignora, y con un servidor anterior el texto
+ * llega recien al final, como antes.
  *
  * Reglas:
  *  - Sin `any`. Lo que entra de la red es `unknown` hasta que un parser lo
@@ -2030,6 +2033,19 @@ export interface ServerAgentVoiceTextMessage {
   text: string;
 }
 
+/**
+ * Lo que la CLI lleva escrito de un dictado que sigue grabando (03-12-2026,
+ * §5.3.3), para mostrarlo en el cuadro de la ventana que dicta. Es una vista
+ * previa: cada uno reemplaza al anterior, y el dictado de verdad llega despues,
+ * en un `agent.voice.text`.
+ */
+export interface ServerAgentVoicePartialMessage {
+  type: 'agent.voice.partial';
+  terminalId: TerminalId;
+  mode: NativeVoiceMode;
+  text: string;
+}
+
 /** Resultado de `codex queue`; no implica que el mensaje ya aparezca en el hilo. */
 export interface ServerCodexQueueResultMessage {
   type: 'agent.codexQueueResult';
@@ -2894,6 +2910,7 @@ export type ServerMessage =
   | ServerAgentSubmittedMessage
   | ServerAgentVoiceStatusMessage
   | ServerAgentVoiceTextMessage
+  | ServerAgentVoicePartialMessage
   | ServerCodexQueueResultMessage
   | ServerAgentForceSentMessage
   | ServerAgentQueueEditedMessage
@@ -4036,6 +4053,14 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         text === null
         ? null
         : { type: 'agent.voice.text', terminalId, mode, outcome, text };
+    }
+    case 'agent.voice.partial': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const mode = record['mode'];
+      const text = asString(record['text']);
+      return terminalId === null || (mode !== 'dictation' && mode !== 'live') || text === null
+        ? null
+        : { type: 'agent.voice.partial', terminalId, mode, text };
     }
     case 'agent.codexQueueResult': {
       const terminalId = asNonEmptyString(record['terminalId']);

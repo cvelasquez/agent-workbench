@@ -52,6 +52,13 @@ export interface CursorSpot {
 export interface ScreenSnapshot {
   /** Las lineas sin el texto atenuado, como `linesWithoutFaint`. */
   clean: string[];
+  /**
+   * Solo lo atenuado, de la misma lectura y cada caracter en su columna. Lo que
+   * la CLI dibuja asi en el borde de su caja (cuantas filas quedan escondidas)
+   * no esta en `clean` (§5.3.3). La pantalla real lo trae siempre; una de prueba
+   * que no lo necesita puede no traerlo.
+   */
+  faint?: string[];
   /** null si la pantalla ya se solto o no se pudo leer. */
   cursor: CursorSpot | null;
 }
@@ -147,7 +154,7 @@ export function createPtyScreen(cols: number, rows: number, replay: string): Pty
         const line = buffer.getLine(buffer.baseY + buffer.cursorY);
         if (line !== undefined) cursor = { row: buffer.cursorY, before: line.translateToString(false, 0, buffer.cursorX) };
       });
-      return { clean: split.map(([clean]) => clean), cursor };
+      return { clean: split.map(([clean]) => clean), faint: split.map(([, faint]) => faint), cursor };
     },
     dispose() {
       if (disposed) return;

@@ -62,7 +62,7 @@ La terminal sigue siendo la terminal: todo lo que escribes va directo a la CLI.
 
 Con Codex, la conversación también ofrece controles de modelo y permisos, planes y tarjetas para aprobaciones de comandos, ediciones de archivos, entrada a terminal, herramientas MCP, opciones de planes y preguntas reconocidas, incluso en terminales angostas. Los controles disponibles dependen de tu versión de Codex; los menús no reconocidos se resuelven en la CLI. Antigravity CLI admite imágenes, tarjetas de preguntas, planes y documentos Markdown, y muestra los subagentes en ejecución. Puedes aceptar las sugerencias de Claude Code en el cuadro de mensaje.
 
-La voz usa el soporte de audio de la propia CLI en el equipo donde se ejecuta. Mantén pulsado el botón de dictado, o Espacio durante un segundo en el cuadro de escritura, para empezar a dictar; la conversación en vivo tiene su propio control. El dictado de Claude Code se enciende una vez en cada equipo: mientras está apagado, la app lo avisa y ofrece **Encender**. Agent Workbench no graba ni transcribe el audio por su cuenta.
+La voz usa el soporte de audio de la propia CLI en el equipo donde se ejecuta. Mantén pulsado el botón de dictado, o Espacio durante un segundo en el cuadro de escritura, para empezar a dictar; la conversación en vivo tiene su propio control. Con Claude Code, lo que dices va apareciendo en el cuadro de escritura mientras hablas. El dictado de Claude Code se enciende una vez en cada equipo: mientras está apagado, la app lo avisa y ofrece **Encender**. Agent Workbench no graba ni transcribe el audio por su cuenta.
 
 Opcionales y apagados por defecto: la
 [memoria compartida](#memoria-compartida-entre-clis) entre CLIs, un

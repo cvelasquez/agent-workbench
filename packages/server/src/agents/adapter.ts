@@ -1042,6 +1042,43 @@ export interface NativeVoiceDictation {
    * escrito que sacar ni que mirar.
    */
   readonly hold?: NativeVoiceHold;
+  /**
+   * La caja no crece sin limite: pasado un tope la CLI muestra solo una ventana
+   * de filas y `readBox` ya no la ve entera (03-12-2026). Con esto se lee igual,
+   * subiendo el cursor. Ausente: un dictado asi de largo queda en la CLI.
+   */
+  readonly long?: NativeVoiceLongBox;
+  /**
+   * La CLI escribe en su caja lo que va entendiendo mientras graba (medido): se
+   * le muestra al usuario en el cuadro, sin esperar al final. Ausente: el texto
+   * llega recien cuando termina.
+   */
+  readonly interim?: true;
+}
+
+/** Como se lee una caja de la que la CLI muestra solo una parte (§5.3.3). */
+export interface NativeVoiceLongBox {
+  /**
+   * Lo que se ve de la caja y cuanto queda escondido. Llegan las dos mitades de
+   * la misma lectura (`PtyScreen.snapshot`): `clean`, sin lo atenuado, y `faint`,
+   * solo lo atenuado, que es donde la CLI dice cuantas filas esconde. null si la
+   * caja no se ve.
+   */
+  readWindow(clean: readonly string[], faint: readonly string[]): BoxWindow | null;
+  /** La tecla que sube el cursor una fila de pantalla dentro de la caja. */
+  readonly upKey: string;
+}
+
+/** Las filas de la caja que la CLI muestra, de un texto que puede tener mas. */
+export interface BoxWindow {
+  /** Las filas a la vista, de arriba abajo, sin la marca ni la sangria. Una fila en blanco cuenta. */
+  readonly rows: readonly string[];
+  /** Cuantas filas del texto quedan escondidas por encima de las que se ven. */
+  readonly above: number;
+  /** Y por debajo. */
+  readonly below: number;
+  /** La fila de la pantalla donde esta la primera de `rows`: dice en cual esta el cursor. */
+  readonly top: number;
 }
 
 /**

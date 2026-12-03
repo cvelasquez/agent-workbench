@@ -1934,6 +1934,8 @@ export function App(): JSX.Element {
                   hace con una terminal.
                 */
                 autoFocus={false}
+                // Con el panel oculto no se puede medir: toma lo ultimo que midio otra (`terminal-size.ts`).
+                sizeGroup="agent"
               />
             ))}
           </div>

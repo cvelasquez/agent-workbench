@@ -116,6 +116,7 @@ import {
   HOLD_TIMING,
   boxText,
   cancelHeld,
+  followDictation,
   holdsKey,
   takeDictation,
   takeHeldDictation,
@@ -1001,6 +1002,20 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
         onState: (state) => nativeVoice.noteHold(terminalId, socket, state),
         onBox: (text) => nativeVoice.noteHeldBox(terminalId, socket, text),
       });
+      /*
+        La CLI graba y escribe en su caja lo que va entendiendo (03-12-2026): con la
+        tecla abajo, eso va al cuadro de la ventana que dicta. Al soltar se deja de
+        mirar: lo que sigue es recoger el dictado, y ver vaciar la caja no es para
+        mostrar.
+      */
+      if (verdict === 'recording' && spec.interim === true) {
+        await followDictation(spec, {
+          snapshot: () => screen.snapshot(),
+          wait: voiceWait,
+          held: () => nativeVoice.held(terminalId, socket, mode) !== null,
+          onPartial: (text) => send(socket, { type: 'agent.voice.partial', terminalId, mode, text }),
+        });
+      }
     } catch (error) {
       console.warn(`[voice-dictation] ${terminalId.slice(0, 8)}:`, error);
       return;

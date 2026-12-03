@@ -1,34 +1,44 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseAgentCapabilities, parseServerMessage } from '@agent-workbench/shared';
 import { NativeVoiceController } from '../src/native-voice.ts';
 import { createPtyScreen } from '../src/pty-screen.ts';
 import {
   DICTATION_TIMING,
+  FOLLOW_POLL_MS,
   HOLD_TIMING,
   boxText,
   cancelHeld,
   dictationBusy,
+  followDictation,
   holdState,
+  partialOf,
   spacesBeforeCursor,
   takeDictation,
   takeHeldDictation,
   undoHold,
   watchHold,
 } from '../src/voice-dictation.ts';
+import * as live from './fixtures/voice-live-screens.mjs';
 import * as offScreens from './fixtures/voice-off-screens.mjs';
 import * as screens from './fixtures/voice-screens.mjs';
 import { voiceSetupFor } from '../../web/src/agent-ui.ts';
 import {
   HOLD_TO_TALK_MS,
   SpaceHoldGesture,
+  acceptsPartial,
   actionSlots,
   composerButtons,
   dictationInsertion,
+  dictationPreview,
   isHoldControl,
   spaceHoldMode,
   typedSpaceRange,
   voiceNoticeMs,
 } from '../../web/src/composer-voice.ts';
+import { formatTerminalSize, parseTerminalSize, recallTerminalSize, rememberTerminalSize } from '../../web/src/terminal-size.ts';
+import { readClaudeCodeBox } from '../src/agents/claude-code/queue-edit.ts';
+import { readClaudeCodeBoxWindow, readClaudeCodeVoiceBox } from '../src/agents/claude-code/voice-box.ts';
 import {
   CLAUDE_CODE_NATIVE_VOICE,
   CLAUDE_CODE_VOICE_DICTATION,
@@ -556,7 +566,7 @@ const TOGGLE = [...screens.CLAUDE_EMPTY.slice(0, 4), '  ⏸ plan mode on (shift+
   assert.equal(spacesBeforeCursor(shot.clean, shot.cursor), 0, 'pero tampoco son espacios');
   const gone = createPtyScreen(40, 5, 'x');
   gone.dispose();
-  assert.deepEqual(await gone.snapshot(), { clean: [], cursor: null }, 'soltada: ni lineas ni cursor');
+  assert.deepEqual(await gone.snapshot(), { clean: [], faint: [], cursor: null }, 'soltada: ni lineas ni cursor');
 }
 
 {
@@ -873,4 +883,583 @@ const typing = Array.from({ length: 200 }, (_, index) => [index * 35, spaces(ind
   assert.ok(voiceNoticeMs('asked') > 5_000, 'el que explica que sigue dura mas');
 }
 
-console.log('Capacidades de voz nativa, versiones, secuencias de PTY, liberación por socket, dictado al cuadro, gesto de Espacio y dictado apagado: todo bien.');
+// ---------------------------------------------------------------------------
+// El dictado con el microfono abierto (03-12-2026, §5.3.3): pantallas de Claude Code 2.1.335, voz sintetica
+// ---------------------------------------------------------------------------
+
+/** Una pantalla medida como la ve la app, con lo que haya por encima de la caja (el hilo), que la medicion no guarda. */
+const shotOf = (fixture, above = []) => ({
+  clean: [...above, ...fixture.clean],
+  faint: [...above.map(() => ''), ...(fixture.faint ?? fixture.clean.map(() => ''))],
+  cursor: fixture.cursor === null ? null : { row: fixture.cursor.row + above.length, before: fixture.cursor.before },
+});
+const shown = (fixture) => fixture.clean.join('\n');
+const METER_CHARS = /[▁▂▃▄▅▆▇█]/;
+/** Un turno anterior a la vista, por encima de la caja: su mensaje lleva la misma marca que la caja. */
+const THREAD = ['❯ un mensaje anterior del hilo', '', '● ok', ''];
+const UP = '\x1b[A';
+const TRANSCRIBING = {
+  LIVE_TRANSCRIBING: live.LIVE_TRANSCRIBING,
+  LIVE_TRANSCRIBING_EMPTY: live.LIVE_TRANSCRIBING_EMPTY,
+  LIVE_SILENCE_TRANSCRIBING: live.LIVE_SILENCE_TRANSCRIBING,
+  LIVE_LONG_TRANSCRIBING: live.LIVE_LONG_TRANSCRIBING,
+};
+
+{
+  // Al soltar, la 2.1.335 dice `Transcribing…`: la CLI sigue ocupada, tenga la caja lo que tenga.
+  for (const [name, fixture] of Object.entries(TRANSCRIBING)) {
+    // Control: en estas pantallas lo unico que lo dice es esa palabra. Ni las de la 2.1.318 ni el medidor.
+    assert.ok(
+      /Transcribing/.test(shown(fixture)) && !/listening|Voice: processing|keep holding/.test(shown(fixture)) && !METER_CHARS.test(shown(fixture)),
+      `${name}: no es la pantalla que hace falta`,
+    );
+    assert.equal(dictationBusy(claudeBox, fixture.clean), true, `${name}: transcribiendo, sigue ocupada`);
+    assert.equal(dictationBusy(claudeBox, shotOf(fixture, THREAD).clean), true, `${name}: tambien con un turno a la vista`);
+  }
+  for (const fixture of [live.LIVE_HOLDING, live.LIVE_LISTENING, live.LIVE_INTERIM_FIRST, live.LIVE_INTERIM_LAST, ...live.LIVE_LONG_RECORDING]) {
+    assert.equal(dictationBusy(claudeBox, fixture.clean), true, `ocupada: ${fixture.clean[0].trim()} | ${fixture.clean.at(-1).trim()}`);
+  }
+  const idle = [live.LIVE_FINAL, live.LIVE_CLEARED, live.LIVE_LATE_FINAL, live.LIVE_NO_SPEECH, live.LIVE_LONG_FINAL, live.LIVE_LONG_MIDDLE, live.LIVE_LONG_TOP, live.LIVE_LONG_CLEARED];
+  for (const fixture of idle) assert.equal(dictationBusy(claudeBox, fixture.clean), false, `libre: ${shown(fixture).slice(0, 200)}`);
+  // La palabra dicha en el hilo no la deja ocupada: solo cuenta la linea de arriba de la caja.
+  assert.equal(dictationBusy(claudeBox, ['● Transcribing… lo dijo alguien en el hilo', ...live.LIVE_FINAL.clean]), false);
+
+  assert.equal(holdState(claudeBox, live.LIVE_HOLDING.clean), 'warmup');
+  for (const fixture of [live.LIVE_LISTENING, live.LIVE_INTERIM_FIRST, live.LIVE_INTERIM_LAST, ...live.LIVE_LONG_RECORDING, ...Object.values(TRANSCRIBING)]) {
+    assert.equal(holdState(claudeBox, fixture.clean), 'recording', `grabo: ${fixture.clean[0].trim()}`);
+  }
+  for (const fixture of idle) assert.equal(holdState(claudeBox, fixture.clean), 'none');
+
+  // Lo que escribe mientras graba no esta atenuado: se lee como texto. Por eso no se toma mientras diga que sigue.
+  const interim = boxText(claudeBox, live.LIVE_TRANSCRIBING.clean);
+  assert.equal(interim, 'Hola, esta es una prueba del dictado con el código nuevo. (1, 2, 3, 4 y 5).');
+  assert.equal(boxText(claudeBox, live.LIVE_FINAL.clean), live.LIVE_FINAL_TEXT);
+  assert.notEqual(interim, live.LIVE_FINAL_TEXT, 'control: el texto final no es el que fue mostrando');
+  assert.equal(boxText(claudeBox, live.LIVE_TRANSCRIBING_EMPTY.clean), '', 'y puede transcribir con la caja vacia');
+  assert.equal(boxText(claudeBox, live.LIVE_INTERIM_FIRST.clean), 'Hola,█', 'grabando, el medidor va pegado a lo escrito');
+}
+
+{
+  // Una caja con filas escondidas no se lee de una vez: lo que se ve no es el texto entero.
+  for (const fixture of [live.LIVE_LONG_FINAL, live.LIVE_LONG_MIDDLE, live.LIVE_LONG_TOP, live.LIVE_LONG_TRANSCRIBING, ...live.LIVE_LONG_RECORDING.slice(1)]) {
+    assert.equal(readClaudeCodeVoiceBox(fixture.clean), null);
+    assert.equal(readClaudeCodeVoiceBox(shotOf(fixture, THREAD).clean), null);
+    assert.equal(boxText(claudeBox, shotOf(fixture, THREAD).clean), null);
+  }
+  // Es lo que hacia el lector de la cola, que busca la ultima linea con la marca: con un turno a la vista tomaba el
+  // mensaje del hilo, y con la caja subida al principio, las 7 filas que se ven (y la regla cortada por la cuenta,
+  // y el pie) por el texto entero.
+  assert.equal(readClaudeCodeBox(shotOf(live.LIVE_LONG_FINAL, THREAD).clean)?.[0], 'un mensaje anterior del hilo', 'control: el lector de la cola lee el hilo');
+  const cut = readClaudeCodeBox(live.LIVE_LONG_TOP.clean) ?? [];
+  assert.ok(cut.length >= 7 && cut[0].startsWith('Frase 1.') && cut.join(' ') !== live.LIVE_LONG_TEXT, 'control: y de la caja subida, lo que se ve por el texto entero');
+  assert.ok(cut.some((row) => /plan mode on/.test(row)), 'control: hasta el pie, porque la regla con la cuenta no le parece una regla');
+  // La caja que entra entera la leen los dos igual.
+  for (const fixture of [live.LIVE_FINAL, live.LIVE_LATE_FINAL, live.LIVE_CLEARED, live.LIVE_LONG_CLEARED, live.LIVE_LONG_RECORDING[0]]) {
+    assert.deepEqual(readClaudeCodeVoiceBox(fixture.clean), readClaudeCodeBox(fixture.clean));
+    assert.deepEqual(readClaudeCodeVoiceBox(shotOf(fixture, THREAD).clean), readClaudeCodeBox(fixture.clean), 'el turno de arriba no cambia nada');
+  }
+  assert.equal(readClaudeCodeVoiceBox(live.LIVE_LONG_RECORDING[0].clean).length, 7, 'control: siete filas a la vista, sin esconder ninguna');
+
+  // La ventana: cuantas filas esconde por arriba y por abajo, y donde empieza.
+  const windowOf = (fixture, above = []) => {
+    const shot = shotOf(fixture, above);
+    return readClaudeCodeBoxWindow(shot.clean, shot.faint);
+  };
+  const sizes = (window) => [window.above, window.below, window.rows.length, window.top];
+  assert.deepEqual(sizes(windowOf(live.LIVE_LONG_FINAL)), [7, 0, 7, 2]);
+  assert.deepEqual(sizes(windowOf(live.LIVE_LONG_MIDDLE, THREAD)), [3, 4, 7, 2 + THREAD.length]);
+  assert.deepEqual(sizes(windowOf(live.LIVE_LONG_TOP)), [0, 7, 7, 2]);
+  assert.ok(windowOf(live.LIVE_LONG_TOP).rows[0].startsWith('Frase 1.'), 'la primera fila, sin la marca');
+  // La cuenta de las escondidas va atenuada: sin ella no se sabe en que fila se esta, y no se adivina.
+  assert.ok(live.LIVE_LONG_FINAL.faint.some((line) => /↑ 7 more/.test(line)) && !/more/.test(shown(live.LIVE_LONG_FINAL)), 'control: la cuenta solo esta en lo atenuado');
+  assert.equal(readClaudeCodeBoxWindow(live.LIVE_LONG_FINAL.clean, []), null);
+  // Las tres pantallas, juntadas por numero de fila, dan el texto que la app entrego en esa corrida.
+  const rows = [];
+  for (const fixture of [live.LIVE_LONG_FINAL, live.LIVE_LONG_MIDDLE, live.LIVE_LONG_TOP]) {
+    const window = windowOf(fixture);
+    window.rows.forEach((row, index) => {
+      assert.ok(rows[window.above + index] === undefined || rows[window.above + index] === row, 'una fila vista dos veces dice lo mismo');
+      rows[window.above + index] = row;
+    });
+  }
+  assert.equal(rows.join(' '), live.LIVE_LONG_TEXT);
+}
+
+/** Como `dictationWorld`, con la pantalla entera (lo atenuado y el cursor) y la hora de cada escritura. */
+function liveWorld(timeline, { cleared, above = [] } = {}) {
+  let clock = 0;
+  let done = false;
+  const writes = [];
+  const current = () => {
+    if (done) return shotOf(cleared, above);
+    let fixture = timeline[0][1];
+    for (const [at, each] of timeline) if (at <= clock) fixture = each;
+    return shotOf(fixture, above);
+  };
+  return {
+    writes,
+    get clock() { return clock; },
+    io: {
+      screen: async () => current().clean,
+      view: async () => current(),
+      snapshot: async () => current(),
+      wait: async (ms) => { clock += ms; },
+      now: () => clock,
+      write: async () => { throw new Error('aca no se le escribe otra cosa a la CLI'); },
+      clear: async (keys) => {
+        writes.push({ at: clock, keys });
+        if (cleared !== undefined) done = true;
+        return true;
+      },
+    },
+  };
+}
+/** Una tecla que se mantuvo y con la que la CLI grabo. */
+const RECORDED = { typed: 200, heldMs: 7_000, state: 'recording', before: '' };
+
+{
+  // Lo medido, de punta a punta: al soltar sigue escribiendo, dice `Transcribing…` y recien despues deja el texto
+  // final. Se entrega ese, y a la caja no se le toca hasta entonces: sacarle el texto a medias le hace descartar el final.
+  for (const above of [[], THREAD]) {
+    const world = liveWorld([[0, live.LIVE_INTERIM_LAST], [264, live.LIVE_TRANSCRIBING], [698, live.LIVE_FINAL]], { cleared: live.LIVE_CLEARED, above });
+    assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'text', text: live.LIVE_FINAL_TEXT });
+    assert.deepEqual(world.writes.map((write) => write.keys), [CLEAR.repeat(4)], 'una fila: una tanda corta');
+    assert.ok(world.writes[0].at >= 698, `no le escribe mientras transcribe (escribio a los ${world.writes[0].at} ms)`);
+  }
+}
+{
+  // Lo que le paso al usuario: solto, la CLI se quedo transcribiendo con la caja vacia mas del plazo de gracia, y el
+  // texto llego despues. Antes la app decia "No se detecto voz" y el dictado quedaba en la CLI.
+  const late = 264 + DICTATION_TIMING.emptyGraceMs + 2_500;
+  const world = liveWorld([[0, live.LIVE_LISTENING], [264, live.LIVE_TRANSCRIBING_EMPTY], [late, live.LIVE_LATE_FINAL]], { cleared: live.LIVE_CLEARED });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'text', text: live.LIVE_LATE_FINAL_TEXT });
+  assert.ok(world.clock >= late && world.writes.length === 1);
+}
+{
+  // En silencio tambien transcribe, y despues lo dice: vacio enseguida, sin escribir nada.
+  const world = liveWorld([[0, live.LIVE_LISTENING], [210, live.LIVE_SILENCE_TRANSCRIBING], [432, live.LIVE_NO_SPEECH]]);
+  assert.deepEqual(await takeDictation(claudeBox, world.io), { kind: 'empty' });
+  assert.deepEqual(world.writes, []);
+  assert.ok(world.clock >= 432 && world.clock < 432 + DICTATION_TIMING.emptyGraceMs, 'con el aviso de la CLI no se espera el plazo de gracia');
+}
+{
+  // Una CLI que no termina nunca de transcribir: no se cuelga. Con la caja vacia no se oyo nada; con el texto a
+  // medias a la vista, decir eso seria mentira: queda en la CLI, y se dice.
+  let world = liveWorld([[0, live.LIVE_TRANSCRIBING_EMPTY]]);
+  assert.deepEqual(await takeDictation(claudeBox, world.io), { kind: 'empty' });
+  assert.ok(world.clock >= DICTATION_TIMING.totalMs && world.clock < DICTATION_TIMING.totalMs + 1_000);
+  world = liveWorld([[0, live.LIVE_TRANSCRIBING]]);
+  assert.deepEqual(await takeDictation(claudeBox, world.io), { kind: 'kept' });
+  assert.deepEqual(world.writes, [], 'y sin tocarle la caja');
+}
+
+/**
+ * La caja de Claude Code con un texto de mas filas de las que muestra, como se midio el 03-12-2026 (2.1.335):
+ *  - corta las filas en los espacios, a cuatro columnas menos que el ancho;
+ *  - muestra `visible` filas con el cursor en la del medio cuando puede, y cuenta las escondidas en sus reglas,
+ *    atenuado;
+ *  - la flecha sube el cursor una fila sin cambiarlo de columna, y en la primera trae el historial (aca se anota:
+ *    es lo que no puede pasar);
+ *  - Ctrl+U borra de la fila del cursor lo que hay antes de el, y Ctrl+K lo que hay desde el: un par se lleva una
+ *    fila de pantalla, desde arriba o desde abajo;
+ *  - una escritura con teclas de vaciar de 64 bytes o mas no hace nada (28 pares borran, 32 no); las flechas no
+ *    tienen ese tope (22 en una escritura suben 22 filas).
+ * Que dibuja lo mismo que la CLI se comprueba mas abajo contra las tres pantallas medidas.
+ */
+function longBox(text, { cols = 80, visible = 7 } = {}) {
+  let value = text;
+  let history = false;
+  let ignored = 0;
+  const wrap = () => {
+    const rows = [];
+    let row = '';
+    for (const word of value.split(' ')) {
+      if (row !== '' && row.length + 1 + word.length > cols - 4) {
+        rows.push(row);
+        row = word;
+      } else row = row === '' ? word : `${row} ${word}`;
+    }
+    rows.push(row);
+    return rows;
+  };
+  let cursor = { row: wrap().length - 1, col: wrap().at(-1).length };
+  const spot = (rows) => {
+    const row = Math.min(cursor.row, rows.length - 1);
+    return { row, col: Math.min(cursor.col, rows[row].length) };
+  };
+  const press = (key) => {
+    const rows = wrap();
+    const at = spot(rows);
+    if (key === UP) {
+      if (at.row === 0) history = true;
+      else cursor = { row: at.row - 1, col: cursor.col };
+      return;
+    }
+    rows[at.row] = key === '\x15' ? rows[at.row].slice(at.col) : rows[at.row].slice(0, at.col);
+    const gone = rows[at.row].trim() === '';
+    value = rows.map((row) => row.trim()).filter((row) => row !== '').join(' ');
+    const left = wrap();
+    // Sin su fila, el cursor queda al principio de la que sigue; si era la ultima, al final de la anterior.
+    if (!gone) cursor = { row: at.row, col: key === '\x15' ? 0 : at.col };
+    else if (at.row < left.length && value !== '') cursor = { row: at.row, col: 0 };
+    else cursor = { row: left.length - 1, col: left.at(-1).length };
+  };
+  return {
+    get value() { return value; },
+    set value(next) { value = next; },
+    get rows() { return value === '' ? 0 : wrap().length; },
+    get history() { return history; },
+    get ignored() { return ignored; },
+    write(keys) {
+      const parts = keys.match(/\x1b\[A|\x15|\x0b/g) ?? [];
+      assert.equal(parts.join(''), keys, `a la caja solo le llegan flechas y teclas de vaciar: ${JSON.stringify(keys)}`);
+      if (parts.some((part) => part !== UP) && keys.length >= 64) {
+        ignored += 1;
+        return;
+      }
+      for (const part of parts) press(part);
+    },
+    render() {
+      const rows = wrap();
+      const at = spot(rows);
+      const count = Math.min(visible, rows.length);
+      const top = Math.max(0, Math.min(at.row - Math.floor(visible / 2), rows.length - count));
+      const below = rows.length - top - count;
+      const line = (index) => (index === 0 ? `❯ ${rows[0]}` : `  ${rows[index]}`);
+      const rule = (arrow, hidden) =>
+        hidden === 0
+          ? ['─'.repeat(cols), '']
+          : [`───${' '.repeat(`${arrow} ${hidden} more`.length + 2)}`.padEnd(cols, '─'), `    ${arrow} ${hidden} more`];
+      const [topRule, topFaint] = rule('↑', top);
+      const [bottomRule, bottomFaint] = rule('↓', below);
+      const box = Array.from({ length: count }, (_, index) => line(top + index).trimEnd());
+      return {
+        clean: ['', topRule, ...box, bottomRule, '', '  ⏸ plan mode on (shift+tab to cycle)'],
+        faint: ['', topFaint, ...box.map(() => ''), bottomFaint, '', ''],
+        cursor: { row: 2 + at.row - top, before: line(at.row).slice(0, 2 + at.col) },
+      };
+    },
+  };
+}
+
+/** Una pty con esa caja: lo que la app escribe le llega, y entre una lectura y la siguiente corre el reloj. */
+function boxWorld(box, { above = [], afterWrite = () => {}, refuse = () => false } = {}) {
+  let clock = 0;
+  const writes = [];
+  const typed = [];
+  const shot = () => {
+    const drawn = box.render();
+    return {
+      clean: [...above, ...drawn.clean],
+      faint: [...above.map(() => ''), ...drawn.faint],
+      cursor: { row: drawn.cursor.row + above.length, before: drawn.cursor.before },
+    };
+  };
+  return {
+    writes,
+    typed,
+    get clock() { return clock; },
+    get arrows() { return writes.filter((keys) => keys.startsWith(UP)); },
+    get clears() { return writes.filter((keys) => !keys.startsWith(UP)); },
+    io: {
+      snapshot: async () => shot(),
+      wait: async (ms) => { clock += ms; },
+      now: () => clock,
+      // Lo que no son flechas ni teclas de vaciar (un Esc, un borrado): se anota aparte, y no tiene que haber.
+      write: async (keys) => { typed.push(keys); return true; },
+      clear: async (keys) => {
+        if (refuse(keys, writes)) return false;
+        writes.push(keys);
+        box.write(keys);
+        afterWrite(keys, writes.length);
+        return true;
+      },
+    },
+  };
+}
+/** Un texto que ocupa justo esas filas en una caja de ese ancho. */
+function textOfRows(count, cols) {
+  const words = [];
+  for (let index = 1; ; index += 1) {
+    words.push(`palabra${index}`);
+    if (longBox(words.join(' '), { cols }).rows > count) return words.slice(0, -1).join(' ');
+  }
+}
+
+{
+  // Control del modelo: dibuja las tres pantallas medidas, letra por letra, con lo atenuado y el cursor.
+  const box = longBox(live.LIVE_LONG_TEXT);
+  assert.equal(box.rows, 14);
+  assert.deepEqual(box.render(), shotOf(live.LIVE_LONG_FINAL), 'el final, con el cursor abajo');
+  box.write(UP.repeat(7));
+  assert.deepEqual(box.render(), shotOf(live.LIVE_LONG_MIDDLE), 'siete flechas: el cursor en el medio de la ventana');
+  box.write(UP.repeat(4));
+  assert.deepEqual(box.render(), shotOf(live.LIVE_LONG_TOP), 'cuatro mas: la primera fila a la vista');
+  assert.equal(box.history, false);
+  // Y las tandas, como se midieron: 32 pares en una escritura no borran nada, 28 si.
+  box.write(CLEAR.repeat(32));
+  assert.deepEqual([box.rows, box.ignored], [14, 1]);
+  box.write(CLEAR.repeat(28));
+  assert.deepEqual([box.rows, box.value], [0, '']);
+  // En la primera fila la flecha trae el historial: es lo que la app no puede hacer nunca.
+  const top = longBox('una sola fila');
+  top.write(UP);
+  assert.equal(top.history, true);
+}
+
+{
+  // El dictado del usuario con el panel oculto: la CLI muestra 7 filas de 14. Se lee entero subiendo el cursor, y
+  // recien entonces se vacia. Las mismas teclas que se midieron con la CLI de verdad: 7 flechas, 4 flechas, y una tanda.
+  for (const above of [[], THREAD]) {
+    const box = longBox(live.LIVE_LONG_TEXT);
+    const world = boxWorld(box, { above });
+    assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'text', text: live.LIVE_LONG_TEXT });
+    assert.deepEqual(world.writes, [UP.repeat(7), UP.repeat(4), CLEAR.repeat(16)]);
+    assert.deepEqual([box.value, box.history, box.ignored, world.typed], ['', false, 0, []], 'la caja queda vacia, sin tocar el historial');
+  }
+}
+{
+  // Una terminal alta, con un texto de 70 filas en una caja que muestra 17: se lee igual, y se vacia de a tandas
+  // que la CLI atiende (una sola, larga, no borraria nada), todas las que hagan falta mientras la caja se achique.
+  const spoken = textOfRows(70, 120);
+  const box = longBox(spoken, { cols: 120, visible: 17 });
+  assert.equal(box.rows, 70, 'control: el texto ocupa 70 filas');
+  const world = boxWorld(box);
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'text', text: spoken });
+  assert.deepEqual([box.value, box.history, box.ignored], ['', false, 0]);
+  assert.ok(world.clears.length >= 5 && world.clears.every((keys) => keys.length < 64), `tandas de vaciar: ${world.clears.map((keys) => keys.length)}`);
+  assert.ok(world.arrows.length >= 5 && world.arrows.every((keys) => keys.length <= 10 * UP.length), `subidas de a pocas: ${world.arrows.map((keys) => keys.length / UP.length)}`);
+}
+{
+  // Con cualquier largo y cualquier alto de caja (3 filas a la vista con 12 de terminal, 7 con 24, 10 con 30, 17
+  // con 45): llega entero, la caja queda vacia y la flecha nunca se aprieta en la primera fila.
+  for (const visible of [3, 7, 10, 17]) {
+    for (let count = visible + 1; count <= visible + 24; count += 1) {
+      const spoken = textOfRows(count, 80);
+      const box = longBox(spoken, { visible });
+      assert.equal(box.rows, count);
+      const world = boxWorld(box);
+      const outcome = await takeHeldDictation(claudeBox, world.io, RECORDED);
+      assert.deepEqual(outcome, { kind: 'text', text: spoken }, `${count} filas con ${visible} a la vista: ${outcome.kind}`);
+      assert.deepEqual([box.value, box.history, box.ignored], ['', false, 0], `${count} filas con ${visible} a la vista`);
+    }
+  }
+}
+{
+  // Quince filas que entran en la caja: no hay nada que subir, pero la tanda de vaciar tampoco puede ser de una
+  // pasada por fila (32 pares, 64 bytes): la CLI la ignora, y el dictado quedaba en su caja.
+  const spoken = textOfRows(15, 120);
+  const box = longBox(spoken, { cols: 120, visible: 17 });
+  assert.ok(box.rows === 15 && readClaudeCodeVoiceBox(box.render().clean).length === 15, 'control: quince filas, todas a la vista');
+  const world = boxWorld(box);
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'text', text: spoken });
+  assert.deepEqual([box.value, box.ignored, world.arrows], ['', 0, []]);
+  assert.ok(world.clears.every((keys) => keys.length < 64));
+}
+{
+  // Si algo no cierra, no se vacia nada: el texto queda en la CLI, entero, y se dice.
+  // 1. El texto cambia mientras se lee: una fila ya vista dice otra cosa.
+  let box = longBox(live.LIVE_LONG_TEXT);
+  let world = boxWorld(box, {
+    afterWrite: (_keys, count) => {
+      if (count === 1) box.value = `${box.value.slice(0, box.value.lastIndexOf('mientras'))}MIENTRAS${box.value.slice(box.value.lastIndexOf('mientras') + 8)}`;
+    },
+  });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'kept' });
+  assert.deepEqual([world.clears, box.rows, box.history], [[], 14, false], 'ni una tecla de vaciar');
+  assert.ok(box.value.includes('MIENTRAS'), 'control: el texto cambio');
+
+  // 2. Le crecen filas mientras se lee.
+  box = longBox(live.LIVE_LONG_TEXT);
+  world = boxWorld(box, {
+    afterWrite: (_keys, count) => {
+      if (count === 1) box.value = `${box.value} ${'y sigue llegando texto '.repeat(6).trim()}`;
+    },
+  });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'kept' });
+  assert.ok(world.clears.length === 0 && box.rows > 14 && box.history === false);
+
+  // 3. El cursor no esta al final (alguien lo subio): lo de abajo no se llega a ver subiendo. No se escribe nada.
+  box = longBox(live.LIVE_LONG_TEXT);
+  box.write(UP.repeat(7));
+  world = boxWorld(box);
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'kept' });
+  assert.deepEqual([world.writes, box.rows], [[], 14]);
+
+  // 4. La terminal ya no acepta escrituras: no se insiste.
+  box = longBox(live.LIVE_LONG_TEXT);
+  world = boxWorld(box, { refuse: () => true });
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, RECORDED), { kind: 'kept' });
+  assert.deepEqual([world.writes, box.rows], [[], 14]);
+
+  // 5. Un texto largo que ya estaba en la caja, con una tecla con la que la CLI no grabo: es del usuario. Ni se
+  //    sube el cursor ni se vacia.
+  box = longBox(live.LIVE_LONG_TEXT);
+  world = boxWorld(box);
+  assert.deepEqual(await takeHeldDictation(claudeBox, world.io, { typed: 60, heldMs: 2_100, state: 'none', before: live.LIVE_LONG_TEXT }), { kind: 'off' });
+  assert.deepEqual([world.writes, world.typed, box.value], [[], [], live.LIVE_LONG_TEXT]);
+
+  // 6. Sin la pantalla entera (lo atenuado y el cursor) no hay como saber en que fila se esta: no se intenta.
+  box = longBox(live.LIVE_LONG_TEXT);
+  world = boxWorld(box);
+  const blind = { screen: async () => (await world.io.snapshot()).clean, wait: world.io.wait, now: world.io.now, clear: world.io.clear };
+  assert.deepEqual(await takeDictation(claudeBox, blind), { kind: 'empty' });
+  assert.deepEqual([world.writes, box.value], [[], live.LIVE_LONG_TEXT]);
+  assert.ok(world.clock >= DICTATION_TIMING.totalMs, 'como un dialogo que tapa la caja: espera el plazo entero');
+}
+
+{
+  // Lo que se le muestra al usuario mientras habla: lo que la CLI lleva escrito, sin el medidor.
+  const partial = (fixture, known = new Map()) => partialOf(claudeBox, shotOf(fixture), known);
+  assert.equal(partial(live.LIVE_HOLDING), null, 'todavia no graba');
+  assert.equal(partial(live.LIVE_FINAL), null, 'ni despues: lo que quedo en la caja ya no es para mostrar');
+  assert.equal(partial(live.LIVE_LISTENING), '', 'grabando sin haber entendido nada: solo el medidor');
+  assert.ok(METER_CHARS.test(shown(live.LIVE_INTERIM_FIRST)) && METER_CHARS.test(shown(live.LIVE_INTERIM_LAST)), 'control: las pantallas traen el medidor');
+  assert.equal(partial(live.LIVE_INTERIM_FIRST), 'Hola,');
+  assert.equal(partial(live.LIVE_INTERIM_LAST), 'Hola, esta es una prueba del dictado con el código nuevo. (1, 2, 3, 4 y');
+  assert.equal(partial(live.LIVE_INTERIM_LAST, new Map()), partialOf(claudeBox, shotOf(live.LIVE_INTERIM_LAST, THREAD), new Map()), 'con un turno a la vista, lo mismo');
+
+  // Cuando el dictado pasa de lo que la caja muestra, las primeras filas se esconden: se siguen contando con lo
+  // que decian. Nueve pantallas de la misma grabacion, de 7 filas a la vista a 7 escondidas.
+  const recording = live.LIVE_LONG_RECORDING;
+  assert.ok(recording.length >= 8 && readClaudeCodeVoiceBox(recording[0].clean) !== null && recording.slice(1).every((fixture) => /↑ \d+ more/.test((fixture.faint ?? []).join('\n'))), 'control: la primera entra entera y las demas esconden filas');
+  const known = new Map();
+  let last = '';
+  for (const [index, fixture] of recording.entries()) {
+    const text = partial(fixture, known);
+    assert.ok(text.startsWith('Frase 1. Este dictado largo tiene que pasar de las 7 filas'), `pantalla ${index}: sigue empezando por el principio`);
+    assert.ok(!METER_CHARS.test(text), `pantalla ${index}: sin el medidor, tampoco el que quedo en una fila que ya no es la ultima`);
+    assert.ok(text.length > last.length, `pantalla ${index}: va creciendo`);
+    last = text;
+  }
+  const alone = partial(recording.at(-1));
+  assert.ok(!alone.startsWith('Frase 1.') && alone.length < last.length - 400, 'control: la ultima pantalla sola no trae el principio');
+  assert.ok(last.endsWith(alone) && Math.abs(last.length - live.LIVE_LONG_TEXT.length) < 20, `casi todo el dictado (${last.length} de ${live.LIVE_LONG_TEXT.length})`);
+  // Si el texto se achica (la CLI corrige lo que entendio) y vuelve a pasar de lo que la caja muestra, lo que se
+  // escondio del texto anterior no vuelve: de las filas que no se vieron esta vez no se sabe nada.
+  assert.equal(partial(live.LIVE_INTERIM_FIRST, known), 'Hola,');
+  assert.equal(partial(recording.at(-1), known), `Hola, ${alone}`);
+}
+
+/**
+ * Una tecla abajo de mentira para `followDictation`: las pantallas desde su momento, y cuando se suelta. Leer la
+ * pantalla lleva un rato, como en la app, y devuelve lo que habia al empezar a leer.
+ */
+function followWorld(timeline, releaseAt, readMs = 40) {
+  let clock = 0;
+  const partials = [];
+  return {
+    partials,
+    get clock() { return clock; },
+    io: {
+      snapshot: async () => {
+        let fixture = timeline[0][1];
+        for (const [at, each] of timeline) if (at <= clock) fixture = each;
+        clock += readMs;
+        return shotOf(fixture);
+      },
+      wait: async (ms) => { clock += ms; },
+      held: () => clock < releaseAt,
+      onPartial: (text) => partials.push({ at: clock, text }),
+    },
+  };
+}
+
+{
+  // Seguir el dictado: cada cambio una vez, en orden, y nada despues de soltar (ahi la caja ya no es para mostrar).
+  // Con 40 ms de lectura y 100 de espera se mira a los 0, 140, 280, 420, 560, 700 y 840 ms.
+  const timeline = [[0, live.LIVE_LISTENING], [300, live.LIVE_INTERIM_FIRST], [600, live.LIVE_INTERIM_LAST], [900, live.LIVE_TRANSCRIBING], [1_300, live.LIVE_FINAL]];
+  const texts = ['Hola,', 'Hola, esta es una prueba del dictado con el código nuevo. (1, 2, 3, 4 y'];
+  let world = followWorld(timeline, 800);
+  await followDictation(claudeBox, world.io, 100);
+  assert.deepEqual(world.partials, [{ at: 460, text: texts[0] }, { at: 740, text: texts[1] }], 'sin un primer aviso vacio, y sin repetir lo que no cambio');
+  assert.ok(world.clock >= 800 && world.clock < 1_000, 'termina al soltar');
+  // Soltar mientras se lee la pantalla (a los 720, con la lectura de los 700 en curso): lo que se vio con la tecla
+  // ya suelta no se publica.
+  world = followWorld(timeline, 720);
+  await followDictation(claudeBox, world.io, 100);
+  assert.deepEqual(world.partials, [{ at: 460, text: texts[0] }]);
+  // Con la tecla todavia abajo, lo que la CLI deja en la caja al terminar no se publica: eso ya no es "a medias".
+  world = followWorld(timeline, 2_000);
+  await followDictation(claudeBox, world.io, 100);
+  assert.deepEqual(world.partials.map((entry) => entry.text), [...texts, 'Hola, esta es una prueba del dictado con el código nuevo. (1, 2, 3, 4 y 5).']);
+  assert.ok(world.clock >= 2_000 && !world.partials.some((entry) => entry.text === live.LIVE_FINAL_TEXT));
+  // Mira seguido, pero no en cada vuelta del reloj.
+  assert.ok(FOLLOW_POLL_MS >= 60 && FOLLOW_POLL_MS <= 250);
+
+  // Solo lo declara la CLI que escribe mientras graba. Antigravity deja el texto al final: como siempre.
+  assert.equal(claudeBox.interim, true);
+  assert.equal(typeof claudeBox.long?.readWindow, 'function');
+  assert.equal(claudeBox.long.upKey, UP);
+  assert.deepEqual([agyBox.interim, agyBox.long], [undefined, undefined]);
+  // Y el servidor lo sigue solo de una CLI que lo declara y a la que se vio grabar.
+  const socket = readFileSync(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  assert.ok(/if \(verdict === 'recording' && spec\.interim === true\) \{\s*await followDictation\(/.test(socket), 'terminal-socket.ts: followDictation solo grabando y con `interim`');
+  assert.equal(socket.match(/followDictation\(/g).length, 1);
+}
+
+{
+  // Lo que viaja: el texto a medias, que puede ser vacio.
+  const partial = (fields) => parseServerMessage(JSON.stringify({ type: 'agent.voice.partial', terminalId: 't1', mode: 'dictation', text: 'hola', ...fields }));
+  assert.deepEqual(partial({}), { type: 'agent.voice.partial', terminalId: 't1', mode: 'dictation', text: 'hola' });
+  assert.equal(partial({ text: '' })?.text, '');
+  for (const bad of [{ terminalId: '' }, { terminalId: 7 }, { mode: 'otro' }, { text: 7 }, { text: null }]) assert.equal(partial(bad), null, JSON.stringify(bad));
+
+  // El cuadro lo muestra solo de un dictado abierto en la pestana que se ve.
+  const message = { terminalId: 't1', mode: 'dictation' };
+  for (const phase of ['listening', 'transcribing']) assert.equal(acceptsPartial({ phase, mode: 'dictation', terminalId: 't1' }, message), true, phase);
+  assert.equal(acceptsPartial({ phase: 'idle', mode: null, terminalId: 't1' }, message), false, 'sin dictado: uno que llega tarde, despues de cancelar');
+  assert.equal(acceptsPartial({ phase: 'idle', mode: 'dictation', terminalId: 't1' }, message), false);
+  assert.equal(acceptsPartial({ phase: 'listening', mode: 'dictation', terminalId: 't2' }, message), false, 'otra pestana');
+  assert.equal(acceptsPartial({ phase: 'listening', mode: 'dictation', terminalId: null }, message), false);
+  assert.equal(acceptsPartial({ phase: 'listening', mode: 'live', terminalId: 't1' }, message), false, 'la voz en vivo no dicta al cuadro');
+  assert.equal(acceptsPartial({ phase: 'listening', mode: 'dictation', terminalId: 't1' }, { terminalId: 't1', mode: 'live' }), false);
+
+  // Y lo pinta donde va a quedar el texto final, con la misma separacion: al llegar, nada se mueve.
+  const cases = [
+    ['', 0, 0],
+    ['antes despues', 5, 5],
+    ['antes despues', 6, 6],
+    ['antes', 5, 5],
+    ['despues', 0, 0],
+    ['una linea\n', 10, 10],
+    ['cambia esto por lo dictado', 7, 11],
+  ];
+  for (const [value, start, end] of cases) {
+    const preview = dictationPreview(value, start, end, 'uno dos');
+    assert.deepEqual(preview, { before: value.slice(0, start), partial: dictationInsertion(value, start, end, 'uno dos'), after: value.slice(end) }, JSON.stringify(value));
+    assert.ok(preview.partial.includes('uno dos'));
+  }
+  assert.deepEqual(dictationPreview('antes despues', 5, 5, 'uno dos'), { before: 'antes', partial: ' uno dos', after: ' despues' });
+  assert.deepEqual(dictationPreview('antes despues', 5, 5, '  uno dos '), { before: 'antes', partial: ' uno dos', after: ' despues' }, 'como el texto final, sin espacios en los extremos');
+  assert.deepEqual(dictationPreview('corto', 40, 2, 'uno'), { before: 'co', partial: ' uno', after: '' }, 'una seleccion fuera de rango o al reves no rompe');
+  for (const nothing of ['', '   ', '\n']) assert.equal(dictationPreview('antes', 5, 5, nothing), null, 'sin nada entendido todavia no se pinta nada');
+  const composer = readFileSync(new URL('../../web/src/Composer.tsx', import.meta.url), 'utf8');
+  const hook = readFileSync(new URL('../../web/src/useComposerVoice.ts', import.meta.url), 'utf8');
+  assert.ok(/dictationPreview\(/.test(composer) && /className="composer-dictation"/.test(composer), 'Composer.tsx pinta el dictado en curso');
+  assert.ok(/message\.type === 'agent\.voice\.partial'/.test(hook) && /acceptsPartial\(/.test(hook), 'useComposerVoice.ts lo recibe');
+}
+
+{
+  // Una pestana que se engancha sin estar a la vista (el panel oculto) no puede medirse: toma lo ultimo que midio
+  // otra de su grupo, y no el 80x24 con el que nace la terminal, que dejaba una CLI con 7 filas de caja.
+  assert.deepEqual(parseTerminalSize('74x37'), { cols: 74, rows: 37 });
+  assert.deepEqual(parseTerminalSize(formatTerminalSize({ cols: 212, rows: 58 })), { cols: 212, rows: 58 });
+  for (const bad of ['', '80', '80x', 'x24', '80x24x3', 'axb', '0x0', '19x24', '80x4', '501x40', '80x201', '8e1x24', '-80x24', '80.5x24']) {
+    assert.equal(parseTerminalSize(bad), null, bad);
+  }
+  assert.equal(recallTerminalSize('check-voz'), null, 'sin nada medido no se inventa un tamano');
+  rememberTerminalSize('check-voz', { cols: 74, rows: 37 });
+  assert.deepEqual(recallTerminalSize('check-voz'), { cols: 74, rows: 37 });
+  rememberTerminalSize('check-voz', { cols: 2, rows: 1 });
+  assert.deepEqual(recallTerminalSize('check-voz'), { cols: 74, rows: 37 }, 'una medida rota (una caja sin lugar) no pisa la buena');
+  rememberTerminalSize('check-voz', { cols: 120, rows: 45 });
+  assert.deepEqual(recallTerminalSize('check-voz'), { cols: 120, rows: 45 });
+  assert.equal(recallTerminalSize('check-otro-grupo'), null, 'cada grupo, lo suyo: una consola no mide lo que la CLI');
+  const view = readFileSync(new URL('../../web/src/TerminalView.tsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../../web/src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(/recallTerminalSize\(sizeGroup\)/.test(view) && /rememberTerminalSize\(sizeGroup,/.test(view), 'TerminalView.tsx recuerda y toma el tamano');
+  assert.ok(/sizeGroup="agent"/.test(app), 'App.tsx: las terminales de los agentes comparten grupo');
+}
+
+console.log('Capacidades de voz nativa, versiones, secuencias de PTY, liberación por socket, dictado al cuadro, gesto de Espacio, dictado apagado y dictado con el micrófono abierto (texto a medias, caja larga, tamaño sin panel): todo bien.');
