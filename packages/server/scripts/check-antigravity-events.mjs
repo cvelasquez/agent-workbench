@@ -2549,9 +2549,12 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
   check('8 el dialogo explica por que no hay fragmento', ui.statusLineNoFragmentText().includes('cmd /c'));
   check('D15 el hilo de una conversacion sin transcript lo dice', ui.noTranscriptText().includes('transcript') && ui.noTranscriptText().includes('reanudar'));
 
-  check('R10 solo Antigravity avisa que /model queda como predeterminado',
-    ui.savesModelChoiceFor('antigravity') === true && ui.savesModelChoiceFor('claude-code') === false &&
-    ui.savesModelChoiceFor('codex') === false && ui.savesModelChoiceFor('opencode') === false && ui.savesModelChoiceFor(null) === false);
+  // Desde el hito 61 tambien Claude Code avisa lo de /model (§4.8.3, M2), y no lo de /effort.
+  check('R10 Antigravity avisa que /model y el esfuerzo quedan como predeterminados; Claude Code, solo /model',
+    ui.savesModelChoiceFor('antigravity') === true && ui.savesModelChoiceFor('claude-code') === true &&
+    ui.savesModelChoiceFor('codex') === false && ui.savesModelChoiceFor('opencode') === false && ui.savesModelChoiceFor(null) === false &&
+    ui.savesEffortChoiceFor('antigravity') === true && ui.savesEffortChoiceFor('claude-code') === false &&
+    ui.savesEffortChoiceFor('codex') === false && ui.savesEffortChoiceFor('opencode') === false && ui.savesEffortChoiceFor(null) === false);
 
   // Lo que el cliente recibe cuando cambia la configuracion: la lista con la status line nueva.
   const agyInfo = (state) => ({

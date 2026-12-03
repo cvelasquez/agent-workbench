@@ -3,8 +3,8 @@
  *
  * Los de la copia propia (hito 28), los del acceso remoto (hito 37), desde el
  * Hito 41 la consola que abre una nueva y las CLIs apagadas (§6.32), desde el
- * 51 si se programan mensajes (§6.39) y desde el 60 con que esfuerzo se abre
- * cada CLI (§4.8.2). Archivo aparte de
+ * 51 si se programan mensajes (§6.39), desde el 60 con que esfuerzo se abre
+ * cada CLI (§4.8.2) y desde el 61 con que modelo (§4.8.3). Archivo aparte de
  * `workspace.json` por lo de siempre: ese se reescribe entero en cada cambio de
  * pestanas y dos instancias se lo pisan (CLAUDE.md 6.5).
  *
@@ -38,11 +38,14 @@ import {
   asRecord,
   isAgentId,
   isEffortLevel,
+  isModelAlias,
   isRemotePort,
   parseLaunchEffortSettings,
+  parseLaunchModelSettings,
   type AgentId,
   type ConsoleShellId,
   type LaunchEffortSettings,
+  type LaunchModelSettings,
 } from '@agent-workbench/shared';
 import { appSettingsPath } from './paths.js';
 import { writeFileAtomic } from './vault/write.js';
@@ -101,12 +104,26 @@ export interface AgentsSettings {
    * el registro lo vuelve a validar contra la CLI al lanzar.
    */
   launchEffort: LaunchEffortSettings;
+  /**
+   * Hito 61 (§4.8.3): con que modelo empieza la app las conversaciones nuevas
+   * de cada CLI, por su alias, por ejemplo `{ "claude-code": "opus[1m]" }`. Sin
+   * entrada, la CLI arranca con el de su configuracion. Una conversacion que se
+   * reanuda sigue con el suyo, y el registro lo vuelve a validar contra la CLI
+   * al lanzar.
+   */
+  launchModel: LaunchModelSettings;
 }
 
 /** Hito 60: el esfuerzo al abrir de una CLI; `effort` null lo quita. */
 export interface LaunchEffortPatch {
   agent: AgentId;
   effort: string | null;
+}
+
+/** Hito 61: el modelo al abrir de una CLI; `model` null lo quita. */
+export interface LaunchModelPatch {
+  agent: AgentId;
+  model: string | null;
 }
 
 /**
@@ -131,7 +148,10 @@ export interface SettingsPatch {
   vault?: Partial<VaultSettings>;
   remote?: Partial<RemoteSettings>;
   console?: Partial<ConsoleSettings>;
-  agents?: Partial<Omit<AgentsSettings, 'launchEffort'>> & { launchEffort?: LaunchEffortPatch };
+  agents?: Partial<Omit<AgentsSettings, 'launchEffort' | 'launchModel'>> & {
+    launchEffort?: LaunchEffortPatch;
+    launchModel?: LaunchModelPatch;
+  };
   scheduledMessages?: Partial<ScheduledMessagesSettings>;
 }
 
@@ -141,7 +161,7 @@ export function defaultAppSettings(): AppSettings {
     vault: { enabled: false, dir: null, toolResultMaxChars: VAULT_TOOL_RESULT_DEFAULT_CHARS, notes: true },
     remote: { enabled: false, port: REMOTE_DEFAULT_PORT },
     console: { shell: 'auto' },
-    agents: { disabled: [], launchEffort: {} },
+    agents: { disabled: [], launchEffort: {}, launchModel: {} },
     scheduledMessages: { enabled: false },
   };
 }
@@ -198,6 +218,17 @@ export function parseAppSettings(
       warn(`[settings] ignoring the launch effort of ${named}: unknown CLI or level`);
     }
   }
+  // Hito 61. Lo mismo con el modelo: un alias sin forma de alias se descarta y se avisa.
+  const rawModels = agentsRecord === null ? undefined : agentsRecord['launchModel'];
+  const launchModel = parseLaunchModelSettings(rawModels);
+  if (launchModel !== null) {
+    settings.agents.launchModel = launchModel;
+    const dropped = Object.keys(asRecord(rawModels) ?? {}).filter((agent) => !(agent in launchModel));
+    if (dropped.length > 0) {
+      const named = dropped.map((agent) => JSON.stringify(agent.slice(0, 40))).join(', ');
+      warn(`[settings] ignoring the launch model of ${named}: unknown CLI or model`);
+    }
+  }
   // Hito 51, tambien antes de la copia.
   const scheduledRecord = asRecord(record['scheduledMessages']);
   settings.scheduledMessages.enabled = (scheduledRecord === null ? null : asBoolean(scheduledRecord['enabled'])) ?? false;
@@ -233,6 +264,7 @@ function frozen(settings: AppSettings): AppSettings {
     agents: Object.freeze({
       disabled: Object.freeze([...settings.agents.disabled]) as AgentId[],
       launchEffort: Object.freeze({ ...settings.agents.launchEffort }),
+      launchModel: Object.freeze({ ...settings.agents.launchModel }),
     }),
     scheduledMessages: Object.freeze({ ...settings.scheduledMessages }),
   });
@@ -351,7 +383,11 @@ export class SettingsStore {
         vault: { ...this.current.vault },
         remote: { ...this.current.remote },
         console: { ...this.current.console },
-        agents: { disabled: [...this.current.agents.disabled], launchEffort: { ...this.current.agents.launchEffort } },
+        agents: {
+          disabled: [...this.current.agents.disabled],
+          launchEffort: { ...this.current.agents.launchEffort },
+          launchModel: { ...this.current.agents.launchModel },
+        },
         scheduledMessages: { ...this.current.scheduledMessages },
       };
       const vault = patch.vault ?? {};
@@ -375,6 +411,14 @@ export class SettingsStore {
         }
         if (effort.effort === null) delete next.agents.launchEffort[effort.agent];
         else next.agents.launchEffort[effort.agent] = effort.effort;
+      }
+      const model = patch.agents?.launchModel;
+      if (model !== undefined) {
+        if (!isAgentId(model.agent) || (model.model !== null && !isModelAlias(model.model))) {
+          throw new Error(`The launch model isn't valid: ${JSON.stringify(model)}`);
+        }
+        if (model.model === null) delete next.agents.launchModel[model.agent];
+        else next.agents.launchModel[model.agent] = model.model;
       }
       if (patch.scheduledMessages?.enabled !== undefined) next.scheduledMessages.enabled = patch.scheduledMessages.enabled;
       const remote = patch.remote ?? {};

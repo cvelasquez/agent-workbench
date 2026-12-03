@@ -20,6 +20,7 @@ import {
   MODEL_OPTIONS,
   PERMISSION_MODE_CYCLE,
   launchEffortFor,
+  launchModelFor,
   type AgentCapabilities,
   type NativeVoiceCapability,
   type StatusLineSetupInfo,
@@ -186,11 +187,29 @@ export function supportsClaudeLaunchEffortVersion(version: string | null): boole
   return versionAtLeast(version, [2, 1, 332]);
 }
 
+/**
+ * Hito 61 (§4.8.3). `--model <alias>` medido con la 2.1.335 (M1 a M11): los
+ * alias del combo sin "Por defecto", que la CLI resuelve al ultimo modelo de
+ * cada familia; no escribe en `settings.json`; y al reanudar sin el, la
+ * conversacion sigue con el ultimo modelo que uso. `haiku[1m]` no existe (la
+ * CLI lo muestra crudo) y no esta en el combo, asi que tampoco aca. Un alias que
+ * la CLI no conoce la deja arrancar igual, con un aviso (M7): por eso solo se
+ * ofrece lo medido, y una familia nueva entra con un parche.
+ */
+export const CLAUDE_CODE_LAUNCH_MODELS: readonly string[] = MODEL_OPTIONS.filter(
+  (option) => option.value !== 'default',
+).map((option) => option.value);
+
+export function supportsClaudeLaunchModelVersion(version: string | null): boolean {
+  return versionAtLeast(version, [2, 1, 335]);
+}
+
 export function claudeCapabilitiesForVersion(version: string | null): AgentCapabilities {
   return {
     ...CLAUDE_CODE_CAPABILITIES,
     ...(supportsClaudeNativeVoiceVersion(version) ? { nativeVoice: CLAUDE_CODE_NATIVE_VOICE } : {}),
     ...(supportsClaudeLaunchEffortVersion(version) ? { launchEfforts: CLAUDE_CODE_LAUNCH_EFFORTS } : {}),
+    ...(supportsClaudeLaunchModelVersion(version) ? { launchModels: CLAUDE_CODE_LAUNCH_MODELS } : {}),
   };
 }
 
@@ -333,12 +352,15 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions = {}):
         `cmd /c` (shim de npm, §3.1). Sin el, los argumentos son los de siempre.
       */
       const effort = launchEffortFor(claudeCapabilitiesForVersion(locatedVersion), input.effort);
+      // Hito 61: el modelo de Ajustes, igual. Solo llega a una conversacion que empieza (lo decide el registro).
+      const model = launchModelFor(claudeCapabilitiesForVersion(locatedVersion), input.model);
       return {
         file: input.location.file,
         args: [
           ...input.location.prefixArgs,
           '--permission-mode',
           readOnlyMode ?? LAUNCH_PERMISSION_MODE,
+          ...(model !== null ? ['--model', model] : []),
           ...(effort !== null ? ['--effort', effort] : []),
           ...(input.resumeSessionId !== null
             ? ['--resume', input.resumeSessionId]
@@ -397,7 +419,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions = {}):
     // Sin foco no la pide (§4.4.5): el foco que se le reporta es el de la pestana.
     focusByTab: true,
 
-    defaults: (cwd, sessionModel) => readAgentDefaults(cwd, sessionModel ?? null),
+    defaults: (cwd, sessionModel, launchModel) => readAgentDefaults(cwd, sessionModel ?? null, launchModel ?? null),
 
     /** La carpeta de la CLI. No se lista ni se entra: regla 2.1. */
     protectedDirs: () => [path.join(homedir(), '.claude')],

@@ -1,7 +1,8 @@
 /**
  * Lo que Ajustes lee y cambia del servidor (Hito 41, §6.32): con que consola
  * abre una nueva, que CLIs no se usan y, desde el hito 60, con que esfuerzo se
- * abre cada CLI que lo acepta al arrancar (§4.8.2).
+ * abre cada CLI que lo acepta al arrancar (§4.8.2); desde el 61, tambien con
+ * que modelo empiezan sus conversaciones nuevas (§4.8.3).
  *
  * Como el acceso remoto: el estado es uno solo y lo manda el servidor —al
  * conectar y en cada cambio (`settings.status`)—. Un servidor anterior no lo
@@ -26,6 +27,8 @@ export interface AppSettingsApi {
   setScheduledMessages: (enabled: boolean) => void;
   /** Hito 60: el esfuerzo al abrir de una CLI; null vuelve a "el de su configuracion". */
   setLaunchEffort: (agent: AgentId, effort: string | null) => void;
+  /** Hito 61: el modelo al abrir de una CLI; null vuelve a "el de su configuracion". */
+  setLaunchModel: (agent: AgentId, model: string | null) => void;
   dismissProblem: () => void;
 }
 
@@ -69,7 +72,20 @@ export function useAppSettings(connection: AgentConnection): AppSettingsApi {
     (agent: AgentId, effort: string | null) => connection.send({ type: 'settings.update', launchEffort: { agent, effort } }),
     [connection],
   );
+  const setLaunchModel = useCallback(
+    (agent: AgentId, model: string | null) => connection.send({ type: 'settings.update', launchModel: { agent, model } }),
+    [connection],
+  );
   const dismissProblem = useCallback(() => setProblem(null), []);
 
-  return { status, problem, setConsoleShell, setDisabledAgents, setScheduledMessages, setLaunchEffort, dismissProblem };
+  return {
+    status,
+    problem,
+    setConsoleShell,
+    setDisabledAgents,
+    setScheduledMessages,
+    setLaunchEffort,
+    setLaunchModel,
+    dismissProblem,
+  };
 }

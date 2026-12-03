@@ -10,7 +10,7 @@
  * servidor encontro instaladas.
  */
 
-import { isAgentId, isEffortLevel, type AgentId } from './agents.js';
+import { isAgentId, isEffortLevel, isModelAlias, type AgentId } from './agents.js';
 import { asArrayFiltered, asLiteral, asNonEmptyString, asRecord } from './validation.js';
 
 /**
@@ -64,10 +64,35 @@ export interface AppSettingsStatus {
    * anterior no lo manda: vacio.
    */
   launchEffort: LaunchEffortSettings;
+  /**
+   * Hito 61 (§4.8.3): con que modelo empieza la app las conversaciones nuevas
+   * de cada CLI que lo acepta al arrancar. Una CLI que no esta, "el de su
+   * configuracion". Un servidor anterior no lo manda: vacio.
+   */
+  launchModel: LaunchModelSettings;
 }
 
 /** El esfuerzo al abrir de cada CLI que lo tiene elegido (hito 60). */
 export type LaunchEffortSettings = Partial<Record<AgentId, string>>;
+
+/** El modelo al abrir de cada CLI que lo tiene elegido, por su alias (hito 61). */
+export type LaunchModelSettings = Partial<Record<AgentId, string>>;
+
+/**
+ * Los alias guardados de cada CLI, sin los que no sirven. Como el esfuerzo:
+ * una CLI que esta build no conoce, o un alias sin forma de alias
+ * (`opus&calc`, `OPUS`), se descarta solo, sin llevarse el resto. null si no
+ * es un objeto.
+ */
+export function parseLaunchModelSettings(value: unknown): LaunchModelSettings | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const parsed: LaunchModelSettings = {};
+  for (const [agent, model] of Object.entries(record)) {
+    if (isAgentId(agent) && isModelAlias(model)) parsed[agent] = model;
+  }
+  return parsed;
+}
 
 /**
  * Los niveles guardados de cada CLI, sin los que no sirven. Una CLI que esta
@@ -121,7 +146,18 @@ export function parseAppSettingsStatus(value: unknown): AppSettingsStatus | null
   const scheduledMessages = record['scheduledMessages'] === true;
   // Ausente en un servidor anterior al hito 60: ninguna CLI tiene esfuerzo al abrir.
   const launchEffort = parseLaunchEffortSettings(record['launchEffort']) ?? {};
-  return { consoleShell, consoleShells, shellName, disabledAgents, disabledAtStart, scheduledMessages, launchEffort };
+  // Ausente en un servidor anterior al hito 61: ninguna CLI tiene modelo al abrir.
+  const launchModel = parseLaunchModelSettings(record['launchModel']) ?? {};
+  return {
+    consoleShell,
+    consoleShells,
+    shellName,
+    disabledAgents,
+    disabledAtStart,
+    scheduledMessages,
+    launchEffort,
+    launchModel,
+  };
 }
 
 /**
@@ -143,6 +179,25 @@ function parseLaunchEffortChange(value: unknown): LaunchEffortChange | null {
   return { agent, effort };
 }
 
+/**
+ * Hito 61: el modelo al abrir de una CLI. `model` null vuelve a "el de su
+ * configuracion": la app la lanza sin `--model`.
+ */
+export interface LaunchModelChange {
+  agent: AgentId;
+  model: string | null;
+}
+
+function parseLaunchModelChange(value: unknown): LaunchModelChange | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const agent = record['agent'];
+  const model = record['model'];
+  if (typeof agent !== 'string' || !isAgentId(agent)) return null;
+  if (model !== null && !isModelAlias(model)) return null;
+  return { agent, model };
+}
+
 /** El cambio que pide Ajustes: al menos uno. */
 export interface AppSettingsChange {
   consoleShell?: ConsoleShellId;
@@ -151,6 +206,8 @@ export interface AppSettingsChange {
   scheduledMessages?: boolean;
   /** Hito 60: el esfuerzo al abrir de una CLI. */
   launchEffort?: LaunchEffortChange;
+  /** Hito 61: el modelo al abrir de una CLI. */
+  launchModel?: LaunchModelChange;
 }
 
 export function parseAppSettingsChange(record: Record<string, unknown>): AppSettingsChange | null {
@@ -158,12 +215,28 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
   const rawAgents = record['disabledAgents'];
   const rawScheduled = record['scheduledMessages'];
   const rawEffort = record['launchEffort'];
+  const rawModel = record['launchModel'];
   const consoleShell = rawShell === undefined ? undefined : asConsoleShellId(rawShell);
   const disabledAgents = rawAgents === undefined ? undefined : asAgentIdList(rawAgents);
   const scheduledMessages = rawScheduled === undefined ? undefined : typeof rawScheduled === 'boolean' ? rawScheduled : null;
   const launchEffort = rawEffort === undefined ? undefined : parseLaunchEffortChange(rawEffort);
-  if (consoleShell === null || disabledAgents === null || scheduledMessages === null || launchEffort === null) return null;
-  if (consoleShell === undefined && disabledAgents === undefined && scheduledMessages === undefined && launchEffort === undefined) {
+  const launchModel = rawModel === undefined ? undefined : parseLaunchModelChange(rawModel);
+  if (
+    consoleShell === null ||
+    disabledAgents === null ||
+    scheduledMessages === null ||
+    launchEffort === null ||
+    launchModel === null
+  ) {
+    return null;
+  }
+  if (
+    consoleShell === undefined &&
+    disabledAgents === undefined &&
+    scheduledMessages === undefined &&
+    launchEffort === undefined &&
+    launchModel === undefined
+  ) {
     return null;
   }
   return {
@@ -171,5 +244,6 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
     ...(disabledAgents !== undefined ? { disabledAgents } : {}),
     ...(scheduledMessages !== undefined ? { scheduledMessages } : {}),
     ...(launchEffort !== undefined ? { launchEffort } : {}),
+    ...(launchModel !== undefined ? { launchModel } : {}),
   };
 }

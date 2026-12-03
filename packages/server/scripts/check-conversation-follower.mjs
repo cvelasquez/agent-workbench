@@ -244,6 +244,24 @@ check('si la entrada del modelo no trae nivel, no se toma prestado el de otro de
     (await readAgentDefaults(projectDir, 'claude-haiku-4-5-20251001')).effort === null);
 check('un modelo de sesion que no es de ninguna familia (la linea de un error) no decide: vale el alias',
   (await readAgentDefaults(projectDir, '<synthetic>')).effort === 'xhigh');
+
+// Hito 61 (§4.8.3): la conversacion que la app empezo con `--model` anuncia ese
+// modelo y no el de `model`, con el esfuerzo que la configuracion guarda para su
+// familia y la ventana que dice su alias: `opus` pelado no dice 1M aunque la
+// configuracion diga `opus[1m]`.
+const launchedFable = await readAgentDefaults(projectDir, null, 'fable');
+check('61 con el modelo del arranque, el alias es ese y el esfuerzo el de su familia',
+  launchedFable.model === 'fable' && launchedFable.effort === 'high', JSON.stringify(launchedFable));
+const launchedOpus = await readAgentDefaults(projectDir, null, 'opus');
+check('61 la ventana sale del alias del arranque, no del configurado',
+  launchedOpus.model === 'opus' && launchedOpus.contextWindow === null && launchedOpus.effort === 'xhigh' &&
+    (await readAgentDefaults(projectDir, null, 'opus[1m]')).contextWindow === 1000000, JSON.stringify(launchedOpus));
+check('61 una familia sin nivel guardado no toma prestado el de otra',
+  (await readAgentDefaults(projectDir, null, 'sonnet')).effort === null);
+check('61 si la sesion ya uso un modelo, el esfuerzo sigue siendo el de ese',
+  (await readAgentDefaults(projectDir, 'claude-fable-5-1[1m]', 'opus')).effort === 'high');
+check('61 sin modelo del arranque, todo como antes',
+  JSON.stringify(await readAgentDefaults(projectDir, null, null)) === JSON.stringify(byAlias));
 await writeFile(settingsFile, JSON.stringify({
   model: 'opus',
   modelSettings: { 'claude-opus-5': { effortLevel: 'xhigh' } },

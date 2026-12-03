@@ -403,6 +403,8 @@ async function main(): Promise<void> {
     (cwd) => worktreeLinks.tabWorktree(cwd),
     // Hito 60: el esfuerzo al abrir de Ajustes; el registro lo valida contra la CLI al lanzar.
     (agent) => settings.get().agents.launchEffort[agent] ?? null,
+    // Hito 61: y el modelo al abrir; el registro lo valida y lo pide solo para una conversacion que empieza.
+    (agent) => settings.get().agents.launchModel[agent] ?? null,
   );
   const worktrees = new WorktreeService({
     store: worktreeStore,

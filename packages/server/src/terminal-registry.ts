@@ -17,6 +17,7 @@ import { stat } from 'node:fs/promises';
 import {
   insertionIndex,
   launchEffortFor,
+  launchModelFor,
   serverText,
   type AgentId,
   type SessionId,
@@ -227,6 +228,11 @@ export class TerminalRegistry extends EventEmitter {
      * validar. Sin quien conteste, toda CLI se lanza como siempre.
      */
     private readonly launchEffortOf: (agent: AgentId) => string | null = () => null,
+    /**
+     * Hito 61 (§4.8.3). El modelo al abrir que Ajustes guardo para una CLI, sin
+     * validar. Sin quien conteste, toda CLI se lanza como siempre.
+     */
+    private readonly launchModelOf: (agent: AgentId) => string | null = () => null,
   ) {
     super();
   }
@@ -629,6 +635,7 @@ export class TerminalRegistry extends EventEmitter {
     let adapter: AgentAdapter | null = null;
     let launchedSessionId = sessionId;
     let launchEffort: string | null = null;
+    let launchModel: string | null = null;
     const env = this.agents.composedEnvironment(process.env);
     // Uno por proceso: con el, el adaptador casa lo que preparo al lanzar con su gancho.
     const launchToken = randomUUID();
@@ -641,6 +648,16 @@ export class TerminalRegistry extends EventEmitter {
         guardado pudo quedar de otra version, o escribirlo cualquiera a mano.
       */
       launchEffort = agent === null ? null : launchEffortFor(adapter.capabilities, this.launchEffortOf(agent));
+      /*
+        Hito 61: el modelo de Ajustes, igual, pero **solo en una conversacion que
+        empieza**: una nueva, la de revision, la de "Continuar con…" o una
+        dormida que todavia no tenia archivo. Al reanudar no se pide: la
+        conversacion sigue con el ultimo modelo que uso (§4.8.3, M9 y M11), y asi
+        lo que el usuario eligio en el combo sobrevive a que la pestana duerma.
+        El esfuerzo, en cambio, va siempre: la CLI no lo conserva al reanudar.
+      */
+      launchModel =
+        agent === null || options.resume ? null : launchModelFor(adapter.capabilities, this.launchModelOf(agent));
       const launchInput: LaunchInput = {
           location,
           cwd,
@@ -651,6 +668,8 @@ export class TerminalRegistry extends EventEmitter {
           ...(review ? { readOnly: true } : {}),
           // Hito 60: lo mismo con el esfuerzo. Sin el ajuste, la CLI se lanza como antes.
           ...(launchEffort !== null ? { effort: launchEffort } : {}),
+          // Hito 61: y el modelo, solo si la conversacion empieza.
+          ...(launchModel !== null ? { model: launchModel } : {}),
       };
       const plan: LaunchPlan = await resolveLaunchPlan(async () => {
         await launching.beforeLaunch?.(launchInput, env);
@@ -702,6 +721,7 @@ export class TerminalRegistry extends EventEmitter {
               sleeping: false,
               launchedAt: null,
               launchEffort: null,
+              launchModel: null,
             };
             target.stopWatchingActivity?.();
             target.stopWatchingActivity = null;
@@ -737,6 +757,8 @@ export class TerminalRegistry extends EventEmitter {
       launchedAt,
       // Hito 60: con que esfuerzo arranco este proceso, para el combo antes de la primera respuesta.
       launchEffort,
+      // Hito 61: y con que modelo empezo su conversacion, si la empezo la app con uno.
+      launchModel,
     };
     this.watchActivity(entry);
 

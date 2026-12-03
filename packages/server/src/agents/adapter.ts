@@ -83,6 +83,13 @@ export interface LaunchInput {
    * antes. Solo lo usa la que lo declara. Ausente, como siempre.
    */
   effort?: string;
+  /**
+   * Hito 61 (§4.8.3). El modelo con que empieza la conversacion, uno de los que
+   * la CLI declara en `capabilities.launchModels`. Solo llega a una conversacion
+   * que empieza: el registro no lo pide al reanudar, porque una conversacion
+   * reanudada sigue con el ultimo modelo que uso. Ausente, como siempre.
+   */
+  model?: string;
 }
 
 export type LaunchSession =
@@ -1313,8 +1320,12 @@ export interface AgentAdapter {
    * uso alguno: una CLI que al reanudar sigue con el modelo de la sesion aplica
    * el esfuerzo guardado para **ese** modelo, y es el que hay que anunciar
    * (§5.4). Quien no distingue por modelo lo ignora.
+   *
+   * `launchModel` es el modelo con que la app empezo la conversacion del
+   * proceso de ahora (`--model`, hito 61, §4.8.3): manda sobre el de la
+   * configuracion. Quien no lo declara en `launchModels` nunca lo recibe.
    */
-  defaults(cwd: string, sessionModel?: string | null): Promise<AgentDefaults | null>;
+  defaults(cwd: string, sessionModel?: string | null, launchModel?: string | null): Promise<AgentDefaults | null>;
   /** Carpetas que el selector de directorios no lista ni deja entrar. */
   protectedDirs(): readonly string[];
 

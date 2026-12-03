@@ -14,7 +14,8 @@
  *  - **De esta ventana** (el idioma, el tema de la terminal, los paneles): se
  *    guardan con las preferencias de la ventana (§6.26) y valen enseguida.
  *  - **Del servidor** (la consola, las CLIs, desde el hito 51 los mensajes
- *    programados y desde el 60 el esfuerzo al abrir): van a `settings.json`. Una ventana remota los ve pero no los
+ *    programados, desde el 60 el esfuerzo al abrir y desde el 61 el modelo):
+ *    van a `settings.json`. Una ventana remota los ve pero no los
  *    cambia, y con un servidor anterior no aparecen. Las CLIs valen al
  *    reiniciar, y la ventana lo dice mientras falte.
  *
@@ -24,7 +25,7 @@
 import { useEffect, useState } from 'react';
 import type { AgentId, AgentInfo, ConsoleShellId } from '@agent-workbench/shared';
 import { scheduledNeedsStatusLine } from './agent-ui.js';
-import { effortLevelLabel } from './AgentControls.js';
+import { effortLevelLabel, modelAliasLabel } from './AgentControls.js';
 import { t, type MessageKey } from './i18n/index.js';
 import { LocaleMenu } from './LocaleMenu.js';
 import { NarratorSettings } from './NarratorControls.js';
@@ -107,11 +108,13 @@ export function SettingsDialog({
   const [pendingDisabled, setPendingDisabled] = useState<AgentId[] | null>(null);
   const [pendingScheduled, setPendingScheduled] = useState<boolean | null>(null);
   const [pendingEffort, setPendingEffort] = useState<{ agent: AgentId; effort: string | null } | null>(null);
+  const [pendingModel, setPendingModel] = useState<{ agent: AgentId; model: string | null } | null>(null);
   useEffect(() => {
     setPendingShell(null);
     setPendingDisabled(null);
     setPendingScheduled(null);
     setPendingEffort(null);
+    setPendingModel(null);
   }, [status, appSettings.problem]);
   const shownShell = pendingShell ?? status?.consoleShell ?? 'auto';
   const shownDisabled = pendingDisabled ?? status?.disabledAgents ?? [];
@@ -122,6 +125,12 @@ export function SettingsDialog({
   );
   const shownEffort = (agent: AgentId): string =>
     (pendingEffort?.agent === agent ? pendingEffort.effort : status?.launchEffort[agent]) ?? '';
+  // Hito 61 (§4.8.3): las que aceptan el modelo al arrancar, con el mismo criterio.
+  const launchModelAgents = agents.filter(
+    (agent) => agent.available && !shownDisabled.includes(agent.id) && (agent.capabilities.launchModels?.length ?? 0) > 0,
+  );
+  const shownModel = (agent: AgentId): string =>
+    (pendingModel?.agent === agent ? pendingModel.model : status?.launchModel[agent]) ?? '';
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -299,6 +308,39 @@ export function SettingsDialog({
               </ul>
               <p className="modal-hint">{t('settings.cli.hint')}</p>
               {restartPending && <p className="settings-restart">{t('settings.cli.restart')}</p>}
+
+              {/*
+                Hito 61 (§4.8.3): con que modelo empieza la app las conversaciones
+                nuevas de cada CLI que lo acepta al arrancar. Viene en "El de su
+                configuracion", que la lanza como siempre. Una conversacion que se
+                reanuda sigue con el suyo.
+              */}
+              {launchModelAgents.map((agent) => (
+                <div key={agent.id} className="settings-row">
+                  <label className="settings-label" htmlFor={`launch-model-${agent.id}`}>
+                    {t('settings.launchModel.label', { agent: agent.label })}
+                  </label>
+                  <select
+                    id={`launch-model-${agent.id}`}
+                    className="agent-select settings-select"
+                    value={shownModel(agent.id)}
+                    disabled={!serverEditable}
+                    onChange={(event) => {
+                      const model = event.target.value.length > 0 ? event.target.value : null;
+                      setPendingModel({ agent: agent.id, model });
+                      appSettings.setLaunchModel(agent.id, model);
+                    }}
+                  >
+                    <option value="">{t('settings.launchModel.cli')}</option>
+                    {(agent.capabilities.launchModels ?? []).map((alias) => (
+                      <option key={alias} value={alias}>
+                        {modelAliasLabel(alias, agent.capabilities.models)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+              {launchModelAgents.length > 0 && <p className="modal-hint">{t('settings.launchModel.hint')}</p>}
 
               {/*
                 Hito 60 (§4.8.2): con que esfuerzo abre la app cada CLI que lo acepta

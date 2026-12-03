@@ -84,11 +84,15 @@ export interface AgentUi {
   /** El archivo de instrucciones del proyecto que la CLI carga al arrancar. */
   instructionsFile: string;
   /**
-   * true si `/model` y `/effort` dejan lo elegido como predeterminado de la CLI,
-   * tambien para las pestanas siguientes. Lo dice el titulo de los combos:
-   * cambiar el modelo de una pestana no deberia sorprender en la proxima.
+   * true si `/model` deja lo elegido como predeterminado de la CLI, tambien
+   * para las pestanas siguientes. Lo dice el titulo del combo: cambiar el
+   * modelo de una pestana no deberia sorprender en la proxima. Hasta el hito 61
+   * valia tambien para el esfuerzo; ahora ese es `savesEffortChoice`, porque
+   * Claude Code guarda uno y no el otro.
    */
   savesModelChoice: boolean;
+  /** Lo mismo con el comando de esfuerzo (`/effort`, o el que use la CLI). */
+  savesEffortChoice: boolean;
   /**
    * Como llama esta CLI al comando que cambia el esfuerzo. Ausente: `/effort`.
    * Es lo que manda el combo, y lo que nombra su titulo.
@@ -226,7 +230,13 @@ export const AGENT_UI: Record<AgentId, AgentUi> = {
     },
     shortcutsNote: null,
     instructionsFile: 'CLAUDE.md',
-    savesModelChoice: false,
+    /*
+      Medido con la 2.1.335 (§4.8.3, M2): `/model <nombre>` contesta "saved as
+      your default for new sessions", en todos los proyectos. El esfuerzo no se
+      midio que se guarde, y sigue como estaba.
+    */
+    savesModelChoice: true,
+    savesEffortChoice: false,
     compactCommand: '/compact',
     // Apagado hasta que se enciende una vez en cada PC. `hold` y no `tap`: la app mantiene una tecla.
     voiceSetup: { turnOn: '/voice hold', language: '/config' },
@@ -241,6 +251,7 @@ export const AGENT_UI: Record<AgentId, AgentUi> = {
     },
     instructionsFile: 'AGENTS.md',
     savesModelChoice: false,
+    savesEffortChoice: false,
     // En su lista de comandos: "summarize conversation to prevent hitting the context limit" (0.162).
     compactCommand: '/compact',
   },
@@ -254,6 +265,7 @@ export const AGENT_UI: Record<AgentId, AgentUi> = {
     },
     instructionsFile: 'AGENTS.md',
     savesModelChoice: false,
+    savesEffortChoice: false,
     // Su TUI lo sugiere: "Run /compact to summarize long sessions near context limits" (1.19).
     compactCommand: '/compact',
   },
@@ -266,6 +278,7 @@ export const AGENT_UI: Record<AgentId, AgentUi> = {
     instructionsFile: 'AGENTS.md',
     // Medido con la 1.2.2: los dos quedan escritos en su settings.json.
     savesModelChoice: true,
+    savesEffortChoice: true,
     // Llego en la 1.3: "`/compact` on its own summarizes the conversation and ends the turn".
     compactCommand: '/compact',
   },
@@ -279,6 +292,7 @@ export const AGENT_UI: Record<AgentId, AgentUi> = {
     instructionsFile: 'AGENTS.md',
     // Medido con la 1.1.0: `/model` y `/thinking` valen para la sesion y no tocan su settings.json.
     savesModelChoice: false,
+    savesEffortChoice: false,
     effortCommand: '/thinking',
     // "Manually compact the session context", en su lista de comandos (1.3.0).
     compactCommand: '/compact',
@@ -378,11 +392,16 @@ export function resumableSession<T extends Pick<SessionSummary, 'agent' | 'stora
 }
 
 /**
- * true si la CLI guarda lo elegido en los combos de modelo y esfuerzo como su
- * predeterminado: sus titulos lo dicen, con una frase entera (§6.23).
+ * true si la CLI guarda lo elegido en el combo de modelo como su
+ * predeterminado: su titulo lo dice, con una frase entera (§6.23).
  */
 export function savesModelChoiceFor(agent: AgentId | null): boolean {
   return agent !== null && AGENT_UI[agent].savesModelChoice;
+}
+
+/** Lo mismo con el combo de esfuerzo (hito 61: hasta entonces era uno solo para los dos). */
+export function savesEffortChoiceFor(agent: AgentId | null): boolean {
+  return agent !== null && AGENT_UI[agent].savesEffortChoice;
 }
 
 /**
@@ -440,6 +459,28 @@ export function effortShown(
   configured: string | null,
 ): string | null {
   return observed ?? launchEffort ?? configured;
+}
+
+/**
+ * Hito 61 (§4.8.3). El modelo que muestra el combo, con el mismo orden.
+ *
+ *  - Lo observado en el archivo de sesion manda, como siempre. Es de la
+ *    conversacion y no del proceso: al reanudar, la CLI sigue con el ultimo
+ *    modelo que uso, y es el que el archivo dice.
+ *  - Si todavia no hay, el del arranque: la app empezo la conversacion con
+ *    `--model` (`launchModel` del descriptor, que solo existe en una que
+ *    empieza). Sin esto, antes de la primera respuesta el combo diria el de la
+ *    configuracion de la CLI con la CLI en otro.
+ *  - Si tampoco, el que anuncia la configuracion de la CLI.
+ *
+ * Los dos ultimos son provisionales, como con el esfuerzo.
+ */
+export function modelShown(
+  observed: string | null,
+  launchModel: string | null | undefined,
+  configured: string | null,
+): string | null {
+  return observed ?? launchModel ?? configured;
 }
 
 /** El archivo de instrucciones de una CLI, o null si la pestana no tiene. */

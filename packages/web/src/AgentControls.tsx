@@ -65,6 +65,15 @@ function modelLabel(entry: ModelOption): string {
   return entry.value === 'default' ? t('controls.model.default') : modelOptionLabel(entry);
 }
 
+/**
+ * Un alias de modelo como lo dice la lista (`opus[1m]` → `Opus · 1M`); uno que
+ * la lista no tiene, crudo. Tambien lo usa Ajustes (hito 61).
+ */
+export function modelAliasLabel(value: string, models: readonly ModelOption[] | null): string {
+  const entry = models?.find((option) => option.value === value);
+  return entry === undefined ? value : modelLabel(entry);
+}
+
 interface AgentControlsProps {
   /**
    * Modelos que acepta el comando de la CLI de la pestana, o null si no lo
@@ -82,16 +91,24 @@ interface AgentControlsProps {
   modelProvisional?: boolean;
   effortProvisional?: boolean;
   /**
-   * true con la CLI que guarda lo elegido como predeterminado (`savesModelChoiceFor`):
-   * el titulo lo dice.
+   * true con la CLI que guarda el modelo elegido como predeterminado
+   * (`savesModelChoiceFor`): el titulo lo dice.
    */
-  savesChoice?: boolean;
+  savesModel?: boolean;
+  /** Lo mismo con el esfuerzo (`savesEffortChoiceFor`). */
+  savesEffort?: boolean;
   /**
    * Hito 60 (§4.8.2). Con que esfuerzo abre la app las pestanas siguientes de
    * esta CLI, si Ajustes eligio uno: el titulo lo dice en vez de "la CLI lo
    * guarda como predeterminado", que con el ajuste puesto no es lo que pasa.
    */
   nextTabsEffort?: string | null;
+  /**
+   * Hito 61 (§4.8.3). Con que modelo empieza la app las conversaciones nuevas
+   * de esta CLI, si Ajustes eligio uno: el titulo lo dice, por lo mismo. Lo que
+   * guarde la CLI ya no decide con que abren.
+   */
+  nextConversationsModel?: string | null;
   /**
    * Como llama la CLI de la pestana al comando de esfuerzo (`effortCommandFor`).
    * Ausente: `/effort`.
@@ -111,8 +128,10 @@ export function AgentControls({
   effort,
   modelProvisional = false,
   effortProvisional = false,
-  savesChoice = false,
+  savesModel = false,
+  savesEffort = false,
   nextTabsEffort = null,
+  nextConversationsModel = null,
   effortCommandName = DEFAULT_EFFORT_COMMAND,
   effortUsesModel = false,
   disabled,
@@ -141,9 +160,14 @@ export function AgentControls({
               ? t('controls.model.noData')
               : modelProvisional
                 ? t('controls.model.provisional', { model })
-                : savesChoice
-                  ? t('controls.model.inUseSaved', { model })
-                  : t('controls.model.inUse', { model })
+                : nextConversationsModel !== null
+                  ? t(savesModel ? 'controls.model.inUseSavedLaunch' : 'controls.model.inUseLaunch', {
+                      model,
+                      launch: modelAliasLabel(nextConversationsModel, models),
+                    })
+                  : savesModel
+                    ? t('controls.model.inUseSaved', { model })
+                    : t('controls.model.inUse', { model })
           }
           /*
             Cada familia aparece dos veces porque son dos ventanas de contexto del
@@ -181,7 +205,7 @@ export function AgentControls({
                 ? t('controls.effort.provisional', { effort })
                 : nextTabsEffort !== null
                   ? t('controls.effort.inUseLaunch', { effort, command: effortCommandName, launch: nextTabsEffort })
-                  : savesChoice
+                  : savesEffort
                     ? t('controls.effort.inUseSaved', { effort, command: effortCommandName })
                     : t('controls.effort.inUse', { effort, command: effortCommandName })
           }

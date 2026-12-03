@@ -1123,6 +1123,167 @@ await adapter.locate();
 }
 
 // ---------------------------------------------------------------------------
+// 61. El modelo al abrir (§4.8.3)
+// ---------------------------------------------------------------------------
+//
+// Lo que se rompe sin verse: una pestana que con el ajuste apagado ya no arranca
+// byte por byte como antes, un alias que llega a la linea de comandos sin ser
+// uno de los de la CLI (con un shim `.cmd` pasa por `cmd /c`), una CLI anterior
+// a la medida que recibe un modelo, una conversacion que se reanuda con el
+// modelo de Ajustes y pierde el que el usuario eligio en el combo (M9 a M11), y
+// el combo que antes de la primera respuesta muestra la configuracion con la
+// CLI en otro modelo.
+
+{
+  const { readFile } = await import('node:fs/promises');
+  const claudeModule = await import('../src/agents/claude-code/index.ts');
+  const { claudeCapabilitiesForVersion, CLAUDE_CODE_LAUNCH_MODELS } = claudeModule;
+  const { launchModelFor, isModelAlias, MODEL_OPTIONS } = shared;
+  const aliases = ['opus', 'opus[1m]', 'sonnet', 'sonnet[1m]', 'haiku', 'fable', 'fable[1m]'];
+  check('61 los alias son los del combo sin "Por defecto", y haiku[1m], que no existe (M6), no esta',
+    sameShape(CLAUDE_CODE_LAUNCH_MODELS, aliases) &&
+      sameShape(CLAUDE_CODE_LAUNCH_MODELS, MODEL_OPTIONS.filter((option) => option.value !== 'default').map((option) => option.value)),
+    JSON.stringify(CLAUDE_CODE_LAUNCH_MODELS));
+  check('61 claude-code los declara desde la 2.1.335, y no antes ni sin version',
+    sameShape(claudeCapabilitiesForVersion('2.1.335 (Claude Code)').launchModels, aliases) &&
+      sameShape(claudeCapabilitiesForVersion('2.2.0').launchModels, aliases) &&
+      claudeCapabilitiesForVersion('2.1.334 (Claude Code)').launchModels === undefined &&
+      claudeCapabilitiesForVersion('2.1.332').launchModels === undefined &&
+      claudeCapabilitiesForVersion(null).launchModels === undefined &&
+      claudeCapabilitiesForVersion('desconocida').launchModels === undefined);
+  check('61 el esfuerzo al abrir no depende de esto: sigue desde la 2.1.332',
+    claudeCapabilitiesForVersion('2.1.334').launchEfforts !== undefined);
+  const { createAgentRegistry } = await import('../src/agents/registry.ts');
+  const appRegistry = createAgentRegistry();
+  check('61 ninguna otra CLI lo declara, y NO_CAPABILITIES tampoco',
+    AGENT_IDS.filter((id) => id !== 'claude-code').every((id) => appRegistry.adapter(id).capabilities.launchModels === undefined) &&
+      NO_CAPABILITIES.launchModels === undefined);
+  appRegistry.disposeAll();
+  check('61 el parser: una lista buena pasa sin repetir; con un alias sin forma de alias, vacia o que no es lista, no se ofrece',
+    sameShape(parseAgentCapabilities({ launchModels: ['opus[1m]', 'fable', 'fable'] }).launchModels, ['opus[1m]', 'fable']) &&
+      parseAgentCapabilities({ launchModels: ['opus', 'opus&calc'] }).launchModels === undefined &&
+      parseAgentCapabilities({ launchModels: [] }).launchModels === undefined &&
+      parseAgentCapabilities({ launchModels: 'opus' }).launchModels === undefined &&
+      parseAgentCapabilities({}).launchModels === undefined);
+  check('61 la forma de un alias: minusculas, digitos, punto y guion, con [1m] solo al final, hasta 32',
+    isModelAlias('opus') && isModelAlias('opus[1m]') && isModelAlias('fable[1m]') && isModelAlias('claude-opus-5-5') &&
+      isModelAlias('sonnet-5.5') && isModelAlias('a'.repeat(32)) &&
+      !isModelAlias('Opus') && !isModelAlias('opus[1M]') && !isModelAlias('opus[2m]') && !isModelAlias('opus[1m][1m]') &&
+      !isModelAlias('[1m]') && !isModelAlias('-opus') && !isModelAlias('opus&calc') && !isModelAlias('opus calc') &&
+      !isModelAlias('opus"') && !isModelAlias('opus%PATH%') && !isModelAlias('') && !isModelAlias('a'.repeat(33)) &&
+      !isModelAlias(5) && !isModelAlias(null));
+  const caps = { launchModels: aliases };
+  check('61 launchModelFor: solo un alias que la CLI declara ahora',
+    launchModelFor(caps, 'opus[1m]') === 'opus[1m]' && launchModelFor(caps, 'haiku[1m]') === null &&
+      launchModelFor(caps, 'opus&calc') === null && launchModelFor(caps, 'claude-opus-5-5') === null &&
+      launchModelFor(caps, null) === null && launchModelFor(caps, undefined) === null &&
+      launchModelFor({}, 'opus') === null && launchModelFor({ launchModels: undefined }, 'opus') === null);
+
+  const locateAt = (version) => async () => ({ resolvedPath: 'C:\\claude\\claude.exe', file: 'C:\\claude\\claude.exe', prefixArgs: [], version });
+  const measured = createClaudeCodeAdapter({ locate: locateAt('2.1.335') });
+  await measured.locate();
+  const location = { resolvedPath: '/bin/claude', file: '/bin/claude', prefixArgs: [], version: '2.1.335' };
+  const run = (target, over = {}) =>
+    [...target.launch({ location, cwd: '/p', resumeSessionId: null, proposedSessionId: 'nuevo', launchToken: 't', ...over }).args];
+  check('61 sin el ajuste, los argumentos son los de siempre: nueva, reanudar y revision',
+    sameShape(run(measured), ['--permission-mode', 'auto', '--session-id', 'nuevo']) &&
+      sameShape(run(measured, { resumeSessionId: 'viejo' }), ['--permission-mode', 'auto', '--resume', 'viejo']) &&
+      sameShape(run(measured, { readOnly: true }), ['--permission-mode', 'plan', '--session-id', 'nuevo']),
+    JSON.stringify(run(measured)));
+  check('61 con un modelo: --model despues del modo y antes del esfuerzo y la sesion, tambien en la de revision',
+    sameShape(run(measured, { model: 'opus[1m]' }), ['--permission-mode', 'auto', '--model', 'opus[1m]', '--session-id', 'nuevo']) &&
+      sameShape(run(measured, { model: 'fable', effort: 'max' }), ['--permission-mode', 'auto', '--model', 'fable', '--effort', 'max', '--session-id', 'nuevo']) &&
+      sameShape(run(measured, { model: 'haiku', readOnly: true }), ['--permission-mode', 'plan', '--model', 'haiku', '--session-id', 'nuevo']),
+    JSON.stringify(run(measured, { model: 'fable', effort: 'max' })));
+  const strays = ['opuss', 'haiku[1m]', 'opus&calc', 'OPUS', 'opus calc', '', 'default', 'claude-opus-5-5'];
+  check('61 un alias que no es de la CLI nunca llega a la linea de comandos',
+    strays.every((model) => !run(measured, { model }).includes('--model')),
+    JSON.stringify(strays.map((model) => run(measured, { model }))));
+  const older = createClaudeCodeAdapter({ locate: locateAt('2.1.334') });
+  await older.locate();
+  check('61 con una CLI anterior a la 2.1.335, el adaptador tampoco lo pasa aunque se lo pidan; el esfuerzo si',
+    sameShape(run(older, { model: 'opus', effort: 'max' }), ['--permission-mode', 'auto', '--effort', 'max', '--session-id', 'nuevo']) &&
+      !run(adapter, { model: 'opus' }).includes('--model'),
+    JSON.stringify(run(older, { model: 'opus', effort: 'max' })));
+  older.dispose();
+  const shimmed = [...measured.launch({
+    location: { resolvedPath: 'C:\\x.cmd', file: 'cmd.exe', prefixArgs: ['/c', 'x.cmd'], version: '2.1.335' },
+    cwd: '/p', resumeSessionId: null, proposedSessionId: 'nuevo', launchToken: 't', model: 'opus[1m]', effort: 'max',
+  }).args];
+  check('61 con un shim: el interprete primero, y lo que suma no lleva nada que cmd interprete (los corchetes pasan, M8)',
+    sameShape(shimmed, ['/c', 'x.cmd', '--permission-mode', 'auto', '--model', 'opus[1m]', '--effort', 'max', '--session-id', 'nuevo']) &&
+      shimmed.every((arg) => !/[\s"&|<>^%!]/.test(arg)), JSON.stringify(shimmed));
+  measured.dispose();
+
+  // El descriptor: el modelo con que empezo la conversacion viaja, y uno sin forma de alias no.
+  const tab = { terminalId: 't', kind: 'agent', agent: 'claude-code', cwd: '/p', sessionId: 's', label: '', resumed: false, createdAt: 1, alive: true };
+  check('61 el descriptor lleva el modelo del arranque; ausente o sin forma de alias es null',
+    shared.parseTerminalDescriptor({ ...tab, launchModel: 'opus[1m]' })?.launchModel === 'opus[1m]' &&
+      shared.parseTerminalDescriptor({ ...tab, launchModel: 'opus&calc' })?.launchModel === null &&
+      shared.parseTerminalDescriptor(tab)?.launchModel === null);
+
+  // El registro de terminales carga node-pty: se mira su fuente, como en el 60.
+  const registrySource = await readFile(new URL('../src/terminal-registry.ts', import.meta.url), 'utf8');
+  const spawnBody = registrySource.match(/private async spawn\([\s\S]*?\r?\n {2}\}\r?\n/)?.[0] ?? '';
+  check('61 spawn pide el modelo solo si la conversacion empieza, validado contra la CLI de ahora, y lo pasa solo si sirve',
+    /launchModel =\s*agent === null \|\| options\.resume \? null : launchModelFor\(adapter\.capabilities, this\.launchModelOf\(agent\)\)/.test(spawnBody) &&
+      /\.\.\.\(launchModel !== null \? \{ model: launchModel \} : \{\}\)/.test(spawnBody));
+  check('61 el descriptor lo anota al lanzar y lo vuelve a null cuando el proceso sale',
+    /launchEffort,\s*\/\/[^\n]*\r?\n\s*launchModel,/.test(spawnBody) && /launchEffort: null,\s*launchModel: null,/.test(spawnBody));
+  const indexSource = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
+  check('61 index.ts le pasa al registro lo que guardo Ajustes', /\(agent\) => settings\.get\(\)\.agents\.launchModel\[agent\] \?\? null/.test(indexSource));
+  const socketSource = await readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  check('61 lo que el combo anuncia antes de la primera respuesta sale del modelo del arranque',
+    /adapter\.defaults\(descriptor\.cwd, sessionModel, descriptor\.launchModel \?\? null\)/.test(socketSource));
+
+  // El combo: lo observado, despues el arranque, despues la configuracion.
+  const ui = await import('../../web/src/agent-ui.ts');
+  check('61 el combo: lo observado gana al arranque, y el arranque a la configuracion',
+    ui.modelShown('claude-sonnet-5-5', 'opus[1m]', 'fable') === 'claude-sonnet-5-5' && ui.modelShown(null, 'opus[1m]', 'fable') === 'opus[1m]' &&
+      ui.modelShown(null, null, 'fable') === 'fable' && ui.modelShown(null, undefined, 'fable') === 'fable' && ui.modelShown(null, null, null) === null);
+  check('61 el titulo: Claude Code avisa que guarda el modelo (M2) y no el esfuerzo',
+    ui.savesModelChoiceFor('claude-code') === true && ui.savesEffortChoiceFor('claude-code') === false);
+  const appSource = await readFile(new URL('../../web/src/App.tsx', import.meta.url), 'utf8');
+  check('61 App muestra el del arranque de la pestana activa antes de la primera respuesta, y es provisional',
+    /modelShown\(observedModel, activeTerminal\?\.launchModel, conversation\.defaults\.model\)/.test(appSource) &&
+      /modelProvisional = observedModel === null && currentModel !== null/.test(appSource));
+  check('61 y el titulo del combo dice con que empiezan las nuevas, solo si Ajustes eligio uno que la CLI declara',
+    /launchModelFor\(activeCapabilities, appSettings\.status\?\.launchModel\[activeAgent\]\)/.test(appSource) &&
+      /nextConversationsModel=\{nextConversationsModel\}/.test(appSource));
+
+  // Los titulos, dibujados: el componente no usa hooks, y devuelve los dos combos, el del modelo primero.
+  // Aca tsx compila el JSX con `React.createElement` (la configuracion del servidor no dice otra cosa):
+  // se le presta el React de la web.
+  const { createRequire } = await import('node:module');
+  globalThis.React ??= createRequire(new URL('../../web/package.json', import.meta.url))('react');
+  const { AgentControls, modelAliasLabel } = await import('../../web/src/AgentControls.tsx');
+  const { t } = await import('../../web/src/i18n/index.ts');
+  const opus1m = MODEL_OPTIONS.find((option) => option.value === 'opus[1m]');
+  check('61 un alias se nombra como en la lista, y uno que no esta, crudo',
+    modelAliasLabel('opus[1m]', MODEL_OPTIONS) === shared.modelOptionLabel(opus1m) && modelAliasLabel('opus[1m]', MODEL_OPTIONS).includes('1M') &&
+      modelAliasLabel('opuss', MODEL_OPTIONS) === 'opuss' && modelAliasLabel('opus', null) === 'opus');
+  const used = 'claude-opus-5-5[1m]';
+  const launch = modelAliasLabel('opus[1m]', MODEL_OPTIONS);
+  const combos = (props) =>
+    AgentControls({ models: MODEL_OPTIONS, efforts: [{ value: 'high', label: 'Alto' }], model: used, effort: 'high', disabled: false, onCommand: () => undefined, ...props })
+      .props.children;
+  const modelTitle = (props) => combos(props)[0].props.title;
+  const effortTitle = (props) => combos(props)[1].props.title;
+  check('61 el titulo del combo de modelo: con el ajuste dice con que empiezan las nuevas, y si la CLI guarda lo elegido',
+    modelTitle({ savesModel: true, nextConversationsModel: 'opus[1m]' }) === t('controls.model.inUseSavedLaunch', { model: used, launch }) &&
+      modelTitle({ nextConversationsModel: 'opus[1m]' }) === t('controls.model.inUseLaunch', { model: used, launch }) &&
+      modelTitle({ savesModel: true }) === t('controls.model.inUseSaved', { model: used }) &&
+      modelTitle({}) === t('controls.model.inUse', { model: used }) &&
+      modelTitle({ modelProvisional: true, nextConversationsModel: 'opus[1m]' }) === t('controls.model.provisional', { model: used }),
+    JSON.stringify(modelTitle({ savesModel: true, nextConversationsModel: 'opus[1m]' })));
+  check('61 el del esfuerzo sigue su propia marca: que la CLI guarde el modelo no lo cambia',
+    effortTitle({ savesModel: true }) === t('controls.effort.inUse', { effort: 'high', command: '/effort' }) &&
+      effortTitle({ savesEffort: true }) === t('controls.effort.inUseSaved', { effort: 'high', command: '/effort' }) &&
+      effortTitle({ savesModel: true, nextConversationsModel: 'opus[1m]' }) === t('controls.effort.inUse', { effort: 'high', command: '/effort' }),
+    JSON.stringify(effortTitle({ savesModel: true })));
+}
+
+// ---------------------------------------------------------------------------
 // 2. Las pestanas guardadas (workspace.json)
 // ---------------------------------------------------------------------------
 

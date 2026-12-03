@@ -15,11 +15,15 @@
  *  - **El esfuerzo al abrir vale en las pestanas que se abran o despierten
  *    desde ahora** (hito 60, §4.8.2), como la consola: las vivas siguen con el
  *    suyo. Se acepta solo un nivel que esa CLI declara en `launchEfforts`.
+ *  - **El modelo al abrir vale en las conversaciones que empiecen desde
+ *    ahora** (hito 61, §4.8.3): una que se reanuda sigue con el suyo. Se acepta
+ *    solo un alias que esa CLI declara en `launchModels`.
  */
 
 import { EventEmitter } from 'node:events';
 import {
   launchEffortFor,
+  launchModelFor,
   type AgentId,
   type AppSettingsChange,
   type AppSettingsStatus,
@@ -31,7 +35,7 @@ import { pickShell, type ShellCandidate, type ShellLocation } from './shell-loca
 
 export interface AppSettingsServiceOptions {
   settings: SettingsStore;
-  /** `get`, desde el hito 60: el esfuerzo al abrir se acepta solo si esa CLI lo declara. */
+  /** `get`, desde el hito 60: el esfuerzo al abrir (y desde el 61 el modelo) se acepta solo si esa CLI lo declara. */
   agents: Pick<AgentRegistry, 'disabledIds' | 'get'>;
   /** Las consolas instaladas, del arranque. */
   shells: readonly ShellCandidate[];
@@ -41,7 +45,7 @@ export interface AppSettingsServiceOptions {
 
 /** Por que no se acepto un cambio. Lo traduce el socket. */
 export class AppSettingsChangeError extends Error {
-  constructor(readonly reason: 'shell-not-installed' | 'effort-not-offered') {
+  constructor(readonly reason: 'shell-not-installed' | 'effort-not-offered' | 'model-not-offered') {
     super(reason);
   }
 }
@@ -69,6 +73,7 @@ export class AppSettingsService extends EventEmitter {
       disabledAtStart: [...this.disabledAtStart],
       scheduledMessages: settings.scheduledMessages.enabled,
       launchEffort: { ...settings.agents.launchEffort },
+      launchModel: { ...settings.agents.launchModel },
     };
   }
 
@@ -95,10 +100,19 @@ export class AppSettingsService extends EventEmitter {
         throw new AppSettingsChangeError('effort-not-offered');
       }
     }
+    // Hito 61: lo mismo con el modelo, solo un alias que esa CLI acepta al arrancar.
+    const model = change.launchModel;
+    if (model !== undefined && model.model !== null) {
+      const capabilities = this.options.agents.get(model.agent)?.adapter.capabilities ?? null;
+      if (capabilities === null || launchModelFor(capabilities, model.model) === null) {
+        throw new AppSettingsChangeError('model-not-offered');
+      }
+    }
     const before = this.currentShell();
     const agents = {
       ...(change.disabledAgents !== undefined ? { disabled: change.disabledAgents } : {}),
       ...(effort !== undefined ? { launchEffort: effort } : {}),
+      ...(model !== undefined ? { launchModel: model } : {}),
     };
     await this.options.settings.update({
       ...(change.consoleShell !== undefined ? { console: { shell: change.consoleShell } } : {}),

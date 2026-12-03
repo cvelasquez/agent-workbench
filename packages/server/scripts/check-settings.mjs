@@ -27,6 +27,8 @@
  *  - **El esfuerzo al abrir** (hito 60, §4.8.2): un nivel escrito a mano que no
  *    es un nivel no se lee, uno que la CLI no declara no se guarda, y cambiarlo
  *    no pisa lo demas.
+ *  - **El modelo al abrir** (hito 61, §4.8.3): lo mismo con un alias de modelo,
+ *    y sin pisar el esfuerzo.
  *
  * Sobre una carpeta temporal propia: no toca la configuracion real, no lanza
  * ninguna consola ni ninguna CLI.
@@ -94,8 +96,8 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
       return true;
     }
   })());
-  // Desde el hito 60 las CLIs traen tambien el esfuerzo al abrir, vacio: ninguna se lanza distinto.
-  check('1.8 los de por defecto', json(defaultAppSettings().console) === '{"shell":"auto"}' && json(defaultAppSettings().agents) === '{"disabled":[],"launchEffort":{}}');
+  // Desde el hito 60 las CLIs traen tambien el esfuerzo al abrir, y desde el 61 el modelo, vacios: ninguna se lanza distinto.
+  check('1.8 los de por defecto', json(defaultAppSettings().console) === '{"shell":"auto"}' && json(defaultAppSettings().agents) === '{"disabled":[],"launchEffort":{},"launchModel":{}}');
 
   // Hito 51: los mensajes programados, apagados si no se dice otra cosa.
   check('1.9 un settings.json de antes: los mensajes programados apagados',
@@ -200,7 +202,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   const emitted = [];
   service.on('status', (status) => emitted.push(status));
   check('4.1 el estado: la automatica, las instaladas y la apagada del arranque',
-    json(service.status()) === json({ consoleShell: 'auto', consoleShells: [{ id: 'pwsh', label: 'PowerShell 7' }, { id: 'git-bash', label: 'Git Bash' }], shellName: 'PowerShell', disabledAgents: [], disabledAtStart: ['opencode'], scheduledMessages: false, launchEffort: {} }),
+    json(service.status()) === json({ consoleShell: 'auto', consoleShells: [{ id: 'pwsh', label: 'PowerShell 7' }, { id: 'git-bash', label: 'Git Bash' }], shellName: 'PowerShell', disabledAgents: [], disabledAtStart: ['opencode'], scheduledMessages: false, launchEffort: {}, launchModel: {} }),
     json(service.status()));
   await service.update({ consoleShell: 'git-bash' });
   check('4.2 elegir Git Bash avisa al registro y a todas las ventanas',
@@ -442,8 +444,9 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   await store.update({ console: { shell: 'cmd' }, agents: { disabled: ['codex'] } });
   await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: 'max' } } });
   let saved = JSON.parse(await readFile(file, 'utf8'));
+  // Desde el hito 61 el archivo lleva tambien el modelo al abrir, vacio.
   check('10.6 elegirlo se escribe, sin pisar la consola ni las CLIs apagadas',
-    json(saved.agents) === '{"disabled":["codex"],"launchEffort":{"claude-code":"max"}}' && saved.console.shell === 'cmd', json(saved));
+    json(saved.agents) === '{"disabled":["codex"],"launchEffort":{"claude-code":"max"},"launchModel":{}}' && saved.console.shell === 'cmd', json(saved));
   await store.update({ agents: { disabled: [] } });
   check('10.7 cambiar las apagadas no lo borra', json(store.get().agents.launchEffort) === '{"claude-code":"max"}');
   const badLevel = await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: 'max&calc' } } }).then(() => null, (error) => error);
@@ -522,6 +525,138 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
     if (!texts['settings.launchEffort.label'].includes('{{agent}}')) named.push(`${locale} sin {{agent}}`);
   }
   check('10.21 los textos no nombran ninguna CLI: la etiqueta la recibe', named.length === 0, json(named));
+}
+
+// --- 11. El modelo al abrir (hito 61, §4.8.3) ---------------------------------------------
+//
+// Lo mismo que el 10, con un alias de modelo: uno escrito a mano que llega a la
+// linea de comandos sin ser un alias (con un shim `.cmd` pasa por `cmd /c`), un
+// cambio que pisa el esfuerzo o lo demas, un alias que la CLI no declara que se
+// guarda igual, y un servidor anterior que deja a la web sin estado.
+{
+  const warnings = [];
+  const read = (agents) => parseAppSettings({ version: 1, agents }, process.platform, (message) => warnings.push(message));
+  check('11.1 sin el campo: ninguna CLI tiene modelo al abrir',
+    json(parseAppSettings({ version: 1, agents: { disabled: ['codex'], launchEffort: { 'claude-code': 'max' } } }, process.platform).agents.launchModel) === '{}' &&
+      json(parseAppSettings({ version: 1 }, process.platform).agents.launchModel) === '{}');
+  check('11.2 uno valido se lee, con su variante', json(read({ launchModel: { 'claude-code': 'opus[1m]' } }).agents.launchModel) === '{"claude-code":"opus[1m]"}');
+  const odd = read({
+    disabled: ['opencode'],
+    launchEffort: { 'claude-code': 'max' },
+    launchModel: { 'claude-code': 'opus&calc', codex: 'Opus', opencode: '', pi: 7, 'gemini-cli': 'opus', ['x'.repeat(200)]: 'opus', antigravity: 'fable[1m]' },
+  });
+  check('11.3 un alias sin forma de alias o una CLI desconocida se descartan, sin llevarse el resto, el esfuerzo ni las apagadas',
+    json(odd.agents.launchModel) === '{"antigravity":"fable[1m]"}' && json(odd.agents.launchEffort) === '{"claude-code":"max"}' &&
+      json(odd.agents.disabled) === '["opencode"]', json(odd.agents));
+  check('11.4 y se avisa por consola, con el nombre recortado',
+    warnings.length === 1 && warnings[0].includes('launch model') && warnings[0].includes('"claude-code"') && !warnings[0].includes('x'.repeat(41)),
+    json(warnings));
+  check('11.5 un launchModel que no es un objeto se ignora entero', json(read({ launchModel: ['opus'] }).agents.launchModel) === '{}');
+
+  const file = path.join(workDir, 'model', 'settings.json');
+  const store = new SettingsStore(file, { log: { warn: () => undefined } });
+  await store.load();
+  await store.update({ console: { shell: 'cmd' }, agents: { disabled: ['codex'] } });
+  await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: 'max' } } });
+  await store.update({ agents: { launchModel: { agent: 'claude-code', model: 'opus[1m]' } } });
+  let saved = JSON.parse(await readFile(file, 'utf8'));
+  check('11.6 elegirlo se escribe, sin pisar la consola, las CLIs apagadas ni el esfuerzo',
+    json(saved.agents) === '{"disabled":["codex"],"launchEffort":{"claude-code":"max"},"launchModel":{"claude-code":"opus[1m]"}}' &&
+      saved.console.shell === 'cmd', json(saved));
+  await store.update({ agents: { disabled: [] } });
+  await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: null } } });
+  check('11.7 cambiar las apagadas o quitar el esfuerzo no lo borra', json(store.get().agents.launchModel) === '{"claude-code":"opus[1m]"}');
+  const badModel = await store.update({ agents: { launchModel: { agent: 'claude-code', model: 'opus&calc' } } }).then(() => null, (error) => error);
+  const badAgent = await store.update({ agents: { launchModel: { agent: 'gemini-cli', model: 'opus' } } }).then(() => null, (error) => error);
+  check('11.8 un alias o una CLI que no sirven no se escriben, y queda lo de antes',
+    badModel instanceof Error && badAgent instanceof Error && json(store.get().agents.launchModel) === '{"claude-code":"opus[1m]"}');
+  check('11.9 lo que devuelve get() no se puede cambiar por afuera', (() => {
+    try {
+      store.get().agents.launchModel['claude-code'] = 'haiku';
+      return store.get().agents.launchModel['claude-code'] === 'opus[1m]';
+    } catch {
+      return true;
+    }
+  })());
+  await store.update({ agents: { launchModel: { agent: 'claude-code', model: null } } });
+  saved = JSON.parse(await readFile(file, 'utf8'));
+  check('11.10 "El de su configuracion" lo quita del archivo', json(saved.agents.launchModel) === '{}', json(saved.agents));
+
+  // El servicio: solo un alias que esa CLI declara al arrancar.
+  const serviceStore = new SettingsStore(path.join(workDir, 'model-service', 'settings.json'), { log: { warn: () => undefined } });
+  await serviceStore.load();
+  const declared = {
+    'claude-code': { adapter: { capabilities: { launchModels: ['opus', 'opus[1m]', 'sonnet', 'sonnet[1m]', 'haiku', 'fable', 'fable[1m]'] } }, location: null },
+  };
+  const agents = {
+    disabledIds: () => [],
+    get: (id) => declared[id] ?? (id === 'codex' ? { adapter: { capabilities: {} }, location: null } : null),
+  };
+  const service = new AppSettingsService({ settings: serviceStore, agents, shells: [], onShellChange: () => undefined });
+  const emitted = [];
+  service.on('status', (status) => emitted.push(status));
+  check('11.11 el estado lo trae, vacio al empezar', json(service.status().launchModel) === '{}');
+  await service.update({ launchModel: { agent: 'claude-code', model: 'opus[1m]' } });
+  check('11.12 elegir Opus · 1M se guarda y avisa a todas las ventanas',
+    serviceStore.get().agents.launchModel['claude-code'] === 'opus[1m]' && emitted.at(-1)?.launchModel['claude-code'] === 'opus[1m]');
+  const refusals = [];
+  for (const change of [
+    { agent: 'claude-code', model: 'haiku[1m]' },
+    { agent: 'claude-code', model: 'claude-opus-5-5' },
+    { agent: 'codex', model: 'opus' },
+    { agent: 'opencode', model: 'opus' },
+  ]) {
+    refusals.push(await service.update({ launchModel: change }).then(() => null, (error) => error?.reason ?? String(error)));
+  }
+  check('11.13 un alias que la CLI no declara, una CLI sin la capacidad o una que no esta: no se aceptan',
+    json(refusals) === json(['model-not-offered', 'model-not-offered', 'model-not-offered', 'model-not-offered']) &&
+      serviceStore.get().agents.launchModel['claude-code'] === 'opus[1m]', json(refusals));
+  await service.update({ launchModel: { agent: 'codex', model: null } });
+  check('11.14 quitarlo vale siempre, tambien para una CLI sin la capacidad', json(serviceStore.get().agents.launchModel) === '{"claude-code":"opus[1m]"}');
+
+  // El protocolo.
+  const update = (launchModel) => parseClientMessage(json({ type: 'settings.update', launchModel }));
+  check('11.15 settings.update con el modelo de una CLI, o null para quitarlo',
+    json(update({ agent: 'claude-code', model: 'opus[1m]' })) === json({ type: 'settings.update', launchModel: { agent: 'claude-code', model: 'opus[1m]' } }) &&
+      json(update({ agent: 'claude-code', model: null })) === json({ type: 'settings.update', launchModel: { agent: 'claude-code', model: null } }));
+  check('11.16 con una CLI desconocida, un alias sin forma de alias o sin el alias, no se lee',
+    update({ agent: 'gemini-cli', model: 'opus' }) === null && update({ agent: 'claude-code', model: 'opus&calc' }) === null &&
+      update({ agent: 'claude-code' }) === null && update('opus') === null);
+  const base = { consoleShell: 'auto', consoleShells: [], shellName: null, disabledAgents: [], disabledAtStart: [] };
+  const withModel = parseServerMessage(encodeServerMessage({ type: 'settings.status', settings: { ...base, launchModel: { 'claude-code': 'fable[1m]', codex: 'Opus', nadie: 'opus' } } }));
+  const older = parseServerMessage(encodeServerMessage({ type: 'settings.status', settings: base }));
+  check('11.17 settings.status: lo que no sirve se descarta, y un servidor anterior no trae ninguno',
+    withModel?.type === 'settings.status' && json(withModel.settings.launchModel) === '{"claude-code":"fable[1m]"}' &&
+      older?.type === 'settings.status' && json(older.settings.launchModel) === '{}', json([withModel, older]));
+
+  // Ajustes: la fila, arriba de la del esfuerzo, sale solo para la CLI instalada, prendida y con la capacidad.
+  const dialog = await readFile(new URL('../../web/src/SettingsDialog.tsx', import.meta.url), 'utf8');
+  check('11.18 la fila solo para las CLIs instaladas y prendidas que declaran launchModels',
+    /agent\.available && !shownDisabled\.includes\(agent\.id\) && \(agent\.capabilities\.launchModels\?\.length \?\? 0\) > 0/.test(dialog));
+  const modelRow = dialog.match(/id=\{`launch-model-\$\{agent\.id\}`\}[\s\S]*?<\/select>/)?.[0] ?? '';
+  check('11.19 el menu se apaga donde no se pueden cambiar los ajustes del servidor, y vacio es "El de su configuracion"',
+    /disabled=\{!serverEditable\}/.test(modelRow) && /<option value="">\{t\('settings\.launchModel\.cli'\)\}<\/option>/.test(modelRow) &&
+      /appSettings\.setLaunchModel\(agent\.id, model\)/.test(modelRow), modelRow.slice(0, 80));
+  check('11.20 la fila del modelo va arriba de la del esfuerzo',
+    dialog.indexOf('launchModelAgents.map(') > 0 && dialog.indexOf('launchModelAgents.map(') < dialog.indexOf('launchEffortAgents.map('));
+  const named = [];
+  for (const locale of ['en', 'es', 'de', 'fr', 'pt-BR', 'ru', 'ja', 'ko', 'zh-CN']) {
+    const texts = JSON.parse(await readFile(new URL(`../../web/src/i18n/locales/${locale}.json`, import.meta.url), 'utf8'));
+    const own = [
+      texts['settings.launchModel.hint'],
+      texts['settings.launchModel.cli'],
+      texts['settings.launchModel.label'],
+      texts['controls.model.inUseLaunch'],
+      texts['controls.model.inUseSavedLaunch'],
+    ];
+    if (own.some((text) => typeof text !== 'string' || /Antigravity|Claude|Codex|OpenCode|\bPi\b|\u2014/.test(text))) named.push(locale);
+    if (!texts['settings.launchModel.label'].includes('{{agent}}')) named.push(`${locale} sin {{agent}}`);
+    for (const key of ['controls.model.inUseLaunch', 'controls.model.inUseSavedLaunch']) {
+      if (!texts[key].includes('{{model}}') || !texts[key].includes('{{launch}}')) named.push(`${locale} ${key} sin {{model}} o {{launch}}`);
+    }
+  }
+  check('11.21 los textos no nombran ninguna CLI ni llevan guion largo, y reciben la etiqueta, el modelo y el del arranque',
+    named.length === 0, json(named));
 }
 
 await rm(workDir, { recursive: true, force: true });

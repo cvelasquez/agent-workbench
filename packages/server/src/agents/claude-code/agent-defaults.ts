@@ -165,12 +165,27 @@ function effortFor(model: string, modelSettings: unknown): string | null {
  * esfuerzo cae a este valor cada vez que la CLI se vuelve a abrir (§5.4), asi
  * que tiene que ser el del modelo que se va a usar. `model` sigue siendo el
  * alias configurado: es lo que se muestra mientras no hay nada observado.
+ *
+ * **Si la app empezo la conversacion con `--model`, manda ese** (`launchModel`,
+ * hito 61, §4.8.3): la CLI arranco con el, diga lo que diga `model`. El
+ * esfuerzo es el que la configuracion guarda para el (del primer archivo que
+ * traiga `modelSettings`), y la ventana sale del alias, como siempre:
+ * `opus[1m]` dice 1M y un `opus` pelado deja la barra sin limite hasta la
+ * primera respuesta.
  */
-export async function readAgentDefaults(cwd: string, sessionModel: string | null = null): Promise<AgentDefaults> {
+export async function readAgentDefaults(
+  cwd: string,
+  sessionModel: string | null = null,
+  launchModel: string | null = null,
+): Promise<AgentDefaults> {
   const withWindow = (configured: ConfiguredAgent): AgentDefaults => ({
     ...configured,
     contextWindow: NO_OBSERVATIONS.windowForConfigured(configured.model),
   });
+  // Un modelo de sesion que no es de ninguna familia conocida (la linea
+  // `<synthetic>` de un error, por ejemplo) no dice con cual se va a seguir.
+  const knownSession =
+    sessionModel !== null && FAMILIES.some((family) => sessionModel.includes(family)) ? sessionModel : null;
 
   const candidates = [
     path.join(cwd, '.claude', 'settings.local.json'),
@@ -178,16 +193,21 @@ export async function readAgentDefaults(cwd: string, sessionModel: string | null
     path.join(homedir(), '.claude', 'settings.json'),
   ];
 
+  if (launchModel !== null) {
+    for (const file of candidates) {
+      const settings = await readSettings(file);
+      if (settings === null || typeof settings.modelSettings !== 'object' || settings.modelSettings === null) continue;
+      return withWindow({ model: launchModel, effort: effortFor(knownSession ?? launchModel, settings.modelSettings) });
+    }
+    return withWindow({ model: launchModel, effort: null });
+  }
+
   for (const file of candidates) {
     const settings = await readSettings(file);
     if (settings === null) continue;
     const { model } = settings;
     if (typeof model !== 'string' || model.length === 0) continue;
-    // Un modelo de sesion que no es de ninguna familia conocida —la linea
-    // `<synthetic>` de un error, por ejemplo— no dice con cual se va a seguir.
-    const resumed =
-      sessionModel !== null && FAMILIES.some((family) => sessionModel.includes(family)) ? sessionModel : model;
-    return withWindow({ model, effort: effortFor(resumed, settings.modelSettings) });
+    return withWindow({ model, effort: effortFor(knownSession ?? model, settings.modelSettings) });
   }
 
   return withWindow({ model: null, effort: null });

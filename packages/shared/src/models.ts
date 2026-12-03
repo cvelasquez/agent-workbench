@@ -6,7 +6,7 @@
  * son milisegundos epoch.
  */
 
-import { AGENT_IDS, SESSION_AGENT_IDS, isEffortLevel, type AgentId, type SessionAgentId } from './agents.js';
+import { AGENT_IDS, SESSION_AGENT_IDS, isEffortLevel, isModelAlias, type AgentId, type SessionAgentId } from './agents.js';
 import {
   parseSessionWorktree,
   parseTabWorktree,
@@ -271,6 +271,14 @@ export interface TerminalDescriptor {
    * la configuracion de la CLI. Ausente en un servidor anterior: null.
    */
   launchEffort?: string | null;
+  /**
+   * Hito 61 (§4.8.3). El modelo con que la app empezo la conversacion del
+   * proceso que la pestana tiene **ahora** (`--model`), o null: lanzado sin el
+   * (tambien todo lo que se reanuda, que sigue con su modelo), dormida o
+   * terminada. Antes de la primera respuesta, el combo muestra este y no el de
+   * la configuracion de la CLI. Ausente en un servidor anterior: null.
+   */
+  launchModel?: string | null;
   /**
    * Hito 48. La rama de la carpeta de la pestana y su carpeta principal, o null
    * fuera de un repositorio de git. Decide el color y el lugar de la pestana, y
@@ -540,6 +548,8 @@ export function parseTerminalDescriptor(value: unknown): TerminalDescriptor | nu
     launchedAt: asFiniteNumber(record['launchedAt']),
     // Hito 60. Ausente = un servidor anterior, o lanzada sin esfuerzo propio.
     launchEffort: isEffortLevel(record['launchEffort']) ? record['launchEffort'] : null,
+    // Hito 61. Ausente = un servidor anterior, o una conversacion que no empezo la app con un modelo propio.
+    launchModel: isModelAlias(record['launchModel']) ? record['launchModel'] : null,
     worktree: parseTabWorktree(record['worktree']),
     // Ausente = un servidor anterior al hito 49: no hay pestanas de revision.
     review: kind === 'agent' && record['review'] === true,

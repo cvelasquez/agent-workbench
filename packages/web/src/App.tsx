@@ -16,8 +16,10 @@ import {
   effortInUse,
   effortShown,
   instructionsFileFor,
+  modelShown,
   queueReturnedText,
   stoppedEarlyText,
+  savesEffortChoiceFor,
   savesModelChoiceFor,
   openToolCallNotice,
   pendingApprovalNotice,
@@ -129,6 +131,7 @@ import type { ConnectionStatus } from './connection.js';
 import {
   blindToApprovals,
   launchEffortFor,
+  launchModelFor,
   normalizeCwdKey,
   worktreeMoveBlock,
   type AgentId,
@@ -909,12 +912,16 @@ export function App(): JSX.Element {
     activos. Sus combos quedan sin seleccionar hasta que el `turn_context`
     informa los valores efectivos. Otras CLIs conservan sus defaults.
   */
-  const currentModel = observedModel ?? conversation.defaults.model;
+  // Hito 61: antes de la primera respuesta, el modelo con que la app empezo la conversacion gana a la configuracion.
+  const currentModel = modelShown(observedModel, activeTerminal?.launchModel, conversation.defaults.model);
   // Hito 60: antes de la primera respuesta, el esfuerzo con que la app lanzo la CLI gana a su configuracion.
   const currentEffort = effortShown(observedEffort, activeTerminal?.launchEffort, conversation.defaults.effort);
   // Con que esfuerzo abren las pestanas siguientes de esta CLI, si Ajustes eligio uno: lo dice el titulo del combo.
   const nextTabsEffort =
     activeAgent === null ? null : launchEffortFor(activeCapabilities, appSettings.status?.launchEffort[activeAgent]);
+  // Hito 61: y con que modelo empiezan las conversaciones nuevas, por lo mismo.
+  const nextConversationsModel =
+    activeAgent === null ? null : launchModelFor(activeCapabilities, appSettings.status?.launchModel[activeAgent]);
   const modelProvisional = observedModel === null && currentModel !== null;
   const effortProvisional = observedEffort === null && currentEffort !== null;
   const cliUnseen = useCliActivity(connection, activeTerminalId, cliVisible);
@@ -1815,8 +1822,10 @@ export function App(): JSX.Element {
                 effort={currentEffort}
                 modelProvisional={modelProvisional}
                 effortProvisional={effortProvisional}
-                savesChoice={savesModelChoiceFor(activeAgent)}
+                savesModel={savesModelChoiceFor(activeAgent)}
+                savesEffort={savesEffortChoiceFor(activeAgent)}
                 nextTabsEffort={nextTabsEffort}
+                nextConversationsModel={nextConversationsModel}
                 effortCommandName={effortCommandFor(activeAgent)}
                 effortUsesModel={activeAgent === 'codex'}
                 disabled={!activeTerminal.alive}

@@ -691,7 +691,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     const adapter = adapterOf(terminalId);
     if (descriptor === null || adapter === null) return NO_DEFAULTS;
     // Con el modelo de la sesion: el esfuerzo que se anuncia es el suyo (§5.4).
-    return (await adapter.defaults(descriptor.cwd, sessionModel)) ?? NO_DEFAULTS;
+    // Hito 61: y con el que la app le dio al empezar la conversacion, que manda sobre la configuracion.
+    return (await adapter.defaults(descriptor.cwd, sessionModel, descriptor.launchModel ?? null)) ?? NO_DEFAULTS;
   };
 
   /**

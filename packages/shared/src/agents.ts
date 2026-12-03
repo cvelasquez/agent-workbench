@@ -284,6 +284,13 @@ export interface AgentCapabilities {
    * de su configuracion, como siempre.
    */
   launchEfforts?: readonly string[];
+  /**
+   * Hito 61 (§4.8.3). Los modelos que la CLI acepta al arrancar, por su alias:
+   * con Claude Code, `--model <alias>`, medido con la 2.1.335. Ausente, la app
+   * no elige el modelo al lanzar, Ajustes no lo ofrece y la CLI arranca con el
+   * de su configuracion, como siempre.
+   */
+  launchModels?: readonly string[];
   /** Las preguntas de eleccion se contestan desde la tarjeta. */
   questionCards: boolean;
   /** Dictado o voz en vivo que la CLI ya implementa. Ausente: no se ofrece. */
@@ -426,6 +433,31 @@ export function launchEffortFor(
 ): string | null {
   if (!isEffortLevel(stored)) return null;
   return capabilities.launchEfforts?.includes(stored) === true ? stored : null;
+}
+
+/**
+ * La forma de un alias de modelo que puede llegar a la linea de comandos
+ * (hito 61, §4.8.3): minusculas, digitos, `.` y `-`, sin empezar por `-`, con
+ * un `[1m]` final opcional, hasta 32 caracteres. Por lo mismo que el esfuerzo:
+ * con un shim `.cmd` la linea pasa por `cmd /c` (§3.1), y un `opus&calc`
+ * escrito a mano en `settings.json` se ejecutaria.
+ */
+export function isModelAlias(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 32 && /^[a-z0-9][a-z0-9.-]*(?:\[1m\])?$/.test(value);
+}
+
+/**
+ * Con que modelo se lanza una CLI (hito 61, §4.8.3), o null para lanzarla como
+ * siempre. Solo un alias que la CLI declara **ahora** en `launchModels`, como
+ * el esfuerzo. Quien llama decide cuando: el registro lo pide solo para una
+ * conversacion que empieza, porque una que se reanuda sigue con su modelo.
+ */
+export function launchModelFor(
+  capabilities: Pick<AgentCapabilities, 'launchModels'>,
+  stored: string | null | undefined,
+): string | null {
+  if (!isModelAlias(stored)) return null;
+  return capabilities.launchModels?.includes(stored) === true ? stored : null;
 }
 
 /** Una CLI tal como la ve el cliente. */
@@ -657,6 +689,9 @@ export function parseAgentCapabilities(value: unknown): AgentCapabilities {
   // Hito 60. Ausente en un servidor anterior, o con un nivel que no tiene forma de nivel: no se ofrece.
   const launchEfforts = parseOptions(record['launchEfforts'], (item) => (isEffortLevel(item) ? item : null));
   if (launchEfforts !== null) parsed.launchEfforts = [...new Set(launchEfforts)];
+  // Hito 61. Igual con los modelos: ausente en un servidor anterior, o con un alias sin forma de alias, no se ofrece.
+  const launchModels = parseOptions(record['launchModels'], (item) => (isModelAlias(item) ? item : null));
+  if (launchModels !== null) parsed.launchModels = [...new Set(launchModels)];
   return parsed;
 }
 
