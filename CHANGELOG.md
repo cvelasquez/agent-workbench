@@ -3,7 +3,7 @@
 All notable changes to Agent Workbench. Versions follow
 [semantic versioning](https://semver.org).
 
-## Unreleased
+## 1.2.2 - 2026-12-05
 
 ### Changed
 
