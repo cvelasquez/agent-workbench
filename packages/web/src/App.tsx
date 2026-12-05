@@ -764,8 +764,11 @@ export function App(): JSX.Element {
   const gitShown = narrow ? narrowView === 'git' : panelOpen && shownPanelTab === 'git';
   const worktreeRows = useWorktreeRows(connection, gitShown ? activeTerminalId : null, git.status.updatedAt);
   const worktreeDialogs = useWorktreeDialogs(connection, expectTab, setActiveTerminal);
-  // Hito 49: ver cambios, revisar, ponerse al dia e integrar.
-  const worktreeTeam = useWorktreeTeam(connection, expectTab, setActiveTerminal);
+  // Hito 49: ver cambios, revisar, ponerse al dia e integrar. Integrada, la misma ventana sigue con quitarla (05-12-2026).
+  const { openRemove } = worktreeDialogs;
+  const worktreeTeam = useWorktreeTeam(connection, expectTab, setActiveTerminal, (worktreeId, branch, outcome) =>
+    openRemove(worktreeId, branch, outcome),
+  );
   const { closeChanges } = worktreeTeam;
   // "Ver cambios" es de la rama de la pestana que se miraba: otra pestana vuelve a Cambios.
   useEffect(() => closeChanges(), [activeTerminalId, closeChanges]);
@@ -2224,11 +2227,6 @@ export function App(): JSX.Element {
           dialog={worktreeTeam.integrate}
           agentLabel={agentLabelOf}
           onConfirm={worktreeTeam.confirmIntegrate}
-          onRemove={() => {
-            const done = worktreeTeam.integrate;
-            worktreeTeam.closeIntegrate();
-            if (done !== null) worktreeDialogs.openRemove(done.worktreeId, done.branch);
-          }}
           onClose={worktreeTeam.closeIntegrate}
         />
       )}

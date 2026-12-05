@@ -30,10 +30,17 @@
  * principal trae su casilla, marcada si la rama está integrada. Lo que se
  * cierra es lo demás. Con el agente de una marcada trabajando, "Quitar" espera
  * a que termine (o a que se desmarque), con la regla de "Rama".
+ *
+ * **Integrar y quitar, en una sola ventana** (05-12-2026). Al integrar, la
+ * ventana de integrar ya no termina en "Listo" con su propio "Quitar la rama
+ * aparte" (el usuario leyó otra vez dos botones de quitar): sigue en ésta, con
+ * el título de integrar, lo integrado arriba y un solo "Quitar la rama
+ * aparte", que quita sin otro paso. Y si quitar sale como decía el plan, el
+ * diálogo se cierra solo (`removedAsPlanned`); si no, queda con el detalle.
  */
 
 import { useEffect } from 'react';
-import type { TerminalId, WorktreeMoveBlock } from '@agent-workbench/shared';
+import type { TerminalId, WorktreeIntegrateOutcome, WorktreeMoveBlock } from '@agent-workbench/shared';
 import { formatList } from './i18n/format.js';
 import { t } from './i18n/index.js';
 import type { RemoveDialog } from './useWorktrees.js';
@@ -110,7 +117,10 @@ export function WorktreeRemoveDialog({
   const closing = plan === null ? [] : closingTabs(plan, returnChoices);
   const waitText = plan === null || returnBlockOf === undefined ? null : returnWaitText(plan, returnChoices, returnBlockOf);
   const scheduledCount = scheduledCountFor === undefined ? 0 : scheduledCountFor(closing.map((tab) => tab.terminalId));
-  const title = t('worktree.remove.title', { branch: dialog.branch });
+  // Recién integrada en esta ventana: sigue siendo la de integrar, con un solo "Quitar la rama aparte".
+  const { merged } = dialog;
+  const title =
+    merged === null ? t('worktree.remove.title', { branch: dialog.branch }) : t('worktree.integrate.title', { branch: dialog.branch, base: merged.base });
 
   const primary = failed
     ? { label: t('worktree.remove.retry'), hint: undefined, run: onRetry }
@@ -128,7 +138,11 @@ export function WorktreeRemoveDialog({
         : action === 'ask-notes'
           ? { label: t('worktree.remove.askNotes'), hint: t('worktree.remove.askTitle'), run: onAskNotes }
           : action === 'remove'
-            ? { label: t('worktree.remove.submit'), hint: waitText ?? undefined, run: () => onConfirm(false) }
+            ? {
+                label: merged === null ? t('worktree.remove.submit') : t('worktree.integrate.remove'),
+                hint: waitText ?? undefined,
+                run: () => onConfirm(false),
+              }
             : null;
   // Con el agente de una conversación marcada trabajando, quitar espera; destrabar notas o archivos no.
   const waiting = waitText !== null && (action === 'remove' || action === 'ask-notes');
@@ -144,6 +158,7 @@ export function WorktreeRemoveDialog({
         </header>
 
         <div className="modal-body">
+          {merged !== null && <MergedLines merged={merged} />}
           {state.phase === 'loading' && <p className="modal-hint">{t('worktree.remove.loading')}</p>}
 
           {state.phase === 'done' && (
@@ -181,7 +196,7 @@ export function WorktreeRemoveDialog({
                 <p className="worktree-warning">{t('worktree.remove.conflicts', { list: formatList(plan.conflicts) })}</p>
               )}
 
-              <p className="modal-hint">{removeFateText(plan)}</p>
+              <p className="modal-hint">{removeFateText(plan, merged !== null)}</p>
               <WorktreeNotesLine returning={plan.returning} merging={plan.merging} resolved={plan.resolved} />
 
               {returnable.length > 0 && plan.returnTo !== null && (
@@ -230,8 +245,9 @@ export function WorktreeRemoveDialog({
 
           {state.phase !== 'loading' && state.phase !== 'done' && (
             <div className="worktree-actions">
+              {/* Recién integrada, cerrar no cancela nada: la rama sigue ahí, para quitarla después. */}
               <button className="link-button" onClick={onClose}>
-                {t('common.cancel')}
+                {merged === null ? t('common.cancel') : t('common.close')}
               </button>
               {discardFiles && (
                 <button className="link-button" onClick={onDiscardFiles} disabled={busy || waitText !== null}>
@@ -258,5 +274,20 @@ export function WorktreeRemoveDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Lo que se acaba de integrar en esta misma ventana, arriba de lo de quitar (05-12-2026). */
+function MergedLines({ merged }: { merged: WorktreeIntegrateOutcome }): JSX.Element {
+  return (
+    <>
+      <p className="modal-hint">{t('worktree.integrate.done', { base: merged.base, count: merged.commits })}</p>
+      {merged.notes !== undefined && merged.notes.returned > 0 && (
+        <p className="modal-hint">{t('worktree.notes.returned', { count: merged.notes.returned })}</p>
+      )}
+      {merged.notes !== undefined && merged.notes.stayed.length > 0 && (
+        <p className="worktree-warning">{t('worktree.integrate.notesStayed', { list: formatList(merged.notes.stayed) })}</p>
+      )}
+    </>
   );
 }

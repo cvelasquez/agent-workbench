@@ -12,8 +12,10 @@
  * principal, juntas con lo que cambió allá si hace falta, y el plan dice
  * cuáles; las que no se pueden juntar se quedan en la rama hasta quitarla.
  *
- * Al terminar ofrece quitar la rama aparte: es el diálogo del hito 48, con su
- * propio plan, y ahí `branch -d` ya funciona.
+ * Al terminar, la misma ventana sigue con el plan de quitar la rama aparte
+ * (05-12-2026): es el diálogo del hito 48 con lo integrado arriba y un solo
+ * "Quitar la rama aparte", y ahí `branch -d` ya funciona. Antes este diálogo
+ * terminaba en "Listo" con su propio botón de quitar, que sólo abría el otro.
  */
 
 import { useEffect } from 'react';
@@ -28,12 +30,10 @@ interface WorktreeIntegrateDialogProps {
   dialog: IntegrateDialog;
   agentLabel: (agent: AgentId) => string;
   onConfirm: () => void;
-  /** Quitar la rama aparte, después de integrar. */
-  onRemove: () => void;
   onClose: () => void;
 }
 
-export function WorktreeIntegrateDialog({ dialog, agentLabel, onConfirm, onRemove, onClose }: WorktreeIntegrateDialogProps): JSX.Element {
+export function WorktreeIntegrateDialog({ dialog, agentLabel, onConfirm, onClose }: WorktreeIntegrateDialogProps): JSX.Element {
   const { state } = dialog;
 
   useEffect(() => {
@@ -65,28 +65,7 @@ export function WorktreeIntegrateDialog({ dialog, agentLabel, onConfirm, onRemov
         <div className="modal-body">
           {state.phase === 'loading' && <p className="modal-hint">{t('worktree.integrate.loading')}</p>}
 
-          {state.phase === 'done' && (
-            <>
-              <p className="modal-hint">{t('worktree.integrate.done', { base: state.outcome.base, count: state.outcome.commits })}</p>
-              {state.outcome.notes !== undefined && state.outcome.notes.returned > 0 && (
-                <p className="modal-hint">{t('worktree.notes.returned', { count: state.outcome.notes.returned })}</p>
-              )}
-              {state.outcome.notes !== undefined && state.outcome.notes.stayed.length > 0 && (
-                <p className="worktree-warning">{t('worktree.integrate.notesStayed', { list: formatList(state.outcome.notes.stayed) })}</p>
-              )}
-              <p className="modal-hint">{t('worktree.integrate.doneOthers', { base: state.outcome.base })}</p>
-              <div className="worktree-actions">
-                <button className="link-button" onClick={onClose}>
-                  {t('common.close')}
-                </button>
-                <button className="primary-button" onClick={onRemove} title={t('worktree.integrate.removeTitle')}>
-                  {t('worktree.integrate.remove')}
-                </button>
-              </div>
-            </>
-          )}
-
-          {plan !== null && state.phase !== 'done' && (
+          {plan !== null && (
             <>
               {blocker !== null ? (
                 <p className="worktree-problem">{blocker}</p>

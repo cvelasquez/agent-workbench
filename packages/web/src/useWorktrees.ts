@@ -33,7 +33,7 @@ import type {
 import type { AgentConnection } from './connection.js';
 import { LastStateCache } from './git-last-state.js';
 import { serverTextMessage } from './i18n/server-text.js';
-import { filesAccepted, removeAction, returnTabIds } from './worktree-ui.js';
+import { filesAccepted, removeAction, removedAsPlanned, returnTabIds } from './worktree-ui.js';
 
 /** Los pedidos de los diálogos: su error lo explica el diálogo. Como los del panel de memoria. */
 const dialogRequests = new Set<string>();
@@ -187,6 +187,12 @@ export interface RemoveDialog {
    * a "Volver a intentar".
    */
   returnChoices: ReadonlyMap<TerminalId, boolean>;
+  /**
+   * Lo que se acaba de integrar en esta misma ventana (05-12-2026), o null si
+   * se abrió con "Quitar" de la fila. Con él, el diálogo sigue siendo el de
+   * integrar: su título, lo integrado arriba y "Quitar la rama aparte".
+   */
+  merged: WorktreeIntegrateOutcome | null;
 }
 
 export type DeleteBranchDialogState =
@@ -225,7 +231,8 @@ export interface WorktreeDialogs {
   submitCreate: (choice: WorktreeCreateChoice) => void;
   closeCreate: () => void;
   remove: RemoveDialog | null;
-  openRemove: (worktreeId: string, branch: string) => void;
+  /** `merged`: lo que se acaba de integrar, cuando quitar sigue a integrar en la misma ventana. */
+  openRemove: (worktreeId: string, branch: string, merged?: WorktreeIntegrateOutcome) => void;
   confirmRemove: (discardConflicts: boolean) => void;
   /** Hito 62. Marca o desmarca "Seguir en la carpeta principal" de una pestaña. */
   setReturn: (terminalId: TerminalId, checked: boolean) => void;
@@ -298,7 +305,13 @@ export function useWorktreeDialogs(
           case 'worktree.removed':
             if (message.requestId !== removeRequest.current) break;
             removeRequest.current = null;
-            setRemove((current) => (current === null ? null : { ...current, state: { phase: 'done', outcome: message.outcome } }));
+            setRemove((current) => {
+              if (current === null) return null;
+              // Si salió como decía el plan, se cierra solo (05-12-2026); si no, queda con el detalle.
+              const plan = current.state.phase === 'removing' ? current.state.plan : null;
+              if (plan !== null && removedAsPlanned(plan, message.outcome, returnTabIds(plan, current.returnChoices).length)) return null;
+              return { ...current, state: { phase: 'done', outcome: message.outcome } };
+            });
             break;
           case 'worktree.deleteBranchPlan':
             if (message.requestId !== deleteBranchRequest.current) break;
@@ -432,8 +445,8 @@ export function useWorktreeDialogs(
   );
 
   const openRemove = useCallback(
-    (worktreeId: string, branch: string) => {
-      setRemove({ worktreeId, branch, state: { phase: 'loading' }, acceptedFiles: null, returnChoices: new Map() });
+    (worktreeId: string, branch: string, merged?: WorktreeIntegrateOutcome) => {
+      setRemove({ worktreeId, branch, state: { phase: 'loading' }, acceptedFiles: null, returnChoices: new Map(), merged: merged ?? null });
       planRemove(worktreeId);
     },
     [planRemove],
@@ -601,7 +614,6 @@ export type IntegrateDialogState =
   | { phase: 'loading' }
   | { phase: 'ready'; plan: WorktreeIntegratePlan }
   | { phase: 'integrating'; plan: WorktreeIntegratePlan }
-  | { phase: 'done'; plan: WorktreeIntegratePlan; outcome: WorktreeIntegrateOutcome }
   | { phase: 'failed'; plan: WorktreeIntegratePlan | null; message: string };
 
 export interface IntegrateDialog {
@@ -634,6 +646,12 @@ export function useWorktreeTeam(
   connection: AgentConnection,
   expectTab: ExpectTab,
   activate: (terminalId: TerminalId) => void,
+  /**
+   * La rama se integró (05-12-2026): el diálogo de integrar se cierra, y quien
+   * usa el hook abre en su lugar el de quitarla, con lo integrado arriba. Así
+   * no hay una ventana intermedia con su propio botón de quitar.
+   */
+  onIntegrated: (worktreeId: string, branch: string, outcome: WorktreeIntegrateOutcome) => void,
 ): WorktreeTeam {
   const [changes, setChanges] = useState<ChangesView | null>(null);
   const [review, setReview] = useState<ReviewDialog | null>(null);
@@ -642,6 +660,10 @@ export function useWorktreeTeam(
   const diffRequest = useRef<string | null>(null);
   const reviewRequest = useRef<string | null>(null);
   const integrateRequest = useRef<string | null>(null);
+  /** La rama del diálogo de integrar abierto, para pasarla al de quitar. */
+  const integrateTarget = useRef<{ worktreeId: string; branch: string } | null>(null);
+  const integratedRef = useRef(onIntegrated);
+  integratedRef.current = onIntegrated;
   /** El pedido para el autor en curso: cuando su texto llega a un cuadro, esa pestana pasa a la vista. */
   const authorRequest = useRef<string | null>(null);
 
@@ -678,15 +700,16 @@ export function useWorktreeTeam(
             integrateRequest.current = null;
             setIntegrate((current) => (current === null ? null : { ...current, state: { phase: 'ready', plan: message.plan } }));
             break;
-          case 'worktree.integrated':
+          case 'worktree.integrated': {
+            // Integrada: la misma ventana sigue con el plan de quitarla (05-12-2026), que abre quien usa el hook.
             if (message.requestId !== integrateRequest.current) break;
             integrateRequest.current = null;
-            setIntegrate((current) => {
-              if (current === null) return null;
-              const plan = current.state.phase === 'integrating' ? current.state.plan : null;
-              return plan === null ? current : { ...current, state: { phase: 'done', plan, outcome: message.outcome } };
-            });
+            const target = integrateTarget.current;
+            integrateTarget.current = null;
+            setIntegrate(null);
+            if (target !== null) integratedRef.current(target.worktreeId, target.branch, message.outcome);
             break;
+          }
           case 'composer.prefill':
             // El pedido para el autor quedo en el cuadro de esa pestana: se la muestra.
             if (answersRequest(message, authorRequest.current)) {
@@ -804,6 +827,7 @@ export function useWorktreeTeam(
     (worktreeId: string, branch: string) => {
       const requestId = claim();
       integrateRequest.current = requestId;
+      integrateTarget.current = { worktreeId, branch };
       setIntegrate({ worktreeId, branch, state: { phase: 'loading' } });
       connection.send({ type: 'worktree.planIntegrate', requestId, worktreeId });
     },
@@ -827,6 +851,7 @@ export function useWorktreeTeam(
 
   const closeIntegrate = useCallback(() => {
     integrateRequest.current = null;
+    integrateTarget.current = null;
     setIntegrate(null);
   }, []);
 

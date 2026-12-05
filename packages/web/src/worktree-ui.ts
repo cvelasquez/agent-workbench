@@ -35,6 +35,7 @@ import {
   type WorktreeKeptBranch,
   type WorktreeMoveBlock,
   type WorktreeOpenTab,
+  type WorktreeRemoveOutcome,
   type WorktreeRemovePlan,
   type WorktreeRepoFolders,
   type WorktreeReviewSummary,
@@ -559,13 +560,37 @@ export function uncommittedListText(plan: WorktreeRemovePlan): string {
   return `${formatList(plan.uncommitted)}${plan.uncommittedCount > plan.uncommitted.length ? '…' : ''}`;
 }
 
-/** Qué pasa con la carpeta y con la rama al quitarla, en una línea. */
-export function removeFateText(plan: WorktreeRemovePlan): string {
+/**
+ * Qué pasa con la carpeta y con la rama al quitarla, en una línea. Justo
+ * después de integrarla en la misma ventana (`afterMerge`, 05-12-2026), sin el
+ * "ya está integrada": la línea de arriba acaba de decirlo.
+ */
+export function removeFateText(plan: WorktreeRemovePlan, afterMerge = false): string {
   const { branch } = plan;
   if (plan.deletesBranch) {
-    return plan.branchUnused ? t('worktree.remove.deletesUnusedBranch', { branch }) : t('worktree.remove.deletesBranch', { branch });
+    if (plan.branchUnused) return t('worktree.remove.deletesUnusedBranch', { branch });
+    return afterMerge ? t('worktree.remove.deletesBranchMerged', { branch }) : t('worktree.remove.deletesBranch', { branch });
   }
   return plan.createdBranch ? t('worktree.remove.keepsBranch', { branch }) : t('worktree.remove.keepsExistingBranch', { branch });
+}
+
+/**
+ * Si quitar hizo lo que el plan decía (05-12-2026): la rama borrada o
+ * guardada según el plan, las conversaciones marcadas en la principal
+ * (`sentReturns`, las que se mandaron) y de vuelta todas las notas de
+ * `returning`. Entonces el diálogo se cierra solo: la pestaña en la principal
+ * y la fila que ya no está lo muestran. Si no, queda abierto con el detalle.
+ *
+ * Las que chocan van aparte, en `conflicts` (`reviewNotes`), y perderlas es
+ * elección del usuario: no cuentan. Sumarlas a las que volvieron taparía una
+ * que se saltó.
+ */
+export function removedAsPlanned(plan: WorktreeRemovePlan, outcome: WorktreeRemoveOutcome, sentReturns: number): boolean {
+  return (
+    outcome.branchDeleted === plan.deletesBranch &&
+    outcome.conversations === sentReturns &&
+    outcome.returned >= plan.returning.length
+  );
 }
 
 // ---------------------------------------------------------------------------

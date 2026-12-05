@@ -3305,6 +3305,50 @@ let reviewSession = '';
   check('VP19 el resultado trae cuántas siguieron; el de un servidor anterior, ninguna',
     shared.parseWorktreeRemoveOutcome(JSON.parse(JSON.stringify(outcome)))?.conversations === 2 &&
       shared.parseWorktreeRemoveOutcome({ ...outcome, conversations: undefined })?.conversations === 0);
+
+  /*
+    05-12-2026: integrar y quitar en una sola ventana. El usuario veía dos
+    botones de quitar: el de "Listo" al integrar, que sólo abría el plan de
+    quitar, y el "Quitar" de ese plan. Ahora, integrada, la ventana sigue con
+    el plan de quitar y un solo botón, y se cierra sola si salió como decía.
+  */
+  const mergedPlan = { ...uiPlan, branch: 'rama-x', deletesBranch: true, branchUnused: false, createdBranch: true, returning: ['CLAUDE.md'], conflicts: [] };
+  // Las que chocan van aparte de las que vuelven (`reviewNotes`): perder una no cuenta como una que volvió.
+  const withConflict = { ...mergedPlan, returning: ['CLAUDE.md', 'AGENTS.md'], conflicts: ['notas.md'] };
+  const keptPlan = { ...mergedPlan, deletesBranch: false };
+  check('VP21 recién integrada, la línea de quitar no repite "ya está integrada"; desde la fila, como siempre',
+    ui.removeFateText(mergedPlan, true) === 'Quitarla borra su carpeta y la rama rama-x. Sus conversaciones se pueden volver a abrir desde la barra lateral.' &&
+      ui.removeFateText(mergedPlan) === ui.removeFateText(mergedPlan, false) && ui.removeFateText(mergedPlan).startsWith('Ya está integrada') &&
+      ui.removeFateText(keptPlan, true) === ui.removeFateText(keptPlan),
+    ui.removeFateText(mergedPlan, true));
+  const asPlanned = { branchDeleted: true, returned: 1, discarded: 0, discardedFiles: 0, conversations: 1 };
+  check('VP21 se cierra sola si salió como decía: la rama, las conversaciones y las notas que vuelven; las que se eligió perder no cuentan',
+    ui.removedAsPlanned(mergedPlan, asPlanned, 1) && ui.removedAsPlanned(withConflict, { ...asPlanned, returned: 2, discarded: 1 }, 1) &&
+      ui.removedAsPlanned({ ...keptPlan, returning: [] }, { ...asPlanned, branchDeleted: false, returned: 0, conversations: 0 }, 0));
+  check('VP21 queda abierta si algo salió distinto: la rama sin borrar, una conversación de menos o una nota que no volvió, aunque se perdiera otra',
+    !ui.removedAsPlanned(mergedPlan, { ...asPlanned, branchDeleted: false }, 1) && !ui.removedAsPlanned(mergedPlan, { ...asPlanned, conversations: 0 }, 1) &&
+      !ui.removedAsPlanned(mergedPlan, { ...asPlanned, returned: 0 }, 1) && !ui.removedAsPlanned(keptPlan, asPlanned, 1) &&
+      !ui.removedAsPlanned(withConflict, { ...asPlanned, returned: 1, discarded: 1 }, 1));
+
+  // El cableado, en su código: la web no se importa entera en un chequeo.
+  const webFile = (name) => readFile(new URL(`../../web/src/${name}`, import.meta.url), 'utf8');
+  const [hookSource, removeSource, integrateSource, appWeb] = await Promise.all(
+    ['useWorktrees.ts', 'WorktreeRemoveDialog.tsx', 'WorktreeIntegrateDialog.tsx', 'App.tsx'].map(webFile),
+  );
+  const integratedCase = hookSource.match(/case 'worktree\.integrated': \{[\s\S]*?\r?\n {10}\}\r?\n/)?.[0] ?? '';
+  const removedCase = hookSource.match(/case 'worktree\.removed':[\s\S]*?\r?\n {12}break;/)?.[0] ?? '';
+  check('VP21 integrada, se cierra la ventana de integrar y se abre la de quitar con lo integrado, sin ventana intermedia ni otro botón de quitar',
+    integratedCase.includes('setIntegrate(null);') && integratedCase.includes('integratedRef.current(target.worktreeId, target.branch, message.outcome)') &&
+      /useWorktreeTeam\(connection, expectTab, setActiveTerminal, \(worktreeId, branch, outcome\) =>\s*openRemove\(worktreeId, branch, outcome\),?\s*\)/.test(appWeb) &&
+      !integrateSource.includes("'worktree.integrate.remove'") && !integrateSource.includes("phase === 'done'"),
+    `${integratedCase.length} caracteres`);
+  check('VP21 la de quitar sigue siendo la de integrar: su título, lo integrado arriba, "Cerrar" y un solo "Quitar la rama aparte"; y se cierra sola si salió como decía',
+    removeSource.includes("t('worktree.integrate.title', { branch: dialog.branch, base: merged.base })") &&
+      removeSource.includes('{merged !== null && <MergedLines merged={merged} />}') &&
+      removeSource.includes("merged === null ? t('worktree.remove.submit') : t('worktree.integrate.remove')") &&
+      removeSource.includes("merged === null ? t('common.cancel') : t('common.close')") && removeSource.includes('removeFateText(plan, merged !== null)') &&
+      removedCase.includes('removedAsPlanned(plan, message.outcome, returnTabIds(plan, current.returnChoices).length)) return null;'),
+    `${removedCase.length} caracteres`);
 }
 
 // ---------------------------------------------------------------------------
