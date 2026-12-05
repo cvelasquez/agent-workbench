@@ -651,10 +651,16 @@ export class SessionIndex extends EventEmitter {
    * **Solo si esa carpeta es una rama aparte** (por su `.git` o por la forma de
    * su ruta, `sessionLink`): lo que diga otra PC no lleva una fila a cualquier
    * carpeta. Con su propio grupo, como toda copia con carpeta.
+   *
+   * Hito 62: o si es la carpeta principal de la rama donde nació la copia, que
+   * es adonde vuelve una conversación al quitar su rama.
    */
   private placedCopy(copy: ProjectInput): ProjectInput {
     const folder = this.copyFolder(copy.agent, copy.summary.sessionId);
-    if (folder === null || this.linkOf(folder) === null) return copy;
+    if (folder === null) return copy;
+    const home = copy.cwd === null ? null : (this.linkOf(copy.cwd)?.mainCwd ?? null);
+    const backHome = home !== null && normalizeCwdKey(home, process.platform) === normalizeCwdKey(folder, process.platform);
+    if (this.linkOf(folder) === null && !backHome) return copy;
     return {
       ...copy,
       group: `vault:${copy.agent}:${copy.summary.sessionId}`,

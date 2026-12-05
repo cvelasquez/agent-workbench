@@ -5038,6 +5038,12 @@ kbd {
   color: var(--text-dim);
 }
 
+/* Hito 62: lo que hace cada CLI en el `↪` de una rama quitada: la conversación entera o un resumen. */
+.agent-menu-note {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
 /* La primera línea del menú de ramas del `+` (29-11-2026, §6.38): qué se abre y con qué CLI. */
 .agent-menu-title {
   padding: 2px 10px 6px;

@@ -38,11 +38,21 @@ interface AgentMenuProps {
   anchor: HTMLElement;
   /** Lo que el lector de pantalla dice del menu. "Abrir con" por omision. */
   label?: string;
+  /** Hito 62. Una nota al lado de cada CLI: que hace con la conversacion (`continueNoteOf`). Ausente: ninguna. */
+  noteOf?: ((agent: AgentId) => string) | null;
   onPick: (agent: AgentId) => void;
   onClose: () => void;
 }
 
-export function AgentMenu({ agents, preselected, anchor, label = t('agentMenu.openWith'), onPick, onClose }: AgentMenuProps): JSX.Element {
+export function AgentMenu({
+  agents,
+  preselected,
+  anchor,
+  label = t('agentMenu.openWith'),
+  noteOf = null,
+  onPick,
+  onClose,
+}: AgentMenuProps): JSX.Element {
   const items = useMemo(() => menuAgents(agents), [agents]);
   const [active, setActive] = useState(() => menuStartIndex(items, preselected));
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
@@ -147,6 +157,7 @@ export function AgentMenu({ agents, preselected, anchor, label = t('agentMenu.op
           onClick={() => onPick(agent.id)}
         >
           <span className="agent-menu-label">{agent.label}</span>
+          {noteOf !== null && <span className="agent-menu-note">{noteOf(agent.id)}</span>}
           {agent.version !== null && <span className="agent-menu-version">{agent.version}</span>}
         </button>
       ))}

@@ -549,14 +549,14 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
   const record = store.byPath(folder);
   const moved = (sessionId, movedAt, agent = 'codex') => ({ agent, sessionId, movedAt });
   const peer = (overrides = {}) => ({
-    mainRoot: main, path: folder, branch: 'feat/notas', base: 'main', startCommit: null, removed: false, movedSessions: [], ...overrides,
+    mainRoot: main, path: folder, branch: 'feat/notas', base: 'main', startCommit: null, removed: false, movedSessions: [], returnedSessions: [], ...overrides,
   });
 
   // Lo que cada PC publica de su registro.
   const own = publishedWorktrees([{ ...record, movedSessions: [moved('s-0', 1)] }, { ...record, removedAt: 9 }]);
   check('A1 se publica la carpeta, la rama, de dónde salió y lo que se le pasó; ni notas, ni revisiones, ni el id con que se actúa',
     own.length === 2 &&
-      JSON.stringify(Object.keys(own[0]).sort()) === JSON.stringify(['base', 'branch', 'mainRoot', 'movedSessions', 'path', 'removed', 'startCommit']) &&
+      JSON.stringify(Object.keys(own[0]).sort()) === JSON.stringify(['base', 'branch', 'mainRoot', 'movedSessions', 'path', 'removed', 'returnedSessions', 'startCommit']) &&
       own[0].path === folder && own[0].mainRoot === main && own[0].branch === 'feat/notas' && own[0].base === 'main' &&
       own[0].startCommit !== null && own[0].startCommit === record.startCommit && own[0].movedSessions[0].sessionId === 's-0' &&
       own[0].removed === false && own[1].removed === true,
@@ -2872,6 +2872,442 @@ let reviewSession = '';
 }
 
 // ---------------------------------------------------------------------------
+// VP. Seguir en la carpeta principal al quitar la rama (hito 62)
+// ---------------------------------------------------------------------------
+
+{
+  const { withReturnedSession } = await import('../src/worktrees/store.ts');
+  const backRepo = await makeRepo('vuelta');
+  const backMain = path.resolve(backRepo);
+  const backStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-vuelta.json'));
+  await backStore.load();
+  const events = [];
+  const tabs = [];
+  const wakes = [];
+  const notices = [];
+  const blockers = new Map();
+  const sessions = new Map();
+  let watched = null;
+  let clock = 1_000;
+  const tabOf = (terminalId, extra = {}) => ({
+    terminalId, kind: 'agent', agent: 'claude-code', cwd: backMain, sessionId: `conv-${terminalId}`, label: `pestaña ${terminalId}`,
+    resumed: true, createdAt: 0, alive: true, exitCode: null, sleeping: false, launchedAt: 1, worktree: null, review: false, ...extra,
+  });
+  const find = (terminalId) => tabs.find((tab) => tab.terminalId === terminalId);
+  /*
+    Como `TerminalRegistry.relocate`: cierra la CLI, arma la carpeta y muda la
+    pestaña; si armarla falla, la abre donde estaba. Con `keepClosed` la deja
+    dormida, y `wake` la abre después. Que el de verdad haga eso lo miran MV14
+    y VP20, en su código.
+  */
+  const backRegistry = {
+    opened: [],
+    async open(options) {
+      const descriptor = tabOf(`abierta-${backRegistry.opened.length + 1}`, {
+        cwd: options.cwd, agent: options.agent ?? 'claude-code', sessionId: options.resumeSessionId ?? 'nueva', label: '',
+        resumed: options.resumeSessionId !== undefined, alive: false, sleeping: true, launchedAt: null,
+      });
+      tabs.push(descriptor);
+      backRegistry.opened.push(options);
+      return descriptor;
+    },
+    list: () => [...tabs],
+    get: (terminalId) => find(terminalId) ?? null,
+    async relocate(terminalId, prepare, options = {}) {
+      const tab = find(terminalId);
+      if (tab === undefined) return null;
+      const hadCli = tab.alive;
+      if (hadCli) events.push(`cerró la CLI de ${terminalId}`);
+      tab.alive = false;
+      let cwd;
+      try {
+        cwd = await prepare();
+      } catch (error) {
+        tab.alive = hadCli;
+        if (hadCli) events.push(`abrió la CLI de ${terminalId} donde estaba`);
+        throw error;
+      }
+      tab.cwd = cwd;
+      events.push(`mudó ${terminalId}`);
+      if (hadCli && options.keepClosed === true) tab.sleeping = true;
+      else if (hadCli) {
+        tab.alive = true;
+        events.push(`abrió la CLI de ${terminalId}`);
+      }
+      return tab;
+    },
+    async wake(terminalId) {
+      const tab = find(terminalId);
+      if (tab === undefined) return null;
+      tab.alive = true;
+      tab.sleeping = false;
+      events.push(`abrió la CLI de ${terminalId}`);
+      wakes.push({
+        terminalId,
+        branchGone: watched === null || !existsSync(watched),
+        notes: await readFile(path.join(backMain, 'CLAUDE.md'), 'utf8'),
+      });
+      return tab;
+    },
+  };
+  // Como el socket: cerrar una pestaña la saca del registro.
+  const closeTab = (terminalId) => {
+    events.push(`cerró ${terminalId}`);
+    const at = tabs.findIndex((tab) => tab.terminalId === terminalId);
+    if (at >= 0) tabs.splice(at, 1);
+  };
+  const returning = (terminalIds) => ({
+    terminalIds,
+    onReturned: (terminal, text) => {
+      events.push(`aviso a ${terminal.terminalId}`);
+      notices.push({ terminalId: terminal.terminalId, text });
+    },
+  });
+  let can = true;
+  let failMove = null;
+  const moves = [];
+  const mover = {
+    label: 'OpenCode',
+    async available() {
+      events.push('preguntó a OpenCode');
+      return can;
+    },
+    async move(target, to) {
+      events.push('OpenCode la pasó');
+      moves.push({ target, to });
+      if (failMove !== null) throw failMove;
+    },
+  };
+  const backService = new WorktreeService({
+    store: backStore,
+    registry: backRegistry,
+    projectCwd: (key) => (key === 'vuelta' ? backRepo : null),
+    findSession: (agent, sessionId) => sessions.get(`${agent}:${sessionId}`) ?? null,
+    moveBlocker: async (terminalId) => {
+      const block = blockers.get(terminalId);
+      return typeof block === 'function' ? block() : (block ?? null);
+    },
+    sessionMover: (agent) => (agent === 'opencode' ? mover : null),
+    // Pi no sabe pasar una conversación de carpeta (moveToWorktree, §3.2.3).
+    movesConversations: (agent) => agent !== 'pi',
+    now: () => (clock += 1_000),
+  });
+  const textOf = async (run) => {
+    try {
+      await run();
+      return { key: 'no falló' };
+    } catch (error) {
+      return error instanceof WorktreeError ? error.text : { key: String(error) };
+    }
+  };
+  const branchOf = async (branch, base = 'main') => {
+    await backService.create({ source: { kind: 'project', projectKey: 'vuelta' }, branch, base, mode: 'new', copyNotes: true });
+    // La pestaña que abre crear la rama no cuenta: cada caso pone las suyas.
+    tabs.length = 0;
+    const folder = worktreeFolderFor(backMain, branch);
+    return { folder, record: backStore.byPath(folder) };
+  };
+  const reset = () => {
+    events.length = 0;
+    notices.length = 0;
+    wakes.length = 0;
+    moves.length = 0;
+  };
+
+  // Una rama que cambia una nota y hace un commit, con pestañas de todo tipo adentro.
+  const { folder, record } = await branchOf('vuelve');
+  watched = folder;
+  await appendFile(path.join(folder, 'CLAUDE.md'), 'regla de la rama\n');
+  await writeFile(path.join(folder, 'nuevo.ts'), 'export {};\n');
+  git(folder, 'add', 'nuevo.ts');
+  git(folder, 'commit', '-q', '-m', 'en la rama');
+  tabs.push(
+    tabOf('v1', { cwd: folder }),
+    tabOf('v2', { cwd: folder, review: true }),
+    tabOf('v3', { cwd: folder, agent: 'pi' }),
+    tabOf('v4', { cwd: folder, kind: 'shell', agent: null, sessionId: '' }),
+    tabOf('v5', { cwd: folder, sessionId: '' }),
+    tabOf('v6', { cwd: path.join(folder, 'docs'), alive: false, sleeping: true }),
+    tabOf('v7', { cwd: backMain }),
+  );
+  const flags = (plan) => JSON.stringify(plan.tabs.map((tab) => [tab.terminalId, tab.canReturn, tab.review]));
+  const defaults = (plan) => plan.tabs.filter((tab) => shared.returnsByDefault(plan, tab)).map((tab) => tab.terminalId).join(' ');
+
+  const before = await backService.planRemove(record.id);
+  check('VP1 cada pestaña de la rama dice si su conversación puede seguir: de agente, con conversación y de una CLI que sabe pasarla',
+    flags(before) === JSON.stringify([['v1', true, false], ['v2', true, true], ['v3', false, false], ['v4', false, false], ['v5', false, false], ['v6', true, false]]),
+    flags(before));
+  check('VP2 vuelven a la principal; sin integrar, ninguna casilla viene marcada',
+    before.returnTo === backMain && before.integrated === false && defaults(before) === '',
+    `${before.returnTo} ${before.integrated} [${defaults(before)}]`);
+  git(backRepo, 'merge', '-q', '--ff-only', 'vuelve');
+  const plan = await backService.planRemove(record.id);
+  check('VP2 integrada, vienen marcadas las que pueden volver, menos la de una revisión',
+    plan.integrated === true && plan.deletesBranch === true && defaults(plan) === 'v1 v6', `${plan.integrated} [${defaults(plan)}]`);
+  const wire = shared.parseWorktreeRemovePlan(JSON.parse(JSON.stringify(plan)));
+  const oldServer = shared.parseWorktreeRemovePlan(
+    JSON.parse(JSON.stringify({ ...plan, returnTo: undefined, integrated: undefined, tabs: plan.tabs.map(({ canReturn, review, ...tab }) => tab) })),
+  );
+  check('VP3 el plan viaja entero; el de un servidor anterior no ofrece ninguna casilla',
+    wire !== null && wire.returnTo === backMain && wire.integrated === true && flags(wire) === flags(plan) &&
+      oldServer !== null && oldServer.returnTo === null && oldServer.integrated === false && oldServer.tabs.length === plan.tabs.length &&
+      ui.returnableTabs(oldServer).length === 0,
+    JSON.stringify(oldServer?.tabs));
+
+  const blockedKeys = [];
+  for (const reason of ['busy', 'waiting', 'pending']) {
+    blockers.set('v6', reason);
+    const text = await textOf(() => backService.remove(record.id, false, closeTab, null, returning(['v1', 'v6'])));
+    blockedKeys.push(`${text.key}:${text.params?.label}`);
+  }
+  blockers.clear();
+  check('VP4 con el agente de una marcada trabajando, esperando o con algo en cola, no se toca nada, y se dice cuál',
+    JSON.stringify(blockedKeys) === JSON.stringify(['worktreeReturnBusy:pestaña v6', 'worktreeReturnWaiting:pestaña v6', 'worktreeReturnPending:pestaña v6']) &&
+      events.length === 0 && existsSync(folder) && tabs.length === 7,
+    `${blockedKeys.join(' ')} / ${events.join(' | ')}`);
+  let asked = 0;
+  blockers.set('v1', () => (++asked === 1 ? null : 'busy'));
+  const late = await textOf(() => backService.remove(record.id, false, closeTab, null, returning(['v1', 'v6'])));
+  blockers.clear();
+  check('VP5 se vuelve a mirar justo antes de cerrar su CLI: si empezó a trabajar en el medio, tampoco se toca nada',
+    late.key === 'worktreeReturnBusy' && asked === 2 && events.length === 0 && existsSync(folder) && tabs.length === 7,
+    `${late.key} ${asked} / ${events.join(' | ')}`);
+
+  // Una sin marcar se cierra como siempre, trabaje o no; las marcadas que no pueden volver, también.
+  blockers.set('v2', 'busy');
+  const outcome = await backService.remove(record.id, false, closeTab, null, returning(['v1', 'v6', 'v3', 'v4', 'v7', 'no-existe']));
+  blockers.clear();
+  check('VP6 en orden: las marcadas pasan con la CLI cerrada, se cierran las demás, se quita la rama y recién ahí se abre su CLI y va el aviso',
+    JSON.stringify(events) === JSON.stringify([
+      'cerró la CLI de v1', 'mudó v1', 'mudó v6',
+      'cerró v2', 'cerró v3', 'cerró v4', 'cerró v5',
+      'abrió la CLI de v1', 'aviso a v1', 'aviso a v6',
+    ]),
+    events.join(' | '));
+  check('VP6 cada una sigue en la principal (en la misma subcarpeta si existe), con la CLI como estaba; la de afuera, ni se toca',
+    find('v1')?.cwd === backMain && find('v1')?.alive === true && find('v6')?.cwd === path.join(backMain, 'docs') &&
+      find('v6')?.alive === false && find('v6')?.sleeping === true && find('v7')?.cwd === backMain && tabs.length === 3,
+    JSON.stringify(tabs.map((tab) => [tab.terminalId, tab.cwd, tab.alive])));
+  check('VP6 su CLI se abre con la rama ya quitada y las notas de vuelta',
+    wakes.length === 1 && wakes[0].branchGone && wakes[0].notes.includes('regla de la rama'), JSON.stringify(wakes));
+  check('VP6 el resultado cuenta las conversaciones que siguieron, y lo demás es lo de siempre',
+    outcome.conversations === 2 && outcome.branchDeleted === true && outcome.returned === 1 && !existsSync(folder), JSON.stringify(outcome));
+  const expected =
+    `You were moved to \`${backMain}\`, the project's main folder, from the separate branch folder \`${folder}\`. ` +
+    "Don't use paths under that folder from now on. Branch `vuelve` was merged into `main`, so its commits are here.\n\n";
+  check('VP7 el aviso queda en el cuadro de cada una: dónde está, que no use la carpeta de la rama y que sus commits están ahí',
+    notices.length === 2 && notices.every((notice) => notice.text === expected), JSON.stringify(notices.map((notice) => notice.text)));
+  check('VP8 quedan anotadas en la rama, y la barra las muestra en la principal',
+    backStore.byPath(folder)?.returnedSessions.length === 2 && backStore.movedTo('claude-code', 'conv-v1') === backMain &&
+      backStore.movedTo('claude-code', 'conv-v6') === path.join(backMain, 'docs') && backStore.movedTo('claude-code', 'conv-v2') === null &&
+      new WorktreeLinks(backStore).movedTo('claude-code', 'conv-v1') === backMain,
+    JSON.stringify(backStore.byPath(folder)?.returnedSessions));
+
+  // Sin casillas, lo de siempre: con una lista vacía o sin ella, todo se cierra.
+  for (const [branch, request] of [['sin-vuelta', null], ['lista-vacia', returning([])]]) {
+    const plain = await branchOf(branch);
+    reset();
+    tabs.push(tabOf(`${branch}-1`, { cwd: plain.folder }), tabOf(`${branch}-2`, { cwd: plain.folder, kind: 'shell', agent: null, sessionId: '' }));
+    const plainOutcome = await backService.remove(plain.record.id, false, closeTab, null, request);
+    check(`VP8 ${request === null ? 'sin la lista' : 'con la lista vacía'}, quitar es lo de siempre: se cierra todo y ninguna conversación se muda`,
+      JSON.stringify(events) === JSON.stringify([`cerró ${branch}-1`, `cerró ${branch}-2`]) && plainOutcome.conversations === 0 &&
+        !existsSync(plain.folder) && plain.record.returnedSessions.length === 0 && backStore.movedTo('claude-code', `conv-${branch}-1`) === null,
+      `${events.join(' | ')} / ${JSON.stringify(plainOutcome)}`);
+  }
+
+  // OpenCode la pasa por su servidor: si no puede, la que ya pasó queda allá y la rama sigue.
+  const failing = await branchOf('falla');
+  watched = failing.folder;
+  reset();
+  tabs.push(tabOf('f1', { cwd: failing.folder }), tabOf('f2', { cwd: failing.folder, agent: 'opencode', sessionId: 'ses_vuelta' }));
+  can = false;
+  const unsupported = await textOf(() => backService.remove(failing.record.id, false, closeTab, null, returning(['f1', 'f2'])));
+  can = true;
+  check('VP9 una versión de OpenCode que no sabe pasarla: lo dice antes de tocar nada',
+    unsupported.key === 'worktreeMoveCliUnsupported' && unsupported.params?.cli === 'OpenCode' &&
+      JSON.stringify(events) === JSON.stringify(['preguntó a OpenCode']) && existsSync(failing.folder) && tabs.length === 2,
+    `${JSON.stringify(unsupported)} / ${events.join(' | ')}`);
+  reset();
+  failMove = new Error('Session not found: ses_vuelta');
+  const failed = await textOf(() => backService.remove(failing.record.id, false, closeTab, null, returning(['f1', 'f2'])));
+  failMove = null;
+  check('VP10 si OpenCode no la pasa: el motivo, la rama sigue, la suya queda donde estaba, y la que ya pasó sigue allá con su CLI y su aviso',
+    failed.key === 'worktreeReturnCliFailed' && failed.params?.cli === 'OpenCode' && String(failed.params?.detail).includes('Session not found') &&
+      JSON.stringify(events) === JSON.stringify([
+        'preguntó a OpenCode', 'cerró la CLI de f1', 'mudó f1', 'cerró la CLI de f2', 'OpenCode la pasó', 'abrió la CLI de f2 donde estaba',
+        'abrió la CLI de f1', 'aviso a f1',
+      ]) &&
+      existsSync(failing.folder) && find('f1')?.cwd === backMain && find('f1')?.alive === true && find('f2')?.cwd === failing.folder &&
+      find('f2')?.alive === true && backStore.movedTo('claude-code', 'conv-f1') === backMain && backStore.movedTo('opencode', 'ses_vuelta') === null,
+    `${JSON.stringify(failed)} / ${events.join(' | ')}`);
+  reset();
+  const retried = await backService.remove(failing.record.id, false, closeTab, null, returning(['f2']));
+  check('VP10 al volver a intentar, OpenCode la pasa con la CLI cerrada y antes de mudar la pestaña, y la rama se quita',
+    JSON.stringify(events) === JSON.stringify(['preguntó a OpenCode', 'cerró la CLI de f2', 'OpenCode la pasó', 'mudó f2', 'abrió la CLI de f2', 'aviso a f2']) &&
+      moves.length === 1 && moves[0].target.cwd === failing.folder && moves[0].target.sessionId === 'ses_vuelta' && moves[0].to === backMain &&
+      retried.conversations === 1 && !existsSync(failing.folder) && backStore.movedTo('opencode', 'ses_vuelta') === backMain,
+    `${events.join(' | ')} / ${JSON.stringify(moves)}`);
+
+  // "Continuar" con la misma CLI en la fila de una conversación de una rama quitada: entera, en la principal.
+  const alive = await branchOf('viva');
+  reset();
+  backRegistry.opened.length = 0;
+  sessions.set('claude-code:conv-v2', { agent: 'claude-code', sessionId: 'conv-v2', cwd: folder });
+  sessions.set('pi:conv-pi', { agent: 'pi', sessionId: 'conv-pi', cwd: folder });
+  sessions.set('claude-code:conv-viva', { agent: 'claude-code', sessionId: 'conv-viva', cwd: alive.folder });
+  const back = await backService.returnSession('claude-code', 'conv-v2');
+  check('VP11 Continuar con la misma CLI la retoma entera en la principal, con el aviso, y queda anotada',
+    back !== null && back.terminal.cwd === backMain && backRegistry.opened.length === 1 && backRegistry.opened[0].cwd === backMain &&
+      backRegistry.opened[0].resumeSessionId === 'conv-v2' && backRegistry.opened[0].agent === 'claude-code' && back.text === expected &&
+      backStore.movedTo('claude-code', 'conv-v2') === backMain,
+    JSON.stringify({ text: back?.text, opened: backRegistry.opened }));
+  const none = [
+    await backService.returnSession('pi', 'conv-pi'),
+    await backService.returnSession('claude-code', 'no-existe'),
+    await backService.returnSession('claude-code', 'conv-viva'),
+  ];
+  check('VP11 si no, null y sigue el resumen: una CLI que no sabe pasarla, una conversación que no está, una rama que sigue en disco',
+    none.every((result) => result === null) && backRegistry.opened.length === 1 && backStore.movedTo('claude-code', 'conv-viva') === null,
+    JSON.stringify(none));
+  sessions.set('opencode:ses_fila', { agent: 'opencode', sessionId: 'ses_fila', cwd: folder });
+  can = false;
+  const notSupported = await backService.returnSession('opencode', 'ses_fila');
+  can = true;
+  failMove = new Error('the OpenCode server is not running');
+  const refused = await textOf(() => backService.returnSession('opencode', 'ses_fila'));
+  failMove = null;
+  const afterRefusal = backStore.movedTo('opencode', 'ses_fila');
+  moves.length = 0;
+  const viaApi = await backService.returnSession('opencode', 'ses_fila');
+  check('VP12 con OpenCode: si esta versión no sabe, el resumen; si falla al pasarla, el motivo sin abrir ni anotar nada; si no, la pasa y la abre',
+    notSupported === null && refused.key === 'continueReturnFailed' && String(refused.params?.detail).includes('not running') &&
+      afterRefusal === null && viaApi?.terminal.cwd === backMain && moves.length === 1 && moves[0].target.cwd === folder &&
+      moves[0].to === backMain && backStore.movedTo('opencode', 'ses_fila') === backMain && backRegistry.opened.length === 2,
+    `${JSON.stringify(refused)} / ${JSON.stringify(moves)}`);
+
+  // Si la base está sacada en otra rama aparte, vuelven a esa carpeta.
+  const baseX = await branchOf('base-x');
+  const child = await branchOf('hija', 'base-x');
+  const childPlan = await backService.planRemove(child.record.id);
+  check('VP13 si la base está sacada en otra carpeta, vuelven a esa', childPlan.returnTo === baseX.folder, String(childPlan.returnTo));
+
+  const notMerged = review.returnedPrompt({ folder: 'D:\\p', main: true, base: 'main' }, { folder: 'D:\\p.worktrees\\x', branch: 'x' }, false);
+  const unknown = review.returnedPrompt({ folder: 'D:\\p', main: true, base: 'main' }, { folder: 'D:\\p.worktrees\\x', branch: 'x' }, null);
+  const other = review.returnedPrompt({ folder: 'D:\\p.worktrees\\b', main: false, base: 'b' }, { folder: 'D:\\p.worktrees\\x', branch: 'x' }, true);
+  check('VP14 sin integrar, el aviso dice que sus commits no están; sin saberlo, nada de ellos; y si no es la principal, nombra su rama',
+    notMerged.endsWith('Branch `x` was not merged into `main`: its commits are not in this folder.\n\n') &&
+      unknown === "You were moved to `D:\\p`, the project's main folder, from the separate branch folder `D:\\p.worktrees\\x`. Don't use paths under that folder from now on.\n\n" &&
+      other.startsWith('You were moved to `D:\\p.worktrees\\b`, the folder of branch `b`, from') && other.includes('was merged into `b`, so'),
+    JSON.stringify([notMerged, unknown, other]));
+
+  // Lo que se guarda: viaja ida y vuelta, lo mal formado se descarta, un registro anterior no tiene ninguna.
+  await backStore.flush();
+  const saved = parseWorktreesState(await readFile(path.join(root, 'appdata', 'worktrees-vuelta.json'), 'utf8'));
+  const savedVuelve = saved.find((candidate) => candidate.branch === 'vuelve');
+  const legacy = { ...savedVuelve };
+  delete legacy.returnedSessions;
+  const parsedLegacy = parseWorktreesState(JSON.stringify({ version: 1, worktrees: [legacy] }));
+  const parsedBad = parseWorktreesState(JSON.stringify({
+    version: 1,
+    worktrees: [{
+      ...savedVuelve,
+      returnedSessions: [
+        { agent: 'no-existe', sessionId: 'x', to: 'D:\\p', returnedAt: 1 }, { agent: 'codex', sessionId: 'c', to: '', returnedAt: 1 },
+        { agent: 'codex', sessionId: 'c', to: 'D:\\p', returnedAt: 'ayer' }, { agent: 'pi', sessionId: 'p', to: 'D:\\p', returnedAt: 2 },
+      ],
+    }],
+  }));
+  check('VP15 la vuelta se guarda; un registro anterior no tiene ninguna; una mal formada se descarta sola',
+    savedVuelve?.returnedSessions.map((entry) => entry.sessionId).join(' ') === 'conv-v1 conv-v6 conv-v2 ses_fila' &&
+      parsedLegacy[0]?.returnedSessions.length === 0 &&
+      JSON.stringify(parsedBad[0]?.returnedSessions) === JSON.stringify([{ agent: 'pi', sessionId: 'p', to: 'D:\\p', returnedAt: 2 }]),
+    JSON.stringify(savedVuelve?.returnedSessions));
+  const twice = withReturnedSession(withReturnedSession([], { agent: 'codex', sessionId: 'c', to: 'D:\\a', returnedAt: 1 }), { agent: 'codex', sessionId: 'c', to: 'D:\\b', returnedAt: 2 });
+  check('VP15 una segunda vuelta de la misma conversación reemplaza a la anterior', twice.length === 1 && twice[0].to === 'D:\\b', JSON.stringify(twice));
+  const otherFolder = path.join(`${backMain}.worktrees`, 'otra');
+  const latestFile = path.join(root, 'appdata', 'worktrees-ultima.json');
+  await writeFile(latestFile, JSON.stringify({
+    version: 1,
+    worktrees: [
+      { ...savedVuelve, id: 'w-a', movedSessions: [{ agent: 'codex', sessionId: 'z', movedAt: 10 }], returnedSessions: [{ agent: 'codex', sessionId: 'z', to: backMain, returnedAt: 20 }] },
+      { ...savedVuelve, id: 'w-b', path: otherFolder, branch: 'otra', movedSessions: [{ agent: 'codex', sessionId: 'y', movedAt: 30 }], returnedSessions: [{ agent: 'codex', sessionId: 'y', to: backMain, returnedAt: 25 }] },
+    ],
+  }));
+  const latestStore = new WorktreeStore(latestFile);
+  await latestStore.load();
+  check('VP16 gana la última mudanza, sea ida o vuelta', latestStore.movedTo('codex', 'z') === backMain && latestStore.movedTo('codex', 'y') === otherFolder,
+    `${latestStore.movedTo('codex', 'z')} ${latestStore.movedTo('codex', 'y')}`);
+
+  // Para la otra PC: la vuelta se publica en el respaldo, y allá se valida como todo lo demás.
+  const published = publishedWorktrees([savedVuelve]);
+  const peerBack = parsePeerWorktree(JSON.parse(JSON.stringify(published[0])), process.platform);
+  const foreign = parsePeerWorktree({
+    ...published[0],
+    returnedSessions: [
+      { agent: 'codex', sessionId: 'a', to: 'relativa', returnedAt: 1 },
+      { agent: 'codex', sessionId: 'b', to: windows ? '/home/u/app' : 'D:\\app', returnedAt: 1 },
+      { agent: 'codex', sessionId: 'c', to: backMain, returnedAt: 1 },
+    ],
+  }, process.platform);
+  const olderPc = parsePeerWorktree({ ...published[0], returnedSessions: undefined }, process.platform);
+  check('VP17 la vuelta se publica; de la otra PC, una carpeta relativa o de otro sistema no entra, y una PC anterior no trae ninguna',
+    published[0].returnedSessions.length === 4 && JSON.stringify(peerBack) === JSON.stringify(published[0]) &&
+      foreign?.returnedSessions.map((entry) => entry.sessionId).join(' ') === 'c' && olderPc?.returnedSessions.length === 0,
+    JSON.stringify(foreign?.returnedSessions));
+  const otherPcs = new WorktreePeers();
+  otherPcs.set([[
+    { ...published[0], movedSessions: [{ agent: 'codex', sessionId: 'z', movedAt: 10 }], returnedSessions: [{ agent: 'codex', sessionId: 'z', to: backMain, returnedAt: 20 }] },
+    { ...published[0], path: otherFolder, branch: 'otra', movedSessions: [{ agent: 'codex', sessionId: 'z', movedAt: 15 }, { agent: 'codex', sessionId: 'y', movedAt: 30 }], returnedSessions: [] },
+  ]]);
+  check('VP17 en la otra PC, la que volvió aparece en la principal, y la que se pasó después a otra rama, en esa',
+    otherPcs.movedTo('codex', 'z') === backMain && otherPcs.movedTo('codex', 'y') === otherFolder,
+    `${otherPcs.movedTo('codex', 'z')} ${otherPcs.movedTo('codex', 'y')}`);
+
+  // La fila de una rama quitada dice si su conversación puede volver entera: sólo de una rama que creó la app en esta PC.
+  const linksNow = new WorktreeLinks(backStore);
+  const removedLink = await linksNow.sessionLink(folder);
+  const liveLink = await linksNow.sessionLink(alive.folder);
+  const shapeLink = await linksNow.sessionLink(path.join(`${backMain}.worktrees`, 'a-mano'));
+  check('VP18 la de una rama quitada que creó la app vuelve entera; una que sigue, o reconocida sólo por su ruta, no',
+    removedLink?.worktree.returnable === true && removedLink.mainCwd === backMain && liveLink?.worktree.returnable === false &&
+      shapeLink?.worktree.returnable === false && shared.parseSessionWorktree(JSON.parse(JSON.stringify(removedLink.worktree)))?.returnable === true &&
+      shared.parseSessionWorktree({ branch: 'x', exists: false, reopenable: false })?.returnable === false,
+    JSON.stringify([removedLink, liveLink, shapeLink]));
+
+  // El diálogo: las casillas, lo que se manda y lo que hace esperar a "Quitar".
+  const tabFor = (terminalId, extra = {}) => ({ terminalId, kind: 'agent', label: `pestaña ${terminalId}`, canReturn: true, review: false, ...extra });
+  const uiPlan = { ...plan, returnTo: backMain, integrated: true, tabs: [tabFor('a'), tabFor('b', { review: true }), tabFor('c', { canReturn: false }), tabFor('d', { kind: 'shell', canReturn: false })] };
+  const noChoices = new Map();
+  const ids = (list) => list.map((tab) => tab.terminalId ?? tab).join(' ');
+  check('VP19 una casilla por cada una que puede volver; integrada, marcadas menos la revisión; lo demás se cierra',
+    ids(ui.returnableTabs(uiPlan)) === 'a b' && ids(ui.returnTabIds(uiPlan, noChoices)) === 'a' && ids(ui.closingTabs(uiPlan, noChoices)) === 'b c d');
+  const flipped = new Map([['a', false], ['b', true], ['c', true]]);
+  check('VP19 lo que elige el usuario gana; una que no puede volver no se manda aunque se marque',
+    ids(ui.returnTabIds(uiPlan, flipped)) === 'b' && ids(ui.closingTabs(uiPlan, flipped)) === 'a c d');
+  check('VP19 sin integrar, ninguna viene marcada; sin carpeta a la que volver, ninguna casilla y todo se cierra',
+    ui.returnTabIds({ ...uiPlan, integrated: false }, noChoices).length === 0 && ui.returnableTabs({ ...uiPlan, returnTo: null }).length === 0 &&
+      ui.closingTabs({ ...uiPlan, returnTo: null }, flipped).length === 4);
+  const blockOf = (terminalId) => (terminalId === 'b' ? 'busy' : null);
+  const waitText = ui.returnWaitText(uiPlan, flipped, blockOf);
+  check('VP19 "Quitar" espera sólo por una marcada con el agente ocupado, con el texto del servidor',
+    ui.returnWaitText(uiPlan, noChoices, blockOf) === null && waitText?.includes('pestaña b') === true && waitText.includes('trabajando'),
+    String(waitText));
+
+  // El protocolo: las pestañas por su id, y una lista que no se entiende no invalida el pedido.
+  const removeMessage = (extra) =>
+    shared.parseClientMessage(JSON.stringify({ type: 'worktree.remove', requestId: 'r', worktreeId: 'w', discardConflicts: false, ...extra }));
+  check('VP19 quitar: las que siguen viajan por su id; sin la lista, vacía o mal formada, cuenta como ausente y el pedido vale igual',
+    JSON.stringify(removeMessage({ returnTabs: ['t1', '', 't2'] })?.returnTabs) === JSON.stringify(['t1', 't2']) &&
+      [{}, { returnTabs: [] }, { returnTabs: 'todas' }, { returnTabs: [3] }].every((extra) => {
+        const parsed = removeMessage(extra);
+        return parsed !== null && parsed.returnTabs === undefined;
+      }));
+  check('VP19 el resultado trae cuántas siguieron; el de un servidor anterior, ninguna',
+    shared.parseWorktreeRemoveOutcome(JSON.parse(JSON.stringify(outcome)))?.conversations === 2 &&
+      shared.parseWorktreeRemoveOutcome({ ...outcome, conversations: undefined })?.conversations === 0);
+}
+
+// ---------------------------------------------------------------------------
 // G. Ningún comando de git que escriba fuera de worktrees/git.ts (§6.1)
 // ---------------------------------------------------------------------------
 
@@ -2927,6 +3363,23 @@ let reviewSession = '';
     moveCase.includes('capabilities.moveToWorktree') && moveCase.includes("type: 'composer.prefill'") && moveCase.includes("reason: 'requested'") &&
       !/write\(|submit|deliver/i.test(moveCase),
     `${moveCase.length} caracteres`);
+
+  /*
+    Hito 62. Con `keepClosed`, relocate muda la pestaña y no abre su CLI: la
+    deja dormida, y la abre quien la mudó cuando la carpeta está lista (al
+    quitar la rama, con las notas ya de vuelta).
+  */
+  check('VP20 relocate con keepClosed muda la pestaña y la deja dormida, sin abrir su CLI',
+    relocateBody.includes('const keepClosed = moved && options.keepClosed === true;') && /sleeping: true/.test(relocateBody) &&
+      relocateBody.includes('if (hadCli && entry.session === null && !keepClosed) {'),
+    `${relocateBody.length} caracteres`);
+  const removeCase = sources.get('terminal-socket.ts').match(/case 'worktree\.remove': \{[\s\S]*?\r?\n {8}\}\r?\n/)?.[0] ?? '';
+  check('VP20 el socket: las marcadas por su id, y el aviso queda en su cuadro, sin mandarse',
+    removeCase.includes('terminalIds: message.returnTabs,') && removeCase.includes("type: 'composer.prefill'") && removeCase.includes("reason: 'requested'") &&
+      !/write\(|submit|deliver/i.test(removeCase),
+    `${removeCase.length} caracteres`);
+  check('VP20 vuelven las conversaciones de una CLI con la capacidad de "Rama", y de ninguna otra',
+    (sources.get('index.ts') ?? '').includes('movesConversations: (agent) => agents.get(agent)?.adapter.capabilities.moveToWorktree === true,'));
 }
 
 for (const child of children) child.kill();

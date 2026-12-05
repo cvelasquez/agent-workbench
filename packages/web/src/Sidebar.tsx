@@ -33,6 +33,7 @@ import { BranchIcon, MoveBranchIcon } from './BranchIcon.js';
 import { LongPressButton } from './LongPressButton.js';
 import { AgentSplitButton } from './AgentSplitButton.js';
 import {
+  continueNoteOf,
   continueTargets,
   resumableSession,
   rowContinuation,
@@ -1257,6 +1258,8 @@ export function Sidebar({
                           className="icon-button session-continue"
                           text="↪"
                           title={continuation.title}
+                          // Hito 62: en una rama quitada, la misma CLI la retoma entera y las demas con un resumen.
+                          noteOf={continueNoteOf(session, agents)}
                           blockedReason={rowContinueBlockedReason(project)}
                           onPick={(target) => onContinueSession(session, target)}
                         />

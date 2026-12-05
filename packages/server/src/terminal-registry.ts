@@ -519,8 +519,17 @@ export class TerminalRegistry extends EventEmitter {
    * CLI en la carpeta nueva, la pestana queda mudada y sin CLI, con "Abrir CLI":
    * la rama ya existe. null si la pestana no esta, no es de agente o ya se
    * estaba lanzando.
+   *
+   * Hito 62, `keepClosed`: mudada, la CLI no se abre todavia; la pestana queda
+   * dormida, y quien la mudo la despierta (`wake`) cuando la carpeta esta lista
+   * (al quitar la rama, con las notas ya de vuelta). Si algo falla antes de
+   * mudarla, la CLI vuelve igual donde estaba.
    */
-  async relocate(terminalId: TerminalId, prepare: () => Promise<string>): Promise<TerminalDescriptor | null> {
+  async relocate(
+    terminalId: TerminalId,
+    prepare: () => Promise<string>,
+    options: { keepClosed?: boolean } = {},
+  ): Promise<TerminalDescriptor | null> {
     const entry = this.terminals.get(terminalId);
     if (entry === undefined || entry.descriptor.kind !== 'agent' || entry.launching) return null;
     const hadCli = entry.session !== null;
@@ -550,13 +559,18 @@ export class TerminalRegistry extends EventEmitter {
       if (failure !== null) throw failure;
       return null;
     }
+    // Hito 62: dormida y no terminada, para que no diga que la CLI se cerro sola.
+    const keepClosed = moved && options.keepClosed === true;
+    if (keepClosed && hadCli && entry.session === null) {
+      entry.descriptor = { ...entry.descriptor, alive: false, exitCode: null, sleeping: true };
+    }
     if (moved) {
       this.persist();
       this.emit('changed');
       this.emit('session', terminalId, entry.descriptor.sessionId);
     }
     // La CLI que tenia vuelve: en la carpeta nueva, o donde estaba si algo fallo.
-    if (hadCli && entry.session === null) {
+    if (hadCli && entry.session === null && !keepClosed) {
       await this.wake(terminalId).catch((error: unknown) => {
         console.warn(`[registry] couldn't reopen the CLI of ${terminalId.slice(0, 8)} after moving it:`, error);
       });

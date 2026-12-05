@@ -80,6 +80,38 @@ export function parseMovedSession(value: unknown): MovedSession | null {
 }
 
 /**
+ * Hito 62. Una conversación de esta rama que siguió en la carpeta de su base
+ * al quitarla (casi siempre la principal), o al continuarla con la misma CLI
+ * después. Se anota en la rama que dejó: con varias mudanzas de la misma
+ * conversación, la barra usa la última (`movedTo`).
+ */
+export interface ReturnedSession {
+  agent: AgentId;
+  sessionId: string;
+  /** La carpeta a la que volvió. */
+  to: string;
+  returnedAt: number;
+}
+
+export function parseReturnedSession(value: unknown): ReturnedSession | null {
+  const record = asRecord(value);
+  const agent = asLiteral(record?.['agent'], AGENT_IDS);
+  const sessionId = asNonEmptyString(record?.['sessionId']);
+  const to = asNonEmptyString(record?.['to']);
+  const returnedAt = asFiniteNumber(record?.['returnedAt']);
+  if (agent === null || sessionId === null || to === null || returnedAt === null) return null;
+  return { agent, sessionId, to, returnedAt };
+}
+
+/** Una vuelta más en la lista de una rama: la anterior de la misma conversación se reemplaza. */
+export function withReturnedSession(current: readonly ReturnedSession[], returned: ReturnedSession): ReturnedSession[] {
+  return [
+    ...current.filter((session) => session.agent !== returned.agent || session.sessionId !== returned.sessionId),
+    returned,
+  ];
+}
+
+/**
  * Una nota que el usuario le pidió al agente de la rama que juntara (21-10-2026):
  * cómo estaban los dos lados en ese momento. Si después la principal cambió y
  * la rama no, el agente la juntó, y al quitar la rama ya no se pregunta.
@@ -135,6 +167,12 @@ export interface WorktreeRecord {
   notesAsked: NoteRequest[];
   /** Hito 54. Las conversaciones que se pasaron a esta rama. Ausente en un registro anterior: ninguna. */
   movedSessions: MovedSession[];
+  /**
+   * Hito 62. Las conversaciones de esta rama que siguieron en la carpeta de su
+   * base. Ausente en un registro anterior: ninguna. Una build anterior la
+   * descarta al guardar, y esas conversaciones vuelven a verse en la rama.
+   */
+  returnedSessions: ReturnedSession[];
 }
 
 function parseNoteRequest(value: unknown): NoteRequest | null {
@@ -229,6 +267,7 @@ export function parseWorktreeRecord(value: unknown): WorktreeRecord | null {
     reviewSessions: asStringArray(record['reviewSessions'])?.filter((id) => id.length > 0) ?? [],
     notesAsked: asArrayFiltered(record['notesAsked'], parseNoteRequest) ?? [],
     movedSessions: asArrayFiltered(record['movedSessions'], parseMovedSession) ?? [],
+    returnedSessions: asArrayFiltered(record['returnedSessions'], parseReturnedSession) ?? [],
   };
 }
 
@@ -274,16 +313,21 @@ export class WorktreeStore {
 
   /**
    * La carpeta a la que la app pasó una conversación (Hito 54), o null. Con
-   * varias mudanzas de la misma, la última: es donde sigue.
+   * varias mudanzas de la misma, la última: es donde sigue. Desde el hito 62,
+   * también la vuelta a la carpeta de la base (`returnedSessions`), que puede
+   * ser la principal.
    */
   movedTo(agent: AgentId, sessionId: string): string | null {
-    let latest: { path: string; movedAt: number } | null = null;
-    for (const record of this.records) {
-      for (const moved of record.movedSessions) {
-        if (moved.agent !== agent || moved.sessionId !== sessionId) continue;
-        if (latest === null || moved.movedAt >= latest.movedAt) latest = { path: record.path, movedAt: moved.movedAt };
-      }
-    }
+    const moves = this.records.flatMap((record) => [
+      ...record.movedSessions
+        .filter((moved) => moved.agent === agent && moved.sessionId === sessionId)
+        .map((moved) => ({ path: record.path, at: moved.movedAt })),
+      ...record.returnedSessions
+        .filter((returned) => returned.agent === agent && returned.sessionId === sessionId)
+        .map((returned) => ({ path: returned.to, at: returned.returnedAt })),
+    ]);
+    let latest: { path: string; at: number } | null = null;
+    for (const move of moves) if (latest === null || move.at >= latest.at) latest = move;
     return latest?.path ?? null;
   }
 

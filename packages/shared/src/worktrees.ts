@@ -156,6 +156,13 @@ export interface SessionWorktree {
   exists: boolean;
   /** true si la app la puede volver a abrir: la creó ella y la rama sigue. */
   reopenable: boolean;
+  /**
+   * Hito 62. true si la rama la creó la app en esta PC (está en su registro):
+   * "Continuar en la carpeta principal" con la misma CLI la retoma entera, si
+   * esa CLI sabe pasar una conversación de carpeta. Un servidor anterior no lo
+   * manda: false, y la misma CLI continúa con un resumen, como antes.
+   */
+  returnable: boolean;
 }
 
 /** De dónde sale una rama aparte nueva: un proyecto de la barra, o una pestaña. */
@@ -270,6 +277,15 @@ export interface WorktreeOpenTab {
   terminalId: TerminalId;
   kind: TerminalKind;
   label: string;
+  /**
+   * Hito 62. true si su conversación puede seguir en la carpeta principal al
+   * quitar la rama: una pestaña de agente con conversación, de una CLI que sabe
+   * pasarla de carpeta (`moveToWorktree`). Un servidor anterior no lo manda:
+   * false, y se cierra como siempre.
+   */
+  canReturn: boolean;
+  /** Hito 62. true si es la pestaña de una revisión (hito 49): su casilla viene desmarcada. */
+  review: boolean;
 }
 
 /**
@@ -340,6 +356,28 @@ export interface WorktreeRemovePlan {
    * no se borra nunca. Del 21-10-2026; un servidor anterior no lo manda: true.
    */
   createdBranch: boolean;
+  /**
+   * Hito 62. La carpeta a la que vuelven las conversaciones que siguen: la de
+   * la rama base (casi siempre la principal), o la principal si la base no
+   * está sacada en ninguna. null con un servidor anterior: ninguna vuelve.
+   */
+  returnTo: string | null;
+  /**
+   * Hito 62. true si la base ya tiene todos los commits de la rama, la haya
+   * creado la app o no: las casillas vienen marcadas. Un servidor anterior no
+   * lo manda: false.
+   */
+  integrated: boolean;
+}
+
+/**
+ * Hito 62. Si la casilla "Seguir en la carpeta principal" de una pestaña viene
+ * marcada: sólo con la rama integrada (si no, el agente volvería a una carpeta
+ * sin sus commits) y nunca la de una revisión, cuyo veredicto ya quedó
+ * anotado. El usuario la puede cambiar.
+ */
+export function returnsByDefault(plan: Pick<WorktreeRemovePlan, 'returnTo' | 'integrated'>, tab: WorktreeOpenTab): boolean {
+  return plan.returnTo !== null && plan.integrated && tab.canReturn && !tab.review;
 }
 
 /**
@@ -387,6 +425,8 @@ export interface WorktreeRemoveOutcome {
   discarded: number;
   /** Archivos nuevos que se perdieron con "Quitar y perder estos archivos" (23-10-2026). */
   discardedFiles: number;
+  /** Hito 62. Conversaciones que siguieron en la carpeta de la base. Un servidor anterior no lo manda: ninguna. */
+  conversations: number;
 }
 
 /** Cuántas rutas sin commit viajan en el plan. */
@@ -661,7 +701,7 @@ export function parseSessionWorktree(value: unknown): SessionWorktree | null {
   const branch = asNonEmptyString(record['branch']);
   const exists = asBoolean(record['exists']);
   if (branch === null || exists === null) return null;
-  return { branch, exists, reopenable: record['reopenable'] === true };
+  return { branch, exists, reopenable: record['reopenable'] === true, returnable: record['returnable'] === true };
 }
 
 export function parseWorktreeSource(value: unknown): WorktreeSource | null {
@@ -974,7 +1014,8 @@ function parseOpenTab(value: unknown): WorktreeOpenTab | null {
   const kind = asLiteral(record['kind'], OPEN_TAB_KINDS);
   const label = asString(record['label']);
   if (terminalId === null || kind === null || label === null) return null;
-  return { terminalId, kind, label };
+  // Ausentes en un servidor anterior: se cierra como siempre. Una consola nunca vuelve.
+  return { terminalId, kind, label, canReturn: kind === 'agent' && record['canReturn'] === true, review: record['review'] === true };
 }
 
 /** Un nombre de ejecutable entra en 255 caracteres; la descripción, si es más larga, no se muestra. */
@@ -1039,6 +1080,9 @@ export function parseWorktreeRemovePlan(value: unknown): WorktreeRemovePlan | nu
     deletesBranch,
     branchUnused: deletesBranch && record['branchUnused'] === true,
     createdBranch: record['createdBranch'] !== false,
+    // Ausentes en un servidor anterior: ninguna conversación vuelve.
+    returnTo: asNonEmptyString(record['returnTo']),
+    integrated: record['integrated'] === true,
   };
 }
 
@@ -1049,7 +1093,13 @@ export function parseWorktreeRemoveOutcome(value: unknown): WorktreeRemoveOutcom
   const returned = asFiniteNumber(record['returned']);
   const discarded = asFiniteNumber(record['discarded']);
   if (branchDeleted === null || returned === null || discarded === null) return null;
-  return { branchDeleted, returned, discarded, discardedFiles: asFiniteNumber(record['discardedFiles']) ?? 0 };
+  return {
+    branchDeleted,
+    returned,
+    discarded,
+    discardedFiles: asFiniteNumber(record['discardedFiles']) ?? 0,
+    conversations: asFiniteNumber(record['conversations']) ?? 0,
+  };
 }
 
 /** El `agent` de un pedido: ausente, o una CLI que este lado conoce. `false` si vino otra cosa. */

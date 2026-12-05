@@ -1323,6 +1323,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     // En la carpeta de una rama de la app, el mensaje empieza con lo mismo que
     // una conversacion nueva con el `+`: donde esta la principal (§6.38).
     branchText: (cwd) => worktrees.newSessionText(cwd),
+    // Hito 62: con la misma CLI, la de una rama quitada se retoma entera en la principal.
+    returnToMain: (agent, sessionId) => worktrees.returnSession(agent, sessionId),
   };
 
   /** El archivo se reemplazo: hay que rehacer la vista, no agregarle nada. */
@@ -3614,6 +3616,11 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
 
             const { terminalId } = outcome.descriptor;
             send(socket, { type: 'terminal.opened', requestId, terminal: outcome.descriptor });
+            // Hito 62: la conversacion entera, retomada en la principal: sin aviso de continuacion, y el del agente sin mandar.
+            if ('returned' in outcome) {
+              send(socket, { type: 'composer.prefill', terminalId, text: outcome.message, reason: 'requested', requestId });
+              return;
+            }
             send(socket, { type: 'session.continued', requestId, ...outcome.continued });
             send(socket, { type: 'composer.prefill', terminalId, text: outcome.message, reason: 'no-delivery' });
           })();
@@ -3756,7 +3763,20 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           const { requestId, worktreeId, discardConflicts } = message;
           // Las pestanas de la rama se cierran como desde la barra, soltando todo lo que las seguia.
           const closeTab = (terminalId: TerminalId): void => void dropTab(terminalId);
-          void worktrees.remove(worktreeId, discardConflicts, closeTab, message.discardUntracked ?? null).then(
+          /*
+            Hito 62: las marcadas siguen en la carpeta de la base, y su aviso
+            queda en el cuadro sin mandar, aunque quitar falle despues: ya estan
+            alla. Con una CLI que no sabe pasarlas, el servicio las cierra.
+          */
+          const returning =
+            message.returnTabs === undefined
+              ? null
+              : {
+                  terminalIds: message.returnTabs,
+                  onReturned: (terminal: TerminalDescriptor, text: string): void =>
+                    send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId }),
+                };
+          void worktrees.remove(worktreeId, discardConflicts, closeTab, message.discardUntracked ?? null, returning).then(
             (outcome) => send(socket, { type: 'worktree.removed', requestId, worktreeId, outcome }),
             // Otro programa tiene la carpeta: el plan otra vez, que dice cuál (23-10-2026).
             (error: unknown) =>

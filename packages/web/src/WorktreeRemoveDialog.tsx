@@ -25,19 +25,29 @@
  * Una rama integrada se borra con la carpeta, y sus conversaciones se pueden
  * volver a abrir igual: el servidor la crea otra vez en el commit donde quedó
  * (20-10-2026).
+ *
+ * Hito 62: cada conversación de la rama que puede seguir en la carpeta
+ * principal trae su casilla, marcada si la rama está integrada. Lo que se
+ * cierra es lo demás. Con el agente de una marcada trabajando, "Quitar" espera
+ * a que termine (o a que se desmarque), con la regla de "Rama".
  */
 
 import { useEffect } from 'react';
+import type { TerminalId, WorktreeMoveBlock } from '@agent-workbench/shared';
 import { formatList } from './i18n/format.js';
 import { t } from './i18n/index.js';
 import type { RemoveDialog } from './useWorktrees.js';
 import { WorktreeNotesLine } from './WorktreeNotesLine.js';
 import {
+  closingTabs,
   filesAccepted,
   inUseText,
   offersDiscardFiles,
   removeAction,
   removeFateText,
+  returnChecked,
+  returnWaitText,
+  returnableTabs,
   uncommittedListText,
   untrackedText,
 } from './worktree-ui.js';
@@ -45,6 +55,13 @@ import {
 interface WorktreeRemoveDialogProps {
   dialog: RemoveDialog;
   onConfirm: (discardConflicts: boolean) => void;
+  /** Hito 62. Marca o desmarca "Seguir en la carpeta principal" de una pestaña. */
+  onSetReturn: (terminalId: TerminalId, checked: boolean) => void;
+  /**
+   * Hito 62. Por qué la conversación de una pestaña no puede pasar ahora: el
+   * agente trabaja, espera una respuesta o tiene algo en cola. Ausente: nada.
+   */
+  returnBlockOf?: (terminalId: TerminalId) => WorktreeMoveBlock | null;
   onDiscardFiles: () => void;
   onAskNotes: () => void;
   onAskCommit: () => void;
@@ -60,6 +77,8 @@ interface WorktreeRemoveDialogProps {
 export function WorktreeRemoveDialog({
   dialog,
   onConfirm,
+  onSetReturn,
+  returnBlockOf,
   onDiscardFiles,
   onAskNotes,
   onAskCommit,
@@ -67,7 +86,7 @@ export function WorktreeRemoveDialog({
   onClose,
   scheduledCountFor,
 }: WorktreeRemoveDialogProps): JSX.Element {
-  const { state, acceptedFiles } = dialog;
+  const { state, acceptedFiles, returnChoices } = dialog;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -86,7 +105,11 @@ export function WorktreeRemoveDialog({
   const action = plan === null || failed ? null : removeAction(plan, acceptedFiles);
   const discardFiles = plan !== null && !failed && offersDiscardFiles(plan, acceptedFiles);
   const newFiles = plan === null ? null : untrackedText(plan, acceptedFiles);
-  const scheduledCount = plan === null || scheduledCountFor === undefined ? 0 : scheduledCountFor(plan.tabs.map((tab) => tab.terminalId));
+  // Hito 62: lo que vuelve no se cierra, y sus mensajes programados se quedan.
+  const returnable = plan === null ? [] : returnableTabs(plan);
+  const closing = plan === null ? [] : closingTabs(plan, returnChoices);
+  const waitText = plan === null || returnBlockOf === undefined ? null : returnWaitText(plan, returnChoices, returnBlockOf);
+  const scheduledCount = scheduledCountFor === undefined ? 0 : scheduledCountFor(closing.map((tab) => tab.terminalId));
   const title = t('worktree.remove.title', { branch: dialog.branch });
 
   const primary = failed
@@ -105,8 +128,10 @@ export function WorktreeRemoveDialog({
         : action === 'ask-notes'
           ? { label: t('worktree.remove.askNotes'), hint: t('worktree.remove.askTitle'), run: onAskNotes }
           : action === 'remove'
-            ? { label: t('worktree.remove.submit'), hint: undefined, run: () => onConfirm(false) }
+            ? { label: t('worktree.remove.submit'), hint: waitText ?? undefined, run: () => onConfirm(false) }
             : null;
+  // Con el agente de una conversación marcada trabajando, quitar espera; destrabar notas o archivos no.
+  const waiting = waitText !== null && (action === 'remove' || action === 'ask-notes');
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -132,6 +157,9 @@ export function WorktreeRemoveDialog({
                 <p className="modal-hint">{t('worktree.remove.doneDiscardedFiles', { count: state.outcome.discardedFiles })}</p>
               )}
               {state.outcome.branchDeleted && <p className="modal-hint">{t('worktree.remove.doneBranch')}</p>}
+              {state.outcome.conversations > 0 && (
+                <p className="modal-hint">{t('worktree.remove.doneConversations', { count: state.outcome.conversations })}</p>
+              )}
               <div className="worktree-actions">
                 <button className="primary-button" onClick={onClose}>
                   {t('common.close')}
@@ -155,8 +183,35 @@ export function WorktreeRemoveDialog({
 
               <p className="modal-hint">{removeFateText(plan)}</p>
               <WorktreeNotesLine returning={plan.returning} merging={plan.merging} resolved={plan.resolved} />
-              {plan.tabs.length > 0 && (
-                <p className="modal-hint">{t('worktree.remove.tabs', { list: formatList(plan.tabs.map((tab) => tab.label)) })}</p>
+
+              {returnable.length > 0 && plan.returnTo !== null && (
+                <>
+                  <h3 className="modal-section">{t('worktree.remove.conversations')}</h3>
+                  <p className="modal-hint">
+                    {plan.integrated
+                      ? t('worktree.remove.returnHint', { folder: plan.returnTo })
+                      : t('worktree.remove.returnHintNotIntegrated', { folder: plan.returnTo })}
+                  </p>
+                  {returnable.map((tab) => (
+                    <label key={tab.terminalId} className="worktree-check">
+                      <input
+                        type="checkbox"
+                        checked={returnChecked(plan, tab, returnChoices)}
+                        onChange={(event) => onSetReturn(tab.terminalId, event.target.checked)}
+                        disabled={busy}
+                      />
+                      <span>
+                        {tab.label}
+                        {tab.review && <span className="modal-hint"> {t('worktree.remove.returnReview')}</span>}
+                      </span>
+                    </label>
+                  ))}
+                  {waitText !== null && <p className="worktree-problem">{waitText}</p>}
+                </>
+              )}
+
+              {closing.length > 0 && (
+                <p className="modal-hint">{t('worktree.remove.tabs', { list: formatList(closing.map((tab) => tab.label)) })}</p>
               )}
               {scheduledCount > 0 && (
                 <p className="worktree-warning">{t('scheduled.worktree.cancels', { count: scheduledCount })}</p>
@@ -179,17 +234,22 @@ export function WorktreeRemoveDialog({
                 {t('common.cancel')}
               </button>
               {discardFiles && (
-                <button className="link-button" onClick={onDiscardFiles} disabled={busy}>
+                <button className="link-button" onClick={onDiscardFiles} disabled={busy || waitText !== null}>
                   {t('worktree.remove.discardFiles')}
                 </button>
               )}
               {action === 'ask-notes' && (
-                <button className="link-button" onClick={() => onConfirm(true)} disabled={busy}>
+                <button className="link-button" onClick={() => onConfirm(true)} disabled={busy || waiting}>
                   {t('worktree.remove.discard')}
                 </button>
               )}
               {primary !== null && (
-                <button className="primary-button" onClick={primary.run} title={primary.hint} disabled={busy}>
+                <button
+                  className="primary-button"
+                  onClick={primary.run}
+                  title={primary.hint}
+                  disabled={busy || (waiting && action === 'remove' && !failed)}
+                >
                   {busy ? t('worktree.remove.removing') : primary.label}
                 </button>
               )}

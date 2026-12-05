@@ -108,6 +108,32 @@ export function movedPrompt(fromFolder: string, mainRoot: string, left: { files:
 }
 
 /**
+ * Hito 62. Para el agente de una conversación que siguió en la carpeta de su
+ * base al quitar la rama (casi siempre la principal): dónde está ahora, que no
+ * use las rutas de la carpeta de la rama, y si los commits de la rama están
+ * ahí (`integrated`; null si no se pudo saber, y no se dice nada). En inglés,
+ * como todo lo que la app le deja al agente (§6.23), sin mandar y terminado en
+ * una línea en blanco.
+ */
+export function returnedPrompt(
+  to: { folder: string; main: boolean; base: string },
+  from: { folder: string; branch: string },
+  integrated: boolean | null,
+): string {
+  const where = to.main ? `\`${to.folder}\`, the project's main folder,` : `\`${to.folder}\`, the folder of branch \`${to.base}\`,`;
+  const commits =
+    integrated === null
+      ? ''
+      : integrated
+        ? ` Branch \`${from.branch}\` was merged into \`${to.base}\`, so its commits are here.`
+        : ` Branch \`${from.branch}\` was not merged into \`${to.base}\`: its commits are not in this folder.`;
+  return (
+    `You were moved to ${where} from the separate branch folder \`${from.folder}\`. ` +
+    `Don't use paths under that folder from now on.${commits}\n\n`
+  );
+}
+
+/**
  * "Pedirle al agente que se lleve los suyos" (Hito 54): lo que quedó sin commit
  * en la carpeta de donde salió no viaja solo. La app no sabe qué cambió cada
  * sesión; el agente sí, porque lo tiene en su conversación. Para deshacer algo

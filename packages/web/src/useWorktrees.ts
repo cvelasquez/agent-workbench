@@ -33,7 +33,7 @@ import type {
 import type { AgentConnection } from './connection.js';
 import { LastStateCache } from './git-last-state.js';
 import { serverTextMessage } from './i18n/server-text.js';
-import { filesAccepted, removeAction } from './worktree-ui.js';
+import { filesAccepted, removeAction, returnTabIds } from './worktree-ui.js';
 
 /** Los pedidos de los diálogos: su error lo explica el diálogo. Como los del panel de memoria. */
 const dialogRequests = new Set<string>();
@@ -181,6 +181,12 @@ export interface RemoveDialog {
    * vale y se vuelve a preguntar.
    */
   acceptedFiles: string | null;
+  /**
+   * Hito 62. Las casillas "Seguir en la carpeta principal" que el usuario
+   * cambió, por pestaña; las demás valen lo de `returnsByDefault`. Sobreviven
+   * a "Volver a intentar".
+   */
+  returnChoices: ReadonlyMap<TerminalId, boolean>;
 }
 
 export type DeleteBranchDialogState =
@@ -221,6 +227,8 @@ export interface WorktreeDialogs {
   remove: RemoveDialog | null;
   openRemove: (worktreeId: string, branch: string) => void;
   confirmRemove: (discardConflicts: boolean) => void;
+  /** Hito 62. Marca o desmarca "Seguir en la carpeta principal" de una pestaña. */
+  setReturn: (terminalId: TerminalId, checked: boolean) => void;
   /**
    * "Quitar y perder estos archivos" (23-10-2026). Sin nada más que frene, quita;
    * si no, el diálogo pasa a lo que sigue (otro programa, notas que chocan).
@@ -425,7 +433,7 @@ export function useWorktreeDialogs(
 
   const openRemove = useCallback(
     (worktreeId: string, branch: string) => {
-      setRemove({ worktreeId, branch, state: { phase: 'loading' }, acceptedFiles: null });
+      setRemove({ worktreeId, branch, state: { phase: 'loading' }, acceptedFiles: null, returnChoices: new Map() });
       planRemove(worktreeId);
     },
     [planRemove],
@@ -438,12 +446,15 @@ export function useWorktreeDialogs(
       removeRequest.current = requestId;
       setRemove({ ...dialog, acceptedFiles: accepted, state: { phase: 'removing', plan } });
       const discardUntracked = filesAccepted(plan, accepted) ? accepted : null;
+      // Hito 62: sin ninguna marcada no va nada, y el servidor cierra todo como siempre.
+      const returnTabs = returnTabIds(plan, dialog.returnChoices);
       connection.send({
         type: 'worktree.remove',
         requestId,
         worktreeId: dialog.worktreeId,
         discardConflicts,
         ...(discardUntracked !== null ? { discardUntracked } : {}),
+        ...(returnTabs.length > 0 ? { returnTabs } : {}),
       });
     },
     [connection],
@@ -456,6 +467,14 @@ export function useWorktreeDialogs(
     },
     [remove, sendRemove],
   );
+
+  const setReturn = useCallback((terminalId: TerminalId, checked: boolean) => {
+    setRemove((current) =>
+      current === null || current.state.phase !== 'ready'
+        ? current
+        : { ...current, returnChoices: new Map(current.returnChoices).set(terminalId, checked) },
+    );
+  }, []);
 
   const discardFiles = useCallback(() => {
     if (remove === null || remove.state.phase !== 'ready') return;
@@ -537,6 +556,7 @@ export function useWorktreeDialogs(
     remove,
     openRemove,
     confirmRemove,
+    setReturn,
     discardFiles,
     askNotes,
     askCommit,

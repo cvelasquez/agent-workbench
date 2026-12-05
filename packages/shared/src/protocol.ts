@@ -124,6 +124,12 @@
  * graba: una pagina anterior lo ignora, y con un servidor anterior el texto
  * llega recien al final, como antes.
  *
+ * Y el hito 62, sin subir la version (§6.38): `returnTabs` en
+ * `worktree.remove`, y en el plan de quitar `returnTo`, `integrated` y, por
+ * pestana, `canReturn` y `review`. Un servidor anterior no manda nada de eso y
+ * la web no ofrece las casillas; uno nuevo sin `returnTabs` cierra todo, como
+ * antes.
+ *
  * Reglas:
  *  - Sin `any`. Lo que entra de la red es `unknown` hasta que un parser lo
  *    estrecha.
@@ -1453,6 +1459,13 @@ export interface ClientWorktreeRemoveMessage {
    * misma, el servidor no borra nada; una mal formada cuenta como ausente.
    */
   discardUntracked?: string;
+  /**
+   * Hito 62: las pestanas marcadas con "Seguir en la carpeta principal". Su
+   * conversacion pasa a `WorktreeRemovePlan.returnTo` en vez de cerrarse. Un
+   * cliente anterior no lo manda, y una lista mal formada cuenta como ausente:
+   * todas se cierran, como siempre.
+   */
+  returnTabs?: TerminalId[];
 }
 
 /** Vuelve a abrir la rama quitada de una sesion de la barra, y la reanuda. */
@@ -3705,7 +3718,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         dejaria al dialogo en "Quitando..." (el `bad-message` no lo lleva).
       */
       const discardUntracked = asUntrackedStamp(record['discardUntracked']);
-      return discardUntracked === null ? message : { ...message, discardUntracked };
+      // Hito 62: una lista que no se entiende tampoco invalida el pedido: todas se cierran.
+      const returnTabs = asStringArray(record['returnTabs'])?.filter((terminalId) => terminalId.length > 0) ?? [];
+      return {
+        ...message,
+        ...(discardUntracked !== null ? { discardUntracked } : {}),
+        ...(returnTabs.length > 0 ? { returnTabs } : {}),
+      };
     }
     case 'worktree.reopen': {
       const requestId = asNonEmptyString(record['requestId']);

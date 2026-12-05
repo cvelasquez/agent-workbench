@@ -482,7 +482,7 @@ function fakeRegistry({ fail = null } = {}) {
 const pasteRoot = path.join(root, 'pegados');
 
 /** Deps de `continueSession` con todo falso salvo lo que se pise. */
-function continueDeps({ sessions = [summaryOf('opencode', 'ses_origen')], history = fakeHistory(events), archive = null, registry = fakeRegistry(), pasteStore = new PasteStore(pasteRoot), targets, maxEvents, linkOf, relocationOf, branchText } = {}) {
+function continueDeps({ sessions = [summaryOf('opencode', 'ses_origen')], history = fakeHistory(events), archive = null, registry = fakeRegistry(), pasteStore = new PasteStore(pasteRoot), targets, maxEvents, linkOf, relocationOf, branchText, returnToMain } = {}) {
   const closed = [];
   const agents = new Map([
     ['claude-code', registered('claude-code', 'Claude Code', CLAUDE_CODE_CAPABILITIES, CLAUDE_CODE_INPUT, fakeHistory([]))],
@@ -506,6 +506,7 @@ function continueDeps({ sessions = [summaryOf('opencode', 'ses_origen')], histor
       archive,
       ...(maxEvents !== undefined ? { maxEvents } : {}),
       ...(branchText !== undefined ? { branchText } : {}),
+      ...(returnToMain !== undefined ? { returnToMain } : {}),
     },
   };
 }
@@ -849,6 +850,98 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
     /const continueDeps: ContinueDeps = \{[\s\S]{0,1500}?branchText: \(cwd\) => worktrees\.newSessionText\(cwd\)/.test(socketSource));
 }
 
+// ---------------------------------------------------------------------------
+// H62. Con su misma CLI, la de una rama quitada que creó la app en esta PC
+// vuelve entera a la carpeta principal, en vez de un resumen (hito 62, §6.38)
+// ---------------------------------------------------------------------------
+
+{
+  const MAIN_CWD = path.join(root, 'principal');
+  const linkWith = (exists, returnable) => (cwd) =>
+    cwd === HANDOFF_CWD ? { mainCwd: MAIN_CWD, worktree: { branch: 'feat/x', exists, reopenable: false, returnable } } : null;
+  const spy = (result) => {
+    const calls = [];
+    return {
+      calls,
+      returnToMain: async (agent, sessionId) => {
+        calls.push(`${agent}:${sessionId}`);
+        if (result instanceof Error) throw result;
+        return result;
+      },
+    };
+  };
+  const returnedTab = {
+    terminalId: 'vuelta-1', kind: 'agent', agent: 'opencode', cwd: MAIN_CWD, sessionId: 'ses_origen', label: '', resumed: true,
+    createdAt: 1, alive: true, exitCode: null, sleeping: false,
+  };
+  const notice = 'You were moved to the main folder.\n\n';
+  const whole = spy({ terminal: returnedTab, text: notice });
+  const wholeSetup = continueDeps({ linkOf: linkWith(false, true), returnToMain: whole.returnToMain });
+  const wholeOutcome = await continueSession(wholeSetup.deps, request({ target: 'opencode' }));
+  check('H62.1 con su misma CLI, la de una rama quitada que creó la app vuelve entera: sin transcript, con el aviso para su cuadro',
+    wholeOutcome.ok && wholeOutcome.returned === true && wholeOutcome.descriptor === returnedTab && wholeOutcome.message === notice &&
+      JSON.stringify(whole.calls) === JSON.stringify(['opencode:ses_origen']) && wholeSetup.registry.opened.length === 0,
+    show(wholeOutcome));
+
+  const fallback = spy(null);
+  const fallbackSetup = continueDeps({ linkOf: linkWith(false, true), returnToMain: fallback.returnToMain });
+  const fallbackOutcome = await continueSession(fallbackSetup.deps, request({ target: 'opencode' }));
+  check('H62.2 si su CLI no sabe pasarla, el resumen en la principal, como antes',
+    fallbackOutcome.ok && !('returned' in fallbackOutcome) && fallback.calls.length === 1 && fallbackSetup.registry.opened[0]?.cwd === MAIN_CWD,
+    show(fallbackOutcome));
+
+  const never = spy(new Error('no se debía llamar'));
+  const notCalled = {
+    otherCli: await continueSession(continueDeps({ linkOf: linkWith(false, true), returnToMain: never.returnToMain }).deps, request()),
+    notOurs: await continueSession(continueDeps({ linkOf: linkWith(false, false), returnToMain: never.returnToMain }).deps, request({ target: 'opencode' })),
+    copy: await continueSession(
+      continueDeps({ sessions: [summaryOf('opencode', 'ses_origen', { storage: 'vault' })], linkOf: linkWith(false, true), returnToMain: never.returnToMain }).deps,
+      request({ target: 'opencode' }),
+    ),
+    stillThere: await continueSession(continueDeps({ linkOf: linkWith(true, true), returnToMain: never.returnToMain }).deps, request({ target: 'opencode' })),
+    relocated: await continueSession(
+      continueDeps({
+        linkOf: linkWith(false, true),
+        relocationOf: (cwd) => (cwd === MAIN_CWD ? { cwd: path.join(root, 'movido') } : null),
+        returnToMain: never.returnToMain,
+      }).deps,
+      request({ target: 'opencode' }),
+    ),
+  };
+  check('H62.3 nunca con otra CLI, de una rama que no creó la app en esta PC, de una copia del respaldo, de una rama que sigue ni de un proyecto movido',
+    never.calls.length === 0 && notCalled.otherCli.ok && notCalled.notOurs.ok && notCalled.copy.ok && notCalled.stillThere.ok === false &&
+      notCalled.relocated.ok && Object.values(notCalled).every((outcome) => !('returned' in outcome)),
+    show(notCalled));
+  const withoutDep = continueDeps({ linkOf: linkWith(false, true) });
+  const withoutOutcome = await continueSession(withoutDep.deps, request({ target: 'opencode' }));
+  check('H62.3 sin quien la devuelva, el resumen de siempre',
+    withoutOutcome.ok && !('returned' in withoutOutcome) && withoutDep.registry.opened[0]?.cwd === MAIN_CWD, show(withoutOutcome));
+
+  const attempts = [];
+  for (const thrown of [
+    new shared.ServerTextError(shared.serverText('continueReturnFailed', { cli: 'OpenCode', detail: 'Session not found' })),
+    new TerminalOpenError('cli-not-found', 'falta'),
+    new Error('se cayó'),
+  ]) {
+    const setup = continueDeps({ linkOf: linkWith(false, true), returnToMain: spy(thrown).returnToMain });
+    attempts.push({ outcome: await continueSession(setup.deps, request({ target: 'opencode' })), opened: setup.registry.opened.length });
+  }
+  check('H62.4 si su CLI no pudo pasarla: el motivo, y no se abre el resumen en su lugar',
+    attempts[0].outcome.ok === false && attempts[0].outcome.code === 'continue-failed' && attempts[0].outcome.text.key === 'continueReturnFailed' &&
+      es(attempts[0].outcome.text).includes('Session not found') &&
+      attempts[1].outcome.ok === false && attempts[1].outcome.code === 'cli-not-found' &&
+      attempts[2].outcome.ok === false && attempts[2].outcome.code === 'continue-failed' && attempts[2].outcome.detail === 'se cayó' &&
+      attempts.every((attempt) => attempt.opened === 0),
+    show(attempts));
+
+  const socketSource = await readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  const continueCase = socketSource.match(/case 'session\.continue': \{[\s\S]*?\r?\n {8}\}\r?\n/)?.[0] ?? '';
+  check('H62.5 el socket: la retomada entera va sin aviso de continuación, y su aviso queda en el cuadro sin mandarse; la devuelve WorktreeService',
+    /if \('returned' in outcome\) \{\s*send\(socket, \{ type: 'composer\.prefill', terminalId, text: outcome\.message, reason: 'requested', requestId \}\);\s*return;/.test(continueCase) &&
+      socketSource.includes('returnToMain: (agent, sessionId) => worktrees.returnSession(agent, sessionId),'),
+    `${continueCase.length} caracteres`);
+}
+
 // H6 con piezas reales: el indice encuentra la fila, y el seguidor de Claude Code la lee.
 {
   const { AgentRegistry } = await import('../src/agents/registry.ts');
@@ -1189,6 +1282,25 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
     ui.rowContinueBlockedReason({ cwd: 'D:\\Viejo', cwdExists: false }) === 'Ubica primero la carpeta del proyecto para continuar aquí' &&
     ui.rowContinueBlockedReason({ cwd: 'D:\\Nuevo', cwdExists: true }) === null && ui.rowContinueBlockedReason({ cwd: '', cwdExists: false }) === null,
     String(ui.rowContinueBlockedReason({ cwd: 'D:\\Viejo', cwdExists: false })));
+
+  // Hito 62: en la fila de una rama quitada que creó la app, la misma CLI la retoma entera y las demás con un resumen.
+  const movable = { ...shared.NO_CAPABILITIES, moveToWorktree: true };
+  const withMove = [info('claude-code', 'Claude Code', true, movable), info('codex', 'Codex', true, movable), info('pi', 'Pi', true)];
+  const ours = { agent: 'claude-code', storage: 'native', relocated: false, worktree: { ...goneBranch, returnable: true } };
+  const noteOf = ui.continueNoteOf(ours, withMove);
+  check('H10 (62) el ↪ de una rama quitada que creó la app: su misma CLI, la conversación entera; las demás, un resumen',
+    noteOf !== null && noteOf('claude-code') === 'la conversación entera' && noteOf('codex') === 'un resumen' && noteOf('pi') === 'un resumen',
+    String(noteOf?.('claude-code')));
+  check('H10 (62) sin nota en las demás filas: una rama que sigue, que no creó la app acá, una copia, un proyecto movido o una CLI que no sabe pasarla',
+    ui.continueNoteOf({ ...ours, worktree: { ...ours.worktree, exists: true } }, withMove) === null &&
+      ui.continueNoteOf({ ...ours, worktree: { ...goneBranch, returnable: false } }, withMove) === null &&
+      ui.continueNoteOf({ ...ours, storage: 'vault' }, withMove) === null && ui.continueNoteOf({ ...ours, relocated: true }, withMove) === null &&
+      ui.continueNoteOf({ ...ours, agent: 'pi' }, withMove) === null && ui.continueNoteOf({ ...ours, worktree: null }, withMove) === null &&
+      ui.continueNoteOf(ours, []) === null);
+  const sidebarSource = await readFile(new URL('../../web/src/Sidebar.tsx', import.meta.url), 'utf8');
+  check('H10 (62) la barra le pasa la nota al ↪ de cada fila, y el menú la muestra al lado de cada CLI',
+    sidebarSource.includes('noteOf={continueNoteOf(session, agents)}') &&
+      (await readFile(new URL('../../web/src/AgentMenu.tsx', import.meta.url), 'utf8')).includes('{noteOf !== null && <span className="agent-menu-note">{noteOf(agent.id)}</span>}'));
 
   const sendable = {
     'claude-code': ui.controlsFor(CLAUDE_CODE_CAPABILITIES).noteSendable,

@@ -1174,6 +1174,25 @@ export function rowContinuation(session: Pick<SessionSummary, 'storage' | 'reloc
 }
 
 /**
+ * Hito 62. Lo que hace cada CLI del menu `↪` en la fila de una rama quitada:
+ * la de la conversacion la retoma entera en la carpeta principal, si la rama
+ * la creo la app en esta PC (`returnable`) y esa CLI sabe pasarla de carpeta
+ * (`moveToWorktree`); las demas siguen con un resumen. null en cualquier otra
+ * fila, y el menu no dice nada: el mismo criterio que `continueSession`.
+ */
+export function continueNoteOf(
+  session: Pick<SessionSummary, 'agent' | 'storage' | 'relocated' | 'worktree'>,
+  agents: readonly AgentInfo[],
+): ((agent: AgentId) => string) | null {
+  const worktree = session.worktree;
+  if (worktree === null || worktree.exists || !worktree.returnable) return null;
+  if (session.relocated === true || session.storage === 'vault') return null;
+  const own = agents.find((agent) => agent.id === session.agent);
+  if (own === undefined || !own.capabilities.moveToWorktree) return null;
+  return (agent) => (agent === session.agent ? t('agent.continue.whole') : t('agent.continue.summary'));
+}
+
+/**
  * Hito 56. Por que el `↪` de una fila esta apagado, o null: el proyecto no
  * tiene su carpeta en disco, y ahi no se abre ninguna sesion. Se dice que hay
  * que ubicarla, en vez de dejar que termine en "el directorio no existe". Sin

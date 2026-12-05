@@ -237,6 +237,18 @@ export async function isIntegrated(cwd: string, branch: string, base: string): P
   return null;
 }
 
+/**
+ * Hito 62. true si la base ya tiene ese commit: el de una rama que se borró
+ * (`WorktreeRecord.endCommit`). null si git no pudo decirlo.
+ */
+export async function commitIntegrated(cwd: string, commit: string, base: string): Promise<boolean | null> {
+  if (!/^[0-9a-f]{40,64}$/.test(commit)) return null;
+  const result = await read(cwd, ['merge-base', '--is-ancestor', commit, `refs/heads/${base}`]);
+  if (result.code === 0) return true;
+  if (result.code === 1) return false;
+  return null;
+}
+
 /** El commit al que apunta una rama local, o null si no existe. */
 export async function branchCommit(cwd: string, branch: string): Promise<string | null> {
   const result = await read(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]);

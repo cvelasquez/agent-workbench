@@ -8,7 +8,8 @@
  * Sirve para tres cosas, y ninguna escribe:
  *
  *  - ubicar en su rama una conversación que otra PC pasó a una (Hito 54) y que
- *    acá sólo está en el respaldo: su archivo dice la carpeta donde nació;
+ *    acá sólo está en el respaldo: su archivo dice la carpeta donde nació. Y
+ *    desde el hito 62, en la carpeta principal la que volvió de una rama;
  *  - ofrecer en los `+` las ramas creadas allá, si su carpeta está también acá
  *    (llegó por un sincronizador);
  *  - mirar el estado de esas ramas en Cambios contra la base de la que salieron.
@@ -32,7 +33,13 @@ import {
 } from '@agent-workbench/shared';
 import { isAbsoluteDir } from '../settings-store.js';
 import { samePathShape } from './checkout.js';
-import { parseMovedSession, type MovedSession, type WorktreeRecord } from './store.js';
+import {
+  parseMovedSession,
+  parseReturnedSession,
+  type MovedSession,
+  type ReturnedSession,
+  type WorktreeRecord,
+} from './store.js';
 
 /** Una ruta más larga no es de una carpeta que la app haya creado. */
 const PATH_MAX_CHARS = 1_024;
@@ -51,6 +58,8 @@ export interface PeerWorktree {
   /** true si esa PC ya quitó su carpeta: no se ofrece, pero sus conversaciones siguen siendo de ahí. */
   removed: boolean;
   movedSessions: MovedSession[];
+  /** Hito 62. Las que volvieron de esta rama a la carpeta de su base. Ausente en una PC anterior: ninguna. */
+  returnedSessions: ReturnedSession[];
 }
 
 /** El registro de esta PC, como se publica. */
@@ -63,6 +72,7 @@ export function publishedWorktrees(records: readonly WorktreeRecord[]): PeerWork
     startCommit: record.startCommit,
     removed: record.removedAt !== null,
     movedSessions: record.movedSessions.map(({ agent, sessionId, movedAt }) => ({ agent, sessionId, movedAt })),
+    returnedSessions: record.returnedSessions.map(({ agent, sessionId, to, returnedAt }) => ({ agent, sessionId, to, returnedAt })),
   }));
 }
 
@@ -101,6 +111,10 @@ export function parsePeerWorktree(value: unknown, platform: string): PeerWorktre
     // Sólo se da por viva la que lo dice: la duda no ofrece una carpeta.
     removed: record['removed'] !== false,
     movedSessions,
+    // Ausente en una PC anterior: ninguna. Una ruta de otro sistema no entra, como las de arriba.
+    returnedSessions: (asArrayFiltered(record['returnedSessions'], parseReturnedSession) ?? []).filter(
+      (returned) => asFolder(returned.to, platform) !== null,
+    ),
   };
 }
 
@@ -120,19 +134,21 @@ export class WorktreePeers {
     this.worktrees = worktrees;
 
     const moved = new Map<string, { path: string; movedAt: number }>();
+    // Con varias mudanzas de la misma, la última: es donde sigue. Desde el hito 62, también una vuelta.
+    const note = (agent: string, sessionId: string, folder: string, at: number): void => {
+      const key = sessionKey(agent, sessionId);
+      const latest = moved.get(key);
+      if (latest === undefined || at > latest.movedAt) moved.set(key, { path: folder, movedAt: at });
+    };
     for (const worktree of worktrees) {
-      for (const session of worktree.movedSessions) {
-        const key = sessionKey(session.agent, session.sessionId);
-        const latest = moved.get(key);
-        // Con varias mudanzas de la misma, la última: es donde sigue.
-        if (latest === undefined || session.movedAt > latest.movedAt) moved.set(key, { path: worktree.path, movedAt: session.movedAt });
-      }
+      for (const session of worktree.movedSessions) note(session.agent, session.sessionId, worktree.path, session.movedAt);
+      for (const session of worktree.returnedSessions) note(session.agent, session.sessionId, session.to, session.returnedAt);
     }
     this.moved = moved;
     return true;
   }
 
-  /** La carpeta de la rama a la que otra PC pasó una conversación, o null. */
+  /** La carpeta de la rama a la que otra PC pasó una conversación, o null. Desde el hito 62, la de la base si volvió. */
   movedTo(agent: AgentId, sessionId: string): string | null {
     return this.moved.get(sessionKey(agent, sessionId))?.path ?? null;
   }

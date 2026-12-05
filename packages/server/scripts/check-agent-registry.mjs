@@ -2263,6 +2263,43 @@ const recordHub = (hub) => {
   const plainIndex = new Index54(agents54, undefined, undefined, links54);
   await plainIndex.scan();
   check('54.8 sin la anotacion, donde la ubica su archivo (como antes)', plainIndex.find('claude-code', sessionId)?.cwd === mainCwd);
+
+  // Hito 62: la que nacio en una rama y volvio a la principal va en la principal, sin rama, y se retoma ahi.
+  const bornId = '62626262-6262-4626-8626-626262626262';
+  const bornCwd = path.join(root, 'proyecto-54.worktrees', 'quitada');
+  const bornFile = sessionFilePath(bornCwd, bornId);
+  await mkdir(path.dirname(bornFile), { recursive: true });
+  await writeFile(bornFile, userLine('u1', bornCwd, 'nacio en la rama') + assistantLine('a1', 'claude-opus-5', 5000));
+  const links62 = {
+    sessionLink: async (cwd) =>
+      cwd === branchCwd
+        ? { mainCwd, worktree: { branch: 'rama', exists: true, reopenable: false, returnable: false } }
+        : cwd === bornCwd
+          ? { mainCwd, worktree: { branch: 'quitada', exists: false, reopenable: true, returnable: true } }
+          : null,
+    isGitRepo: async () => true,
+  };
+  const rowOf62 = (index) =>
+    index.getProjects().flatMap((project) => project.sessions.map((session) => ({ project, session }))).find(({ session }) => session.sessionId === bornId);
+  const stayIndex = new Index54(agents54, undefined, undefined, links62);
+  await stayIndex.scan();
+  const stayRow = rowOf62(stayIndex);
+  check('62.1 (control) sin la anotacion, en su rama quitada, que dice que puede volver entera',
+    stayRow?.session.cwd === bornCwd && stayRow.session.worktree?.exists === false && stayRow.session.worktree.returnable === true &&
+      stayRow.project.cwd === mainCwd,
+    JSON.stringify({ cwd: stayRow?.session.cwd, worktree: stayRow?.session.worktree }));
+  const backIndex = new Index54(agents54, undefined, undefined, {
+    ...links62,
+    movedTo: (agent, id) => (agent === 'claude-code' && id === bornId ? mainCwd : null),
+  });
+  await backIndex.scan();
+  const backRow = rowOf62(backIndex);
+  check('62.1 la que volvio de su rama va en la principal, sin rama, y se retoma ahi',
+    backRow?.session.cwd === mainCwd && backRow.session.worktree === null && backRow.project.cwd === mainCwd &&
+      backIndex.find('claude-code', bornId)?.cwd === mainCwd,
+    JSON.stringify({ cwd: backRow?.session.cwd, worktree: backRow?.session.worktree, project: backRow?.project.cwd }));
+  stayIndex.dispose();
+  backIndex.dispose();
   placedIndex.dispose();
   plainIndex.dispose();
   adapter54.history.follow = realFollow;

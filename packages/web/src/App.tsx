@@ -2181,6 +2181,11 @@ export function App(): JSX.Element {
         <WorktreeRemoveDialog
           dialog={worktreeDialogs.remove}
           onConfirm={worktreeDialogs.confirmRemove}
+          onSetReturn={worktreeDialogs.setReturn}
+          // Hito 62: la misma regla que "Rama": el agente trabajando, o algo esperandolo en el hilo.
+          returnBlockOf={(terminalId) =>
+            worktreeMoveBlock(activity.get(terminalId) ?? null, terminalId === activeTerminalId && conversation.queue.length > 0)
+          }
           onDiscardFiles={worktreeDialogs.discardFiles}
           onAskNotes={worktreeDialogs.askNotes}
           onAskCommit={worktreeDialogs.askCommit}

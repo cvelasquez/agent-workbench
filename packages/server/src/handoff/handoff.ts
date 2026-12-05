@@ -27,6 +27,7 @@
 
 import {
   IMPORTED_AGENT_LABELS,
+  ServerTextError,
   isAgentId,
   serverText,
   type AgentId,
@@ -96,7 +97,7 @@ export interface ContinueDeps {
      * La rama aparte de una carpeta del historial, como la ve la barra (hito
      * 48). Con la de una rama quitada se continua en la carpeta principal.
      */
-    linkOf?(cwd: string): { mainCwd: string; worktree: { branch: string; exists: boolean } } | null;
+    linkOf?(cwd: string): { mainCwd: string; worktree: { branch: string; exists: boolean; returnable?: boolean } } | null;
     /**
      * A donde se movio la carpeta de un proyecto en esta PC (hito 56, §13.14), o
      * null si no se movio o su ubicacion esta en pausa. La carpeta que le pasa
@@ -116,6 +117,14 @@ export interface ContinueDeps {
    * mensaje de siempre.
    */
   branchText?(cwd: string): Promise<string | null>;
+  /**
+   * Hito 62. Retoma entera, en la carpeta principal, la conversación de una
+   * rama quitada que creó la app en esta PC, con su misma CLI: abre la pestaña
+   * y devuelve el aviso para su cuadro. null si esa CLI no sabe pasarla, y
+   * entonces sigue el resumen. Lanza con el motivo si la CLI no pudo.
+   * Ausente: siempre el resumen.
+   */
+  returnToMain?(agent: AgentId, sessionId: string): Promise<{ terminal: TerminalDescriptor; text: string } | null>;
 }
 
 export type ContinueOutcome =
@@ -124,6 +133,14 @@ export type ContinueOutcome =
       descriptor: TerminalDescriptor;
       continued: Omit<ServerSessionContinuedMessage, 'type' | 'requestId'>;
       /** El mensaje editable que el socket deja en el cuadro de la CLI nueva. */
+      message: string;
+    }
+  | {
+      /** Hito 62: la conversación entera, retomada en la carpeta principal. Sin transcript ni aviso de continuación. */
+      ok: true;
+      returned: true;
+      descriptor: TerminalDescriptor;
+      /** El aviso para el agente, que queda en su cuadro sin mandar. */
       message: string;
     }
   | { ok: false; code: ServerErrorCode; text: ServerText; detail?: string };
@@ -224,6 +241,30 @@ export async function continueSession(
   const relocation = deps.index.relocationOf?.(base) ?? null;
   const folder = relocation?.cwd ?? base;
   const moved = branchGone ? { cwd: folder, branch: link.worktree.branch } : null;
+
+  // Hito 62: con la misma CLI, la de una rama quitada que creó la app en esta PC
+  // se retoma entera en la principal, si esa CLI sabe pasarla de carpeta. Si no,
+  // el resumen de abajo, como antes.
+  if (
+    request.agent === request.target &&
+    moved !== null &&
+    link?.worktree.returnable === true &&
+    relocation === null &&
+    summary.storage !== 'vault' &&
+    deps.returnToMain !== undefined
+  ) {
+    let back: { terminal: TerminalDescriptor; text: string } | null;
+    try {
+      back = await deps.returnToMain(request.target, summary.sessionId);
+    } catch (error) {
+      if (error instanceof TerminalOpenError) {
+        return { ok: false, code: error.code, text: error.text, ...(error.detail !== undefined ? { detail: error.detail } : {}) };
+      }
+      if (error instanceof ServerTextError) return { ok: false, code: 'continue-failed', text: error.text };
+      return failed(serverText('continueFailed'), messageOf(error));
+    }
+    if (back !== null) return { ok: true, returned: true, descriptor: back.terminal, message: back.text };
+  }
 
   // Con la misma CLI, reanudarla es abrir su fila. Salvo la de una rama quitada:
   // su fila la reabre en la rama, y seguirla en la principal no tenia otro camino (23-10-2026).

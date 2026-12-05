@@ -50,6 +50,8 @@ interface ContinueButtonProps {
   blockedReason?: string | null;
   /** El titulo, si no es el de siempre (la fila de una rama quitada). */
   title?: string;
+  /** Hito 62. Lo que hace cada CLI, al lado de su nombre (`continueNoteOf`). Ausente: nada. */
+  noteOf?: ((agent: AgentId) => string) | null;
   onPick: (target: AgentId) => void;
 }
 
@@ -60,6 +62,7 @@ export function ContinueButton({
   label,
   blockedReason = null,
   title = continueButtonTitle(),
+  noteOf = null,
   onPick,
 }: ContinueButtonProps): JSX.Element | null {
   const [open, setOpen] = useState(false);
@@ -95,6 +98,7 @@ export function ContinueButton({
           preselected={null}
           anchor={buttonRef.current}
           label={t('continue.menuLabel')}
+          noteOf={noteOf}
           onPick={pick}
           onClose={close}
         />

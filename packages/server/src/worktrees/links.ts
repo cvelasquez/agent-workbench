@@ -36,7 +36,7 @@ export interface WorktreeLink {
 
 export interface WorktreeRegistryView {
   byPath(folder: string): WorktreeRecord | null;
-  /** Hito 54. La carpeta a la que la app pasó una conversación. Ausente: ninguna. */
+  /** Hito 54. La carpeta a la que la app pasó una conversación (desde el hito 62, también la de la base al volver). Ausente: ninguna. */
   movedTo?(agent: AgentId, sessionId: string): string | null;
 }
 
@@ -80,7 +80,8 @@ export class WorktreeLinks {
    * Hito 54. La carpeta de la rama aparte a la que la app pasó una
    * conversación, o null: ahí va en la barra, y ahí se retoma. Sale sólo del
    * registro de la app, sin tocar el disco. Nunca de otra PC: una conversación
-   * que esta tiene se retoma donde dice su propio registro.
+   * que esta tiene se retoma donde dice su propio registro. Desde el hito 62,
+   * la de la base (casi siempre la principal) si después volvió de la rama.
    */
   movedTo(agent: AgentId, sessionId: string): string | null {
     return this.registry.movedTo?.(agent, sessionId) ?? null;
@@ -108,6 +109,7 @@ export class WorktreeLinks {
           branch: checkout.branch ?? record?.branch ?? path.basename(checkout.root),
           exists: true,
           reopenable: false,
+          returnable: false,
         },
       };
     }
@@ -117,13 +119,14 @@ export class WorktreeLinks {
       const { record, inner } = found;
       return {
         mainCwd: inner.length === 0 ? record.mainRoot : path.join(record.mainRoot, inner),
-        worktree: { branch: record.branch, exists: false, reopenable: await this.reopenable(record) },
+        // Hito 62: la creó la app en esta PC, y su registro es el que anota la vuelta.
+        worktree: { branch: record.branch, exists: false, reopenable: await this.reopenable(record), returnable: true },
       };
     }
 
     const mainRoot = mainRootFromShape(path.resolve(cwd));
     if (mainRoot === null) return null;
-    return { mainCwd: mainRoot, worktree: { branch: path.basename(cwd), exists: false, reopenable: false } };
+    return { mainCwd: mainRoot, worktree: { branch: path.basename(cwd), exists: false, reopenable: false, returnable: false } };
   }
 
   /**

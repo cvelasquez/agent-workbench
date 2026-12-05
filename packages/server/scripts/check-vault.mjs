@@ -4047,7 +4047,7 @@ function fakeFolderCatalog(stale = []) {
   const branchDir = path.join(root, 'ramas', 'proyecto.worktrees', 'rediseno');
   const commit = 'a'.repeat(40);
   const entry = (overrides = {}) => ({
-    mainRoot: main, path: branchDir, branch: 'rediseno', base: 'main', startCommit: commit, removed: false, movedSessions: [], ...overrides,
+    mainRoot: main, path: branchDir, branch: 'rediseno', base: 'main', startCommit: commit, removed: false, movedSessions: [], returnedSessions: [], ...overrides,
   });
   const readList = async (id, from = dir) => JSON.parse(await readFile(vaultPaths.worktreesCopyFile(from, id), 'utf8'));
   const listOf = (copies) => copies.map((copy) => copy.worktrees);
@@ -4217,16 +4217,22 @@ function fakeFolderCatalog(stale = []) {
       native: '18d00006-0000-4000-8000-000000001806',
       lost: '18d00007-0000-4000-8000-000000001807', // sin carpeta en la cabecera
       lostTwin: '18d00008-0000-4000-8000-000000001808', // del mismo grupo, y no se paso a ninguna rama
+      back: '18d00009-0000-4000-8000-000000001809', // nacio en una rama y volvio a la principal (hito 62)
+      astray: '18d0000a-0000-4000-8000-00000000180a', // nacio en una rama, y la lista dice una carpeta que no es la suya
     };
     for (const id of Object.values(ids)) await writeCopy(copyDir, 'codex', id, { cwd: main, title: id });
     for (const id of [ids.lost, ids.lostTwin]) await writeCopy(copyDir, 'codex', id, { cwd: '', group: 'sin-carpeta' });
+    for (const id of [ids.back, ids.astray]) await writeCopy(copyDir, 'codex', id, { cwd: path.join(root, 'ramas', 'proyecto.worktrees', 'se-fue'), title: id });
     await writeCopy(copyDir, 'gemini-cli', ids.far, { cwd: main, source: { kind: 'import', importer: 'gemini-cli-chats', importedAt: 1 } });
     const catalog = new VaultCatalog();
     await catalog.load(copyDir);
 
     const goneDir = path.join(root, 'ramas', 'proyecto.worktrees', 'se-fue');
     const oddDir = path.join(root, 'ramas', 'otra-carpeta');
-    const moves = { [ids.far]: branchDir, [ids.near]: branchDir, [ids.odd]: oddDir, [ids.gone]: goneDir, [ids.native]: branchDir, [ids.lost]: branchDir };
+    const moves = {
+      [ids.far]: branchDir, [ids.near]: branchDir, [ids.odd]: oddDir, [ids.gone]: goneDir, [ids.native]: branchDir, [ids.lost]: branchDir,
+      [ids.back]: main, [ids.astray]: oddDir,
+    };
     const linksOf = (known) => ({
       sessionLink: async (cwd) =>
         cwd === branchDir
@@ -4276,6 +4282,11 @@ function fakeFolderCatalog(stale = []) {
     check('18 una copia sin carpeta que se paso a una rama toma la de la rama, y no se la presta a otra de su grupo',
       rowOf(ids.lost)?.cwd === branchDir && rowOf(ids.lost).project === main && rowOf(ids.lostTwin)?.project === '' && rowOf(ids.lostTwin).branch === null,
       show([rowOf(ids.lost), rowOf(ids.lostTwin)]));
+    check('18 (62) la que nacio en una rama y volvio a la principal va en la principal, sin rama, y se continua ahi',
+      same(rowOf(ids.back), { project: main, cwd: main, branch: null, exists: null, storage: 'vault' }) && index.find('codex', ids.back)?.cwd === main,
+      show(rowOf(ids.back)));
+    check('18 (62) una que nacio en una rama y la lista dice una carpeta que no es su principal ni una rama aparte, queda en su rama',
+      rowOf(ids.astray)?.cwd === goneDir && rowOf(ids.astray).branch === 'se-fue' && rowOf(ids.astray).project === main, show(rowOf(ids.astray)));
 
     // La copia de esa sesion se reescribe (siguio en la otra PC): sigue en su rama.
     await writeCopy(copyDir, 'codex', ids.far, { cwd: main, title: 'siguio en la otra PC', updatedAt: 1_700_000_950_000 });
@@ -4319,7 +4330,7 @@ function fakeFolderCatalog(stale = []) {
     await storeA.add({
       id: 'rama-a', mainRoot: repoMain, path: repoBranch, branch: 'feat/login', base: 'develop', createdBranch: true, startCommit: commit,
       copyNotes: true, copied: [{ path: 'CLAUDE.md', hash: 'secreto' }], copiedDirs: ['docs'], createdAt: 1, removedAt: null, endCommit: null,
-      review: null, reviewSessions: ['una-revision'], notesAsked: [], movedSessions: [{ agent: 'codex', sessionId, movedAt: 5 }],
+      review: null, reviewSessions: ['una-revision'], notesAsked: [], movedSessions: [{ agent: 'codex', sessionId, movedAt: 5 }], returnedSessions: [],
     });
     const makePc = async (host, worktrees) => {
       const catalog = new VaultCatalog();
@@ -4483,7 +4494,7 @@ function fakeFolderCatalog(stale = []) {
   await waitFor(() => service.writer.publishedNotes() !== null && service.writer.snapshot().activity === 'idle');
   notesStore.create('cierre-n1', T);
   notesStore.update('cierre-n1', 'lo ultimo que se anoto', T);
-  worktrees = [{ mainRoot: path.join(root, 'ramas', 'proyecto'), path: path.join(root, 'ramas', 'proyecto.worktrees', 'x'), branch: 'x', base: 'main', startCommit: 'a'.repeat(40), removed: false, movedSessions: [] }];
+  worktrees = [{ mainRoot: path.join(root, 'ramas', 'proyecto'), path: path.join(root, 'ramas', 'proyecto.worktrees', 'x'), branch: 'x', base: 'main', startCommit: 'a'.repeat(40), removed: false, movedSessions: [], returnedSessions: [] }];
   service.writer.markWorktreesDirty();
   let exited;
   const closingService = service.close({ live: [{ agent: 'claude-code', sessionId: OLD_TAB }], exited: new Promise((resolve) => { exited = resolve; }), until: T + 10_000 });

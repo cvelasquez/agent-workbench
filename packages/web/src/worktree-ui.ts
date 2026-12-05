@@ -4,7 +4,8 @@
  * muestra el diálogo, y qué impide crear o quitar. Desde el hito 49, también
  * lo que dice cada fila de su base, de las otras ramas y de su revisión, cómo
  * arranca cada CLI para revisar y qué impide integrar. Desde el hito 54, qué
- * impide pasar una conversación a una rama y de qué rama sale.
+ * impide pasar una conversación a una rama y de qué rama sale. Desde el hito
+ * 62, qué conversaciones siguen en la carpeta principal al quitar una rama.
  *
  * Todo es opcional para quien no las usa: sin ninguna rama aparte, ninguna
  * pestaña lleva etiqueta y ninguna fila cambia.
@@ -15,6 +16,7 @@ import {
   branchNameProblem,
   normalizeCwdKey,
   projectCwdOf,
+  returnsByDefault,
   worktreeFolderName,
   type AgentCapabilities,
   type AgentId,
@@ -24,6 +26,7 @@ import {
   type ReadOnlyGuard,
   type ServerTextKey,
   type TerminalDescriptor,
+  type TerminalId,
   type WorktreeCopySummary,
   type WorktreeCreateMode,
   type WorktreeDeleteBranchPlan,
@@ -31,6 +34,7 @@ import {
   type WorktreeIntegratePlan,
   type WorktreeKeptBranch,
   type WorktreeMoveBlock,
+  type WorktreeOpenTab,
   type WorktreeRemovePlan,
   type WorktreeRepoFolders,
   type WorktreeReviewSummary,
@@ -562,4 +566,60 @@ export function removeFateText(plan: WorktreeRemovePlan): string {
     return plan.branchUnused ? t('worktree.remove.deletesUnusedBranch', { branch }) : t('worktree.remove.deletesBranch', { branch });
   }
   return plan.createdBranch ? t('worktree.remove.keepsBranch', { branch }) : t('worktree.remove.keepsExistingBranch', { branch });
+}
+
+// ---------------------------------------------------------------------------
+// Hito 62: seguir en la carpeta principal al quitar la rama
+// ---------------------------------------------------------------------------
+
+/**
+ * Las pestañas de la rama cuya conversación puede seguir en la carpeta
+ * principal: una casilla por cada una. Ninguna con un servidor anterior, o si
+ * no hay carpeta a la que volver.
+ */
+export function returnableTabs(plan: WorktreeRemovePlan): WorktreeOpenTab[] {
+  return plan.returnTo === null ? [] : plan.tabs.filter((tab) => tab.canReturn);
+}
+
+/** Si la casilla de una pestaña está marcada: lo que eligió el usuario, o si no, `returnsByDefault`. */
+export function returnChecked(plan: WorktreeRemovePlan, tab: WorktreeOpenTab, choices: ReadonlyMap<TerminalId, boolean>): boolean {
+  return choices.get(tab.terminalId) ?? returnsByDefault(plan, tab);
+}
+
+/** Las pestañas marcadas, para `worktree.remove`. */
+export function returnTabIds(plan: WorktreeRemovePlan, choices: ReadonlyMap<TerminalId, boolean>): TerminalId[] {
+  return returnableTabs(plan)
+    .filter((tab) => returnChecked(plan, tab, choices))
+    .map((tab) => tab.terminalId);
+}
+
+/** Lo que se cierra al quitar la rama: las consolas y las conversaciones sin marcar. */
+export function closingTabs(plan: WorktreeRemovePlan, choices: ReadonlyMap<TerminalId, boolean>): WorktreeOpenTab[] {
+  const back = new Set(returnTabIds(plan, choices));
+  return plan.tabs.filter((tab) => !back.has(tab.terminalId));
+}
+
+const RETURN_BLOCK_TEXTS: Readonly<Record<WorktreeMoveBlock, ServerTextKey>> = {
+  busy: 'worktreeReturnBusy',
+  waiting: 'worktreeReturnWaiting',
+  pending: 'worktreeReturnPending',
+};
+
+/**
+ * Por qué "Quitar" espera, o null: el agente de una conversación marcada
+ * trabaja, espera una respuesta o tiene algo en cola (la regla de "Rama",
+ * `worktreeMoveBlock`). Es el texto con que se negaría el servidor, que lo
+ * vuelve a mirar al confirmar. Desmarcándola, se cierra como siempre.
+ */
+export function returnWaitText(
+  plan: WorktreeRemovePlan,
+  choices: ReadonlyMap<TerminalId, boolean>,
+  blockOf: (terminalId: TerminalId) => WorktreeMoveBlock | null,
+): string | null {
+  for (const tab of returnableTabs(plan)) {
+    if (!returnChecked(plan, tab, choices)) continue;
+    const block = blockOf(tab.terminalId);
+    if (block !== null) return serverTextMessage({ key: RETURN_BLOCK_TEXTS[block], params: { label: tab.label } });
+  }
+  return null;
 }

@@ -425,6 +425,8 @@ async function main(): Promise<void> {
         });
     },
     history: (agent) => agents.get(agent)?.adapter.history ?? null,
+    // Hito 62: al quitar una rama, sigue en la principal la conversacion de la CLI que sabe pasarla, como en "Rama".
+    movesConversations: (agent) => agents.get(agent)?.adapter.capabilities.moveToWorktree === true,
     // Hito 54: pasar una conversacion a una rama cierra su CLI: no con el agente trabajando ni con algo esperandolo.
     moveBlocker: (terminalId) => {
       const tab = registry.get(terminalId);

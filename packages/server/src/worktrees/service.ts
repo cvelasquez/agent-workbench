@@ -32,6 +32,10 @@
  *     registro anota en qué commit quedó: volver a abrir una conversación de
  *     ahí la crea otra vez en ese commit (20-10-2026).
  *
+ * Desde el hito 62, las conversaciones de la rama pueden seguir en la carpeta
+ * de su base en vez de cerrarse en el paso 4: pasan antes del paso 4, con todo
+ * lo de los pasos 1 a 3 ya mirado, y su CLI se abre otra vez después del 7.
+ *
  * Integrar (hito 49) es un solo comando, `git merge --ff-only`, en la carpeta
  * donde está sacada la base, y sólo cuando no hace falta crear un commit. Desde
  * el 21-10-2026, si esa carpeta es la principal, las notas de la rama viajan
@@ -94,6 +98,7 @@ import {
   branchFileDiff,
   branchTips,
   commitExists,
+  commitIntegrated,
   currentBranch,
   deleteBranch,
   deleteBranchArgs,
@@ -130,10 +135,19 @@ import {
   lastReplyText,
   movedPrompt,
   readVerdict,
+  returnedPrompt,
   reviewPrompt,
   sendBackPrompt,
 } from './review.js';
-import { withNoteRequests, withReviewSession, type MovedSession, type WorktreeRecord, type WorktreeStore } from './store.js';
+import {
+  withNoteRequests,
+  withReturnedSession,
+  withReviewSession,
+  type MovedSession,
+  type ReturnedSession,
+  type WorktreeRecord,
+  type WorktreeStore,
+} from './store.js';
 import { deleteUntracked, scanUntracked, type UntrackedScan } from './untracked.js';
 
 /** Un pedido de ramas aparte que no se pudo cumplir. El texto dice por qué (§6.23). */
@@ -179,8 +193,20 @@ export interface WorktreeServiceDeps {
     /** Hito 49. Qué hace la CLI de una pestaña: la del revisor, la de la rama. */
     activityOf?(terminalId: TerminalId): TerminalActivity | null;
     /** Hito 54. Muda una pestaña a la carpeta que arma `prepare`, con su conversación. Ver `TerminalRegistry.relocate`. */
-    relocate?(terminalId: TerminalId, prepare: () => Promise<string>): Promise<TerminalDescriptor | null>;
+    relocate?(
+      terminalId: TerminalId,
+      prepare: () => Promise<string>,
+      options?: { keepClosed?: boolean },
+    ): Promise<TerminalDescriptor | null>;
+    /** Hito 62. Abre otra vez la CLI de una pestaña mudada con `keepClosed`. */
+    wake?(terminalId: TerminalId): Promise<TerminalDescriptor | null>;
   };
+  /**
+   * Hito 62. true si la CLI sabe pasar una conversación de carpeta: la misma
+   * capacidad que "Rama" (`moveToWorktree`). Sus pestañas pueden seguir en la
+   * principal al quitar la rama. Ausente: ninguna, y todas se cierran.
+   */
+  movesConversations?: (agent: AgentId) => boolean;
   /**
    * Hito 54. Por qué no se puede pasar ahora la conversación de una pestaña a
    * una rama: el agente trabaja, la CLI espera, o algo espera al agente. null si
@@ -263,6 +289,45 @@ function moveBlockError(block: WorktreeMoveBlock): WorktreeError {
     case 'pending':
       return new WorktreeError(serverText('worktreeMovePending'));
   }
+}
+
+/** Hito 62. El error de cada motivo para no llevar ahora una conversación a la principal: nombra la pestaña. */
+function returnBlockError(block: WorktreeMoveBlock, label: string): WorktreeError {
+  switch (block) {
+    case 'busy':
+      return new WorktreeError(serverText('worktreeReturnBusy', { label }));
+    case 'waiting':
+      return new WorktreeError(serverText('worktreeReturnWaiting', { label }));
+    case 'pending':
+      return new WorktreeError(serverText('worktreeReturnPending', { label }));
+  }
+}
+
+/**
+ * Hito 62. Lo que pidió quitar la rama para las pestañas marcadas con "Seguir
+ * en la carpeta principal".
+ */
+export interface WorktreeReturnRequest {
+  terminalIds: readonly TerminalId[];
+  /**
+   * Cada una ya en su carpeta nueva, con su CLI otra vez abierta si la tenía:
+   * el aviso para su cuadro, sin mandar. Se llama también si quitar la rama
+   * falla después de mudarlas: ya quedaron allá.
+   */
+  onReturned(terminal: TerminalDescriptor, text: string): void;
+}
+
+/** Hito 62. Una pestaña marcada, ya mirada: lo que hace falta para llevarla. */
+interface ReturnTab {
+  terminalId: TerminalId;
+  label: string;
+  agent: AgentId;
+  sessionId: string;
+  /** Su carpeta de ahora, en la rama. */
+  cwd: string;
+  /** La carpeta a la que va: la misma subcarpeta en la de la base, si existe. */
+  folder: string;
+  mover: WorktreeSessionMover | null;
 }
 
 /** Hito 55. Que la CLI sepa pasar la conversación, antes de crear la rama: si no, no se toca nada. */
@@ -519,6 +584,7 @@ export class WorktreeService extends EventEmitter {
       reviewSessions: [],
       notesAsked: [],
       movedSessions,
+      returnedSessions: [],
     });
     this.changed();
     return folder;
@@ -810,8 +876,68 @@ export class WorktreeService extends EventEmitter {
     return this.deps.registry
       .list()
       .filter((tab) => isInside(folder, tab.cwd))
-      // Una pestaña sin nombre propio se reconoce por su carpeta.
-      .map((tab) => ({ terminalId: tab.terminalId, kind: tab.kind, label: tab.label || path.basename(tab.cwd) }));
+      .map((tab) => ({
+        terminalId: tab.terminalId,
+        kind: tab.kind,
+        // Una pestaña sin nombre propio se reconoce por su carpeta.
+        label: tab.label || path.basename(tab.cwd),
+        canReturn: this.canReturn(tab),
+        review: tab.review,
+      }));
+  }
+
+  /**
+   * Hito 62. Si la conversación de una pestaña puede seguir en otra carpeta: de
+   * agente, con conversación y de una CLI que sabe pasarla (la misma regla que
+   * "Rama").
+   */
+  private canReturn(tab: TerminalDescriptor): boolean {
+    return (
+      tab.kind === 'agent' &&
+      tab.agent !== null &&
+      tab.sessionId.length > 0 &&
+      this.deps.registry.relocate !== undefined &&
+      (this.deps.movesConversations?.(tab.agent) ?? false)
+    );
+  }
+
+  /**
+   * Hito 62. Adónde vuelven las conversaciones de una rama: la carpeta donde
+   * está sacada su base (casi siempre la principal), o la principal si la base
+   * no está sacada en ninguna. null si esa carpeta no está en disco.
+   */
+  private async returnFolderOf(record: WorktreeRecord): Promise<{ folder: string; main: boolean } | null> {
+    const entries = await listWorktrees(record.mainRoot);
+    const baseEntry =
+      entries.find((entry) => !entry.bare && !entry.prunable && entry.branch === record.base && !samePathShape(entry.path, record.path)) ??
+      null;
+    const folder = baseEntry?.path ?? record.mainRoot;
+    if (samePathShape(folder, record.path) || !(await exists(folder))) return null;
+    return { folder, main: samePathShape(folder, record.mainRoot) };
+  }
+
+  /** Hito 62. La carpeta de una pestaña en la de la base: la misma subcarpeta, si existe; si no, la de la base. */
+  private async returnTarget(record: WorktreeRecord, cwd: string, to: string): Promise<string> {
+    const inner = path.relative(path.resolve(record.path), path.resolve(cwd));
+    if (inner.length === 0 || inner.startsWith('..') || path.isAbsolute(inner)) return to;
+    const candidate = path.join(to, inner);
+    return (await exists(candidate)) ? candidate : to;
+  }
+
+  /**
+   * Hito 62. Si la base tiene los commits de la rama, para el aviso al agente:
+   * por la rama, o por el commit donde quedó si se borró. null si no se sabe.
+   */
+  private async branchIntegrated(record: WorktreeRecord): Promise<boolean | null> {
+    if ((await branchCommit(record.mainRoot, record.branch)) !== null) return isIntegrated(record.mainRoot, record.branch, record.base);
+    return record.endCommit === null ? null : commitIntegrated(record.mainRoot, record.endCommit, record.base);
+  }
+
+  /** Hito 62. Anota en la rama que una conversación suya volvió. Reemplaza una vuelta anterior de la misma. */
+  private async noteReturn(id: string, returned: ReturnedSession): Promise<void> {
+    const current = this.deps.store.get(id);
+    if (current === null) return;
+    await this.deps.store.update(id, { returnedSessions: withReturnedSession(current.returnedSessions, returned) });
   }
 
   /**
@@ -882,18 +1008,21 @@ export class WorktreeService extends EventEmitter {
     const onDisk = await exists(record.path);
     // Lo que quedó de una que git ya soltó no se le pregunta a git: la app lo termina de borrar.
     const present = onDisk && !(await this.releasedByGit(record));
-    const [changes, notes, integrated] = await Promise.all([
+    const [changes, notes, integrated, returnTo] = await Promise.all([
       present ? uncommittedChanges(record.path) : Promise.resolve({ paths: [], untracked: [], complete: true }),
       present
         ? reviewNotes(record.mainRoot, record.path, record, this.loadNoteBase)
         : Promise.resolve({ returning: [], merging: [], resolved: [], conflicts: [] }),
-      record.createdBranch ? isIntegrated(record.mainRoot, record.branch, record.base) : Promise.resolve(false),
+      // Hito 62: de toda rama, también de una que ya existía: es lo que marca las casillas.
+      isIntegrated(record.mainRoot, record.branch, record.base),
+      this.returnFolderOf(record),
     ]);
     if (changes === null) throw new WorktreeError(serverText('worktreeGitFailed', { detail: 'git status' }));
     const uncommitted = changes.paths;
     const untracked = await this.untrackedIn(record, changes);
     const tabs = this.tabsIn(record.path);
-    const deletesBranch = integrated === true;
+    // Sólo la que creó la app: una que ya existía no se borra nunca.
+    const deletesBranch = record.createdBranch && integrated === true;
     // Se borra igual (no tiene nada que perder), pero el diálogo no la llama integrada.
     const branchUnused = deletesBranch && stillAtStart(record, (await branchCommit(record.mainRoot, record.branch)) ?? undefined);
     // Con pestañas de la app adentro, la prueba daría "en uso" por ellas mismas: se mira al confirmar.
@@ -926,6 +1055,8 @@ export class WorktreeService extends EventEmitter {
       deletesBranch,
       branchUnused,
       createdBranch: record.createdBranch,
+      returnTo: returnTo?.folder ?? null,
+      integrated: integrated === true,
     };
   }
 
@@ -939,12 +1070,22 @@ export class WorktreeService extends EventEmitter {
    * el principio del archivo). `closeTab` cierra una pestaña como lo hace el
    * socket, soltando todo lo que la seguía. `discardUntracked` es la huella de
    * los archivos nuevos que el usuario eligió perder (23-10-2026).
+   *
+   * Hito 62, `returning`: las pestañas marcadas con "Seguir en la carpeta
+   * principal" no se cierran. Con todo lo de arriba ya mirado y ningún agente
+   * marcado trabajando o esperando, pasan a la carpeta de la base con la CLI
+   * cerrada (`relocate`, como en "Rama"; OpenCode, antes por su servidor) y
+   * se anotan en la rama; después se quita como siempre; y al final se abre
+   * otra vez su CLI y va el aviso a su cuadro, para que arranquen con la rama
+   * ya quitada y las notas de vuelta. Si quitar falla después de mudarlas,
+   * quedan allá igual, y la rama, para volver a intentar.
    */
   async remove(
     id: string,
     discardConflicts: boolean,
     closeTab: (terminalId: TerminalId) => void,
     discardUntracked: string | null = null,
+    returning: WorktreeReturnRequest | null = null,
   ): Promise<WorktreeRemoveOutcome> {
     const record = this.recordOrThrow(id);
     const plan = await this.planFor(record);
@@ -960,10 +1101,138 @@ export class WorktreeService extends EventEmitter {
     }
     if (plan.inUse === true) throw new WorktreeInUseError(plan);
 
+    const back = await this.checkReturns(record, plan, returning);
+    if (back === null) return this.removeFolder(record, plan, discardConflicts, closeTab, discardUntracked, new Set());
+    const integrated = await this.branchIntegrated(record);
+    const moved: { terminalId: TerminalId; hadCli: boolean }[] = [];
+    try {
+      await this.moveBack(record, back.tabs, moved);
+      const kept = new Set(moved.map((tab) => tab.terminalId));
+      const outcome = await this.removeFolder(record, plan, discardConflicts, closeTab, discardUntracked, kept);
+      return { ...outcome, conversations: moved.length };
+    } finally {
+      await this.reopenReturned(record, back.to, moved, back.request, integrated);
+    }
+  }
+
+  /**
+   * Hito 62. Las pestañas marcadas para seguir en la carpeta de la base, todo
+   * mirado antes de tocar nada: que estén en el plan y puedan volver, que
+   * ningún agente esté trabajando o esperando, y que su CLI sepa pasarlas si
+   * hace falta (OpenCode). Una que no está en el plan o no puede volver se
+   * cierra como siempre. null sin ninguna, o sin carpeta a la que volver.
+   */
+  private async checkReturns(
+    record: WorktreeRecord,
+    plan: WorktreeRemovePlan,
+    returning: WorktreeReturnRequest | null,
+  ): Promise<{ to: { folder: string; main: boolean }; tabs: ReturnTab[]; request: WorktreeReturnRequest } | null> {
+    if (returning === null) return null;
+    const wanted = new Set(returning.terminalIds);
+    const marked = plan.tabs.filter((tab) => tab.canReturn && wanted.has(tab.terminalId));
+    if (marked.length === 0) return null;
+    const to = await this.returnFolderOf(record);
+    if (to === null) return null;
+    const tabs: ReturnTab[] = [];
+    for (const tab of marked) {
+      const descriptor = this.deps.registry.get(tab.terminalId);
+      if (descriptor === null || descriptor.agent === null || descriptor.sessionId.length === 0) continue;
+      const block = (await this.deps.moveBlocker?.(tab.terminalId)) ?? null;
+      if (block !== null) throw returnBlockError(block, tab.label);
+      const mover = this.deps.sessionMover?.(descriptor.agent) ?? null;
+      if (mover !== null) await assertMoverAvailable(mover, { cwd: descriptor.cwd, sessionId: descriptor.sessionId });
+      tabs.push({
+        terminalId: tab.terminalId,
+        label: tab.label,
+        agent: descriptor.agent,
+        sessionId: descriptor.sessionId,
+        cwd: descriptor.cwd,
+        folder: await this.returnTarget(record, descriptor.cwd, to.folder),
+        mover,
+      });
+    }
+    return tabs.length === 0 ? null : { to, tabs, request: returning };
+  }
+
+  /**
+   * Hito 62. Cada conversación marcada pasa a su carpeta con la CLI cerrada, y
+   * queda anotada en la rama. El agente se vuelve a mirar justo antes de cerrar
+   * su CLI, que es desde cuando ya no puede empezar nada. `moved` va juntando
+   * las que pasaron: si una falla, las de antes quedan allá.
+   */
+  private async moveBack(
+    record: WorktreeRecord,
+    tabs: readonly ReturnTab[],
+    moved: { terminalId: TerminalId; hadCli: boolean }[],
+  ): Promise<void> {
+    for (const tab of tabs) {
+      const block = (await this.deps.moveBlocker?.(tab.terminalId)) ?? null;
+      if (block !== null) throw returnBlockError(block, tab.label);
+      const hadCli = this.deps.registry.get(tab.terminalId)?.alive === true;
+      const prepare = async (): Promise<string> => {
+        if (tab.mover !== null) {
+          try {
+            await tab.mover.move({ cwd: tab.cwd, sessionId: tab.sessionId }, tab.folder);
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            throw new WorktreeError(serverText('worktreeReturnCliFailed', { cli: tab.mover.label, detail }));
+          }
+        }
+        await this.noteReturn(record.id, { agent: tab.agent, sessionId: tab.sessionId, to: tab.folder, returnedAt: this.now() });
+        return tab.folder;
+      };
+      const terminal = (await this.deps.registry.relocate?.(tab.terminalId, prepare, { keepClosed: true })) ?? null;
+      if (terminal !== null) {
+        moved.push({ terminalId: tab.terminalId, hadCli });
+        continue;
+      }
+      // Su CLI se estaba abriendo justo ahora: no se mudó, y no se cierra sin que lo vea.
+      if (this.deps.registry.get(tab.terminalId) !== null) throw new WorktreeError(serverText('worktreeFailed'));
+    }
+  }
+
+  /**
+   * Hito 62. Con la rama quitada y las notas de vuelta (o no, si algo falló
+   * después de mudarlas), la CLI de cada conversación que volvió se abre otra
+   * vez en su carpeta nueva, y su aviso va al cuadro. Una que no abre queda
+   * dormida, con "Abrir CLI": ya está en su carpeta.
+   */
+  private async reopenReturned(
+    record: WorktreeRecord,
+    to: { folder: string; main: boolean },
+    moved: readonly { terminalId: TerminalId; hadCli: boolean }[],
+    request: WorktreeReturnRequest,
+    integrated: boolean | null,
+  ): Promise<void> {
+    if (moved.length === 0) return;
+    this.changed();
+    const text = returnedPrompt({ folder: to.folder, main: to.main, base: record.base }, { folder: record.path, branch: record.branch }, integrated);
+    for (const { terminalId, hadCli } of moved) {
+      if (hadCli && this.deps.registry.wake !== undefined) {
+        await this.deps.registry.wake(terminalId).catch((error: unknown) => {
+          console.warn(`[worktrees] couldn't reopen the CLI of ${terminalId.slice(0, 8)} in ${to.folder}:`, error);
+          return null;
+        });
+      }
+      const terminal = this.deps.registry.get(terminalId);
+      if (terminal !== null) request.onReturned(terminal, text);
+    }
+  }
+
+  /** Quitar desde que no frena nada: cierra lo de la rama (salvo `kept`, lo que volvió), devuelve las notas y la quita. */
+  private async removeFolder(
+    record: WorktreeRecord,
+    plan: WorktreeRemovePlan,
+    discardConflicts: boolean,
+    closeTab: (terminalId: TerminalId) => void,
+    discardUntracked: string | null,
+    kept: ReadonlySet<TerminalId>,
+  ): Promise<WorktreeRemoveOutcome> {
+    const { id } = record;
     let returned = 0;
     let discardedFiles = 0;
     if (await exists(record.path)) {
-      for (const tab of plan.tabs) closeTab(tab.terminalId);
+      for (const tab of plan.tabs) if (!kept.has(tab.terminalId)) closeTab(tab.terminalId);
       if (!(await this.waitUntilFree(record.path))) {
         // Las pestañas ya se cerraron: lo que queda es de otro programa.
         throw new WorktreeInUseError({ ...plan, tabs: [], inUse: true, holders: await this.holdersOf(record.path) });
@@ -1003,7 +1272,7 @@ export class WorktreeService extends EventEmitter {
     // Sus copias de origen ya no hacen falta: volver a abrirla copia las notas otra vez.
     await this.pruneNoteBases();
     this.changed();
-    return { branchDeleted, returned, discarded: discardConflicts ? plan.conflicts.length : 0, discardedFiles };
+    return { branchDeleted, returned, discarded: discardConflicts ? plan.conflicts.length : 0, discardedFiles, conversations: 0 };
   }
 
   /** Los programas que tienen la carpeta, para el diálogo. Sin saberlo, ninguno: el diálogo dice lo de antes. */
@@ -1103,6 +1372,43 @@ export class WorktreeService extends EventEmitter {
     await this.deps.store.update(record.id, { copied, copiedDirs, removedAt: null, notesAsked: [] });
     this.changed();
     return this.deps.registry.open({ cwd: session.cwd, agent, resumeSessionId: sessionId });
+  }
+
+  /**
+   * Hito 62. "Continuar en la carpeta principal" con la misma CLI, en la fila
+   * de una conversación de una rama quitada: la retoma entera en la carpeta de
+   * la base, en vez de un resumen. Sólo si la rama la creó la app en esta PC
+   * (su registro es el que anota la vuelta) y la CLI sabe pasar una
+   * conversación de carpeta; la que lo hace por su servidor (OpenCode), sólo
+   * si esta versión sabe. Si no, null: sigue el resumen de siempre. La
+   * conversación queda anotada como vuelta, y la barra la muestra allá.
+   */
+  async returnSession(agent: AgentId, sessionId: string): Promise<{ terminal: TerminalDescriptor; text: string } | null> {
+    if (!(this.deps.movesConversations?.(agent) ?? false)) return null;
+    const session = this.deps.findSession(agent, sessionId);
+    if (session === null || session.cwd.length === 0) return null;
+    const record = this.removedRecordAbove(session.cwd);
+    if (record === null || (await exists(record.path))) return null;
+    const to = await this.returnFolderOf(record);
+    if (to === null) return null;
+    const folder = await this.returnTarget(record, session.cwd, to.folder);
+    const mover = this.deps.sessionMover?.(agent) ?? null;
+    if (mover !== null) {
+      const target = { cwd: session.cwd, sessionId };
+      if (!(await mover.available(target).catch(() => false))) return null;
+      try {
+        await mover.move(target, folder);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new WorktreeError(serverText('continueReturnFailed', { cli: mover.label, detail }));
+      }
+    }
+    await this.noteReturn(record.id, { agent, sessionId, to: folder, returnedAt: this.now() });
+    this.changed();
+    const integrated = await this.branchIntegrated(record);
+    const terminal = await this.deps.registry.open({ cwd: folder, agent, resumeSessionId: sessionId });
+    const text = returnedPrompt({ folder: to.folder, main: to.main, base: record.base }, { folder: record.path, branch: record.branch }, integrated);
+    return { terminal, text };
   }
 
   /**
