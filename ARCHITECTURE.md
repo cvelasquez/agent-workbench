@@ -233,7 +233,7 @@ and the socket talk only to that interface.
 | The generic code asks… | Member |
 |---|---|
 | where the binary is, and what to say if it's missing | `locate()`, `missingMessage()` |
-| with which arguments it's launched: read-only for a review, the effort chosen in Settings | `launch()` → `LaunchPlan` (or a promise of one) |
+| with which arguments it's launched: read-only for a review, the effort and model chosen in Settings | `launch()` → `LaunchPlan` (or a promise of one) |
 | how a message is written into the pty | `input` |
 | with which environment | `environment()` — may remove, never add |
 | what to do once the process is running | `onSpawned()` → `LaunchHook` |
@@ -279,11 +279,13 @@ cycle?", "does it publish tokens?", "can it take images by path?".
 - **The parser never fails on a capability.** An unknown field falls back to
   "off"; an unknown CLI in a list is dropped alone. A newer server hides a
   control, it doesn't break the screen.
-- **A capability can depend on the CLI's version.** Voice and the effort at
-  launch (`launchEfforts`) are declared only from the version they were measured
-  on: an older CLI that doesn't know the argument wouldn't start. The level is
-  checked by shape and against that list before it reaches the command line,
-  which can go through `cmd /c`.
+- **A capability can depend on the CLI's version.** Voice, and the effort and
+  model at launch (`launchEfforts`, `launchModels`), are declared only from the
+  version they were measured on: an older CLI that doesn't know the argument
+  wouldn't start. The level and the model alias are checked by shape and
+  against their list before they reach the command line, which can go through
+  `cmd /c`. The model is passed only to a conversation that starts: one that
+  resumes keeps its own.
 - The mapping from capabilities to controls lives in one file without JSX,
   `web/src/agent-ui.ts`, so the checks can import it.
 
@@ -340,7 +342,8 @@ touch credentials.
   running instance with its pid (`instances/`, removed on shutdown), where each
   relocated project is now (`project-locations.json`, which never travels with
   the backup), the paired devices of remote access (hashes only), the separate
-  branches it created and the conversations it moved to each (`worktrees.json`)
+  branches it created, the conversations it moved to each and the ones that
+  went back to the main folder (`worktrees.json`)
   with a copy of each text note copied into them (`worktree-notes/`, to merge it
   later), the status line scripts of Claude Code and Antigravity CLI
   (`integrations/`) and what they publish (`agent-status/`), and the history
@@ -365,8 +368,9 @@ touch credentials.
   arrived. The client names that PC by an id the server listed, never by a path.
 - Also in the history copy, a list of this PC's separate branches
   (`worktrees/<host>-<hash>/worktrees.json`): the folder, the branch, the one it
-  came from, whether it was removed and which conversations were moved to it. It
-  carries no note hashes, no reviews and no id to act on a branch with. Another
+  came from, whether it was removed, which conversations were moved to it and
+  which went back to the main folder. It carries no note hashes, no reviews and
+  no id to act on a branch with. Another
   PC's list is validated whole and used for three things, none of which writes:
   showing on its branch a conversation that is only in the copy, offering those
   branches in the `+` (only if their folder is here and its `.git` makes it a

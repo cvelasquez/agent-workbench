@@ -3,6 +3,37 @@
 All notable changes to Agent Workbench. Versions follow
 [semantic versioning](https://semver.org).
 
+## Unreleased
+
+### Changed
+
+- **Choose the model Claude Code opens with.** **Model when opening Claude
+  Code**, in Settings, starts every new conversation with the model you pick. A
+  conversation that resumes keeps the model it was using, and the CLI's own
+  settings aren't touched. The model picker in a conversation now also warns
+  that Claude Code saves what you pick there as its default. Needs Claude Code
+  2.1.335 or later.
+- **A conversation in a separate branch can stay with you when you remove the
+  branch.** The removal dialog has **Keep in the main folder**, with a box for
+  each conversation of Claude Code, Codex or OpenCode, checked when the branch
+  is merged: the same tab carries on in the main folder with all its context,
+  and a line for the agent waits in the message box, not yet sent. From a
+  branch already removed, **↪** with the same CLI continues the whole
+  conversation in the main folder, instead of a summary.
+- **Merging and removing a branch take one window.** After **Merge**, the same
+  window goes on to the removal plan, with a single **Remove the separate
+  branch** button. When removing goes as the plan said, the window closes by
+  itself; if anything differs, it stays open with the details.
+- **Dictation shows up in the message box as you speak** with Claude Code, in
+  gray where the text will land. When you let go, the text is complete, and one
+  Ctrl+Z takes it out.
+
+### Fixed
+
+- Long or slow dictations with Claude Code no longer end in "No speech was
+  detected" with the text left in the CLI's box: the app waits while the CLI is
+  transcribing, and reads a dictation longer than the box shows.
+
 ## 1.2.1 - 2026-12-02
 
 ### Changed
