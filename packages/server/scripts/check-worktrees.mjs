@@ -1698,9 +1698,26 @@ let reviewSession = '';
       savedAsk?.length === 1 && savedAsk[0].path === 'docs/pedido.md' && savedAsk[0].branch === include.hashOf(Buffer.from(branchVersion)) &&
       savedAsk[0].main === include.hashOf(Buffer.from('- [ ] tarea (de la principal)\n')),
     JSON.stringify(savedAsk));
+  // 07-12-2026: el agente vio que la principal ya tenía todo lo suyo, no cambió nada y quitar volvía a
+  // preguntar por la misma nota. El pedido le dice qué hacer entonces: no tocar la principal y copiar su
+  // versión sobre la de la rama.
+  check('H18b el pedido dice qué hacer si la principal ya tiene todo: no tocarla y copiar su versión sobre la de la rama',
+    /already has everything of yours/.test(askedText) && /copy the main folder's version over this folder's copy/.test(askedText),
+    askedText);
   plan = await notesService.planRemove(askingRecord.id);
   check('H19 mientras la principal no cambie, el agente no la juntó: se sigue preguntando',
     JSON.stringify(plan.conflicts) === JSON.stringify(['docs/pedido.md']) && plan.resolved.length === 0 && ui.removeAction(plan) === 'ask-notes');
+  // Lo que hace el agente con ese pedido si no tiene nada que traer: la principal no cambia desde el pedido y
+  // la copia de la rama queda igual a ella. Quitar tiene que pasar, sin "ya la juntó" y sin traer nada.
+  const mainAtAsk = await readFile(path.join(team, 'docs', 'pedido.md'));
+  await writeFile(path.join(asking.cwd, 'docs', 'pedido.md'), mainAtAsk);
+  const equalized = await notesService.planRemove(askingRecord.id);
+  const askKept = teamStore.get(askingRecord.id)?.notesAsked?.length === 1;
+  await writeFile(path.join(asking.cwd, 'docs', 'pedido.md'), branchVersion);
+  check('H19b si el agente no tenía nada que traer y copió la versión de la principal, quitar ya no pregunta ni trae nada',
+    askKept && include.hashOf(mainAtAsk) === savedAsk?.[0]?.main && equalized.conflicts.length === 0 && equalized.resolved.length === 0 &&
+      !equalized.returning.includes('docs/pedido.md') && ui.removeAction(equalized) === 'remove',
+    JSON.stringify({ askKept, conflicts: equalized.conflicts, resolved: equalized.resolved, returning: equalized.returning }));
   // Lo que hace el agente: la junta a su manera en la principal, sin copiar la línea de la rama tal cual.
   const joinedByAgent = '- [x] tarea (de la rama, con lo de la principal)\n';
   await writeFile(path.join(team, 'docs', 'pedido.md'), joinedByAgent);

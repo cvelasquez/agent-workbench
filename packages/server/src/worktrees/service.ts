@@ -419,12 +419,21 @@ export async function folderInUse(folder: string): Promise<boolean> {
   }
 }
 
-/** El pedido en inglés para el agente de la rama, con las notas que chocaron (§6.23). */
+/**
+ * El pedido en inglés para el agente de la rama, con las notas que chocaron (§6.23).
+ *
+ * Dice también qué hacer si la principal ya tiene todo lo suyo (07-12-2026):
+ * sin eso, el agente no tenía nada que traer, no cambiaba nada, y quitar
+ * volvía a preguntar por las mismas notas. Copiando la versión de la principal
+ * sobre la de la rama, las dos quedan iguales y no hay nada que traer.
+ */
 export function notesConflictPrompt(mainRoot: string, files: readonly string[]): string {
   return (
     `Some ignored notes changed both in this branch folder and in the main folder (${mainRoot}): ` +
     `${files.join(', ')}. Bring your changes from this folder into those files in the main folder, ` +
-    `keeping what is already there, and tell me when it's done. Don't change anything else.`
+    `keeping what is already there. If the main folder already has everything of yours in a file, ` +
+    `don't change it there: copy the main folder's version over this folder's copy instead. ` +
+    `Tell me when it's done. Don't change anything else.`
   );
 }
 
