@@ -13,6 +13,11 @@
  * mismo lugar van los dos, primero el de la principal: así se juntan dos
  * entradas nuevas al final de una lista.
  *
+ * Y lo que la rama cambió y la principal ya tiene no choca, aunque en la
+ * principal haya quedado adentro de un cambio más grande (06-12-2026): el
+ * agente de la rama escribió la misma línea en las dos carpetas, y allá otras
+ * sesiones cambiaron líneas pegadas a ella.
+ *
  * Las líneas se comparan sin su fin de línea: una CLI que reescribe la nota
  * entera con `\n` donde había `\r\n` no la cambió, y lo que trae la rama toma
  * el fin de línea de la principal. El texto se lee como latin1, byte a byte, y
@@ -166,6 +171,16 @@ function clash(ours: LineChange, theirs: LineChange): boolean {
   return ours.start < theirs.end && theirs.start < ours.end;
 }
 
+/** true si las líneas de `needle` están en `haystack`, seguidas y en orden, sin mirar el fin de línea. */
+function includesRun(haystack: readonly string[], needle: readonly string[]): boolean {
+  const keys = haystack.map(keyOf);
+  const wanted = needle.map(keyOf);
+  for (let at = 0; at + wanted.length <= keys.length; at += 1) {
+    if (wanted.every((line, index) => keys[at + index] === line)) return true;
+  }
+  return false;
+}
+
 /**
  * true si un agregado de la rama ya está entero en un cambio de la principal
  * pegado a él, o en el mismo lugar: lo trajo una junta anterior que no llegó a
@@ -175,12 +190,27 @@ function clash(ours: LineChange, theirs: LineChange): boolean {
 function absorbed(ours: LineChange, theirs: LineChange): boolean {
   if (theirs.start !== theirs.end || theirs.lines.length === 0) return false;
   if (theirs.start < ours.start || theirs.start > ours.end) return false;
-  const haystack = ours.lines.map(keyOf);
-  const needle = theirs.lines.map(keyOf);
-  for (let at = 0; at + needle.length <= haystack.length; at += 1) {
-    if (needle.every((line, index) => haystack[at + index] === line)) return true;
-  }
-  return false;
+  return includesRun(ours.lines, theirs.lines);
+}
+
+/**
+ * true si un reemplazo de la rama ya está entero adentro de un cambio más
+ * grande de la principal (06-12-2026): la principal reemplazó todas las líneas
+ * que reemplazó la rama, y lo que escribió la rama está ahí, seguido. Pasa
+ * cuando el agente de la rama escribe la misma línea en las dos carpetas y en
+ * la principal además cambió algo pegado a ella: el cambio de la rama quedaba
+ * adentro de uno más grande y se leía como choque.
+ *
+ * Que la principal tampoco tenga lo que la rama quitó lo garantiza el cálculo:
+ * adentro de un tramo que cambia no hay una línea igual en los dos lados,
+ * porque Myers la habría emparejado. Hace falta algo escrito que no sea una
+ * línea en blanco: un borrado de la rama no prueba nada (la principal pudo
+ * reescribir esa línea en vez de quitarla), y sigue chocando.
+ */
+function contained(ours: LineChange, theirs: LineChange): boolean {
+  if (theirs.start === theirs.end || !theirs.lines.some((line) => keyOf(line).trim().length > 0)) return false;
+  if (theirs.start < ours.start || theirs.end > ours.end) return false;
+  return includesRun(ours.lines, theirs.lines);
 }
 
 /** Un cambio con su lado: 0, la principal; 1, la rama. */
@@ -191,14 +221,15 @@ export interface SidedChange {
 
 /**
  * Los cambios de los dos lados en el orden en que se aplican, o null si
- * chocan. El mismo cambio en los dos lados va una vez, y un agregado de la
- * rama que la principal ya tiene no va. En el mismo lugar, el agregado va
- * antes que el reemplazo, y la principal antes que la rama.
+ * chocan. El mismo cambio en los dos lados va una vez, y lo de la rama que la
+ * principal ya tiene no va: un agregado, o un reemplazo adentro de un cambio
+ * suyo más grande. En el mismo lugar, el agregado va antes que el reemplazo, y
+ * la principal antes que la rama.
  */
 export function mergeChanges(mainChanges: readonly LineChange[], branchChanges: readonly LineChange[]): SidedChange[] | null {
   const fromBranch: LineChange[] = [];
   for (const theirs of branchChanges) {
-    if (mainChanges.some((ours) => sameChange(ours, theirs) || absorbed(ours, theirs))) continue;
+    if (mainChanges.some((ours) => sameChange(ours, theirs) || absorbed(ours, theirs) || contained(ours, theirs))) continue;
     if (mainChanges.some((ours) => clash(ours, theirs))) return null;
     fromBranch.push(theirs);
   }

@@ -2285,6 +2285,28 @@ let reviewSession = '';
     once('intro\nfin.\n', 'intro\nfin, alargado.\n', 'intro\nfin.\n\n## Nueva\n') === 'intro\nfin, alargado.\n\n## Nueva\n' &&
       once('- uno\n', '- uno\n- de la principal\n', '- uno\n- de la rama\n') === '- uno\n- de la principal\n- de la rama\n' &&
       join('- uno\n', '- uno\n- de la rama\n- de la principal\n', '- uno\n- de la rama\n') === '- uno\n- de la rama\n- de la principal\n');
+
+  // Lo que pasó en un proyecto del usuario (06-12-2026): el agente de la rama escribió la misma línea en las dos
+  // carpetas, y en la principal otras sesiones cambiaron y agregaron líneas pegadas a ella. Lo de la rama quedaba
+  // adentro de un cambio más grande de la principal y se leía como choque: el diálogo pedía juntar algo ya junto.
+  const indexBase = '- plan: sin aprobar\n- tope: viejo\n- otra: sin aprobar\n';
+  const indexMain = '- plan: aprobado\n- nueva de la principal\n- tope: nuevo\n- otra: aprobada\n- de las dos\n- otra nueva\n';
+  const indexBranch = '- plan: aprobado\n- tope: viejo\n- otra: sin aprobar\n- de las dos\n';
+  check('J21 lo que la rama cambió y la principal ya tiene, adentro de un cambio suyo más grande, no choca: no hay nada que traer',
+    join(indexBase, indexMain, indexBranch) === indexMain &&
+      include.noteVerdict(include.hashOf(text(indexBase)), text(indexBranch), text(indexMain), text(indexBase)) === 'unchanged');
+  const partBase = '# Índice\n\n- plan: sin aprobar\n- tope: viejo\n\n## Pendiente\n- revisar\n';
+  const partMain = '# Índice\n\n- plan: aprobado\n- tope: nuevo\n\n## Pendiente\n- revisar\n';
+  const partBranch = '# Índice\n\n- plan: aprobado\n- tope: viejo\n\n## Pendiente\n- revisar\n- de la rama\n';
+  const partJoined = '# Índice\n\n- plan: aprobado\n- tope: nuevo\n\n## Pendiente\n- revisar\n- de la rama\n';
+  const partOutcome = include.noteOutcome(include.hashOf(text(partBase)), text(partBranch), text(partMain), text(partBase));
+  check('J22 y si la rama además escribió algo que la principal no tiene, eso se junta',
+    join(partBase, partMain, partBranch) === partJoined && partOutcome.verdict === 'merge' && partOutcome.content?.toString('utf8') === partJoined);
+  check('J23 lo de la rama que no está entero en la principal sigue chocando: otra versión, un reemplazo que va más allá, un borrado o sólo una línea en blanco',
+    join('- plan: sin aprobar\n- tope: viejo\n', '- plan: aprobado\n- tope: nuevo\n', '- plan: en curso\n- tope: viejo\n') === null &&
+      join('a\nb\nc\n', 'X\nY\nb\nc\n', 'X\nc\n') === null &&
+      join('a\nb\nc\n', 'X\nY\nc\n', 'a\nc\n') === null &&
+      join('a\nb\nc\n', 'X\n\nc\n', '\nb\nc\n') === null);
 }
 
 // ---------------------------------------------------------------------------
