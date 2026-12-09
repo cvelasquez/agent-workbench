@@ -97,6 +97,7 @@ import {
   branchCommits,
   branchFileDiff,
   branchTips,
+  commitContains,
   commitExists,
   commitIntegrated,
   currentBranch,
@@ -114,12 +115,14 @@ import {
   mergeTreeCheck,
   readWorktreeList,
   refFormatAccepts,
+  refTips,
   removeWorktree,
   removeWorktreeArgs,
   repoLayout,
   uncommittedChanges,
   uncommittedPaths,
   type UncommittedChanges,
+  type UpstreamTip,
   type WorktreeEntry,
 } from './git.js';
 import { folderHolders } from './holders.js';
@@ -475,6 +478,8 @@ export class WorktreeService extends EventEmitter {
   /** Sube cada vez que se borra lo guardado (`forgetRows`). */
   private rowsGeneration = 0;
   private readonly pairs = new Map<string, Promise<PairState | null>>();
+  /** Si la rama remota de una base ya tiene la punta de una rama, por ese par de commits (`publishedIn`). */
+  private readonly upstreamChecks = new Map<string, Promise<boolean | null>>();
   private readonly replies = new Map<string, { stamp: string; text: Promise<string | null> }>();
   private activityTimer: NodeJS.Timeout | null = null;
   private readonly now: () => number;
@@ -719,14 +724,18 @@ export class WorktreeService extends EventEmitter {
     const mainRoot = layout.mainRoot;
 
     // Las puntas son un solo `for-each-ref`: con una que se movió, lo guardado ya no vale.
-    const tips = await branchTips(mainRoot);
-    const tipsStamp = [...tips].map(([branch, commit]) => `${branch}\0${commit}`).join('\n');
+    const { heads: tips, upstreams } = await refTips(mainRoot);
+    const tipsStamp = [
+      ...[...tips].map(([branch, commit]) => `${branch}\0${commit}`),
+      // También la remota de cada una: subir o traer no mueve ninguna rama local (09-12-2026).
+      ...[...upstreams].map(([branch, upstream]) => `${branch}\0${upstream.name}\0${upstream.commit}`),
+    ].join('\n');
     const cacheKey = path.resolve(mainRoot).toLowerCase();
     const cached = this.rowsCache.get(cacheKey);
     const fresh = cached !== undefined && cached.tips === tipsStamp && this.now() - cached.at < ROWS_TTL_MS;
     // Una lectura que empezó antes de que se borrara lo guardado (una revisión cambió) no lo vuelve a llenar con lo viejo.
     const generation = this.rowsGeneration;
-    const rows = fresh ? cached.rows : await this.readRows(mainRoot, tips);
+    const rows = fresh ? cached.rows : await this.readRows(mainRoot, tips, upstreams);
     if (!fresh && generation === this.rowsGeneration) this.rowsCache.set(cacheKey, { at: this.now(), tips: tipsStamp, rows });
     return rows.map((row) => ({ ...row, isCurrent: samePathShape(row.path, layout.toplevel) }));
   }
@@ -768,7 +777,11 @@ export class WorktreeService extends EventEmitter {
     return listed.filter((repo): repo is WorktreeRepoFolders => repo !== null);
   }
 
-  private async readRows(mainRoot: string, tips: ReadonlyMap<string, string>): Promise<Omit<WorktreeRow, 'isCurrent'>[]> {
+  private async readRows(
+    mainRoot: string,
+    tips: ReadonlyMap<string, string>,
+    upstreams: ReadonlyMap<string, UpstreamTip>,
+  ): Promise<Omit<WorktreeRow, 'isCurrent'>[]> {
     const listed = await readWorktreeList(mainRoot);
     const entries = [
       ...(listed ?? []).filter((entry) => !entry.bare),
@@ -811,8 +824,47 @@ export class WorktreeService extends EventEmitter {
         merge: pair?.merge ? toMerge(pair.merge) : null,
         overlaps: entry.branch !== null && !entry.isMain ? overlapsFor(entry.branch, touched, WORKTREE_ROW_FILES_MAX) : [],
         review: record?.review ? await this.reviewSummary(record, tips) : null,
+        published: base !== null && entry.branch !== null ? await this.publishedIn(mainRoot, base, entry.branch, pair, tips, upstreams) : null,
       })),
     );
+  }
+
+  /**
+   * La rama remota que sigue la base (`origin/main`) si ya tiene todos los
+   * commits de la rama aunque la base no: alguien los subió desde la rama y la
+   * base de esta PC quedó atrás (09-12-2026). Según lo último que esta PC subió
+   * o trajo, sin conectarse. null si la rama no tiene nada adelante, si la base
+   * no sigue ninguna remota o si git no pudo decirlo. Se recuerda por el par de
+   * commits (punta de la rama, punta de la remota), como `pairState`.
+   */
+  private async publishedIn(
+    mainRoot: string,
+    base: string,
+    branch: string,
+    pair: PairState | null,
+    tips: ReadonlyMap<string, string>,
+    upstreams: ReadonlyMap<string, UpstreamTip>,
+  ): Promise<string | null> {
+    const upstream = upstreams.get(base);
+    const branchTip = tips.get(branch);
+    if (pair === null || pair.ahead === 0 || upstream === undefined || branchTip === undefined) return null;
+    const key = [path.resolve(mainRoot).toLowerCase(), branchTip, upstream.commit].join('\0');
+    let pending = this.upstreamChecks.get(key);
+    if (pending === undefined) {
+      pending = commitContains(mainRoot, upstream.commit, branchTip).catch(() => null);
+      this.upstreamChecks.set(key, pending);
+      while (this.upstreamChecks.size > PAIR_CACHE_MAX) {
+        const oldest = this.upstreamChecks.keys().next().value;
+        if (oldest === undefined) break;
+        this.upstreamChecks.delete(oldest);
+      }
+      const settled = pending;
+      // Un fallo no se recuerda: el pedido siguiente lo vuelve a intentar.
+      void settled.then((value) => {
+        if (value === null && this.upstreamChecks.get(key) === settled) this.upstreamChecks.delete(key);
+      });
+    }
+    return (await pending) === true ? upstream.name : null;
   }
 
   /**
@@ -1880,10 +1932,11 @@ export class WorktreeService extends EventEmitter {
 
   private async integratePlanFor(record: WorktreeRecord): Promise<{ plan: WorktreeIntegratePlan; target: string }> {
     const mainRoot = record.mainRoot;
-    const [entries, tips] = await Promise.all([listWorktrees(mainRoot), branchTips(mainRoot)]);
+    const [entries, { heads: tips, upstreams }] = await Promise.all([listWorktrees(mainRoot), refTips(mainRoot)]);
     const pair = await this.pairState(mainRoot, record.base, record.branch, tips);
     if (pair === null || pair.files === null) throw new WorktreeError(serverText('worktreeGitFailed', { detail: 'git rev-list' }));
     const files = pair.files;
+    const published = await this.publishedIn(mainRoot, record.base, record.branch, pair, tips, upstreams);
     const baseEntry = entries.find((entry) => !entry.bare && !entry.prunable && entry.branch === record.base) ?? null;
     // El nombre de la rama, como lo resuelve git donde va a correr: con una etiqueta o un stash del mismo nombre, la ref entera.
     const [baseChanges, branchChanges, target] = await Promise.all([
@@ -1916,6 +1969,7 @@ export class WorktreeService extends EventEmitter {
       branchCommit: tips.get(record.branch) ?? null,
       ahead: pair.ahead,
       behind: pair.behind,
+      published,
       files: files.map((file) => file.path).slice(0, WORKTREE_PLAN_PATHS_MAX),
       fileCount: files.length,
       review: record.review === null ? null : await this.reviewSummary(record, tips),

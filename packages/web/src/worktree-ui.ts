@@ -295,6 +295,8 @@ export function rowStatusParts(row: WorktreeRow): string[] {
   const parts: string[] = [];
   if (row.changes !== null && row.changes > 0) parts.push(t('worktree.rows.changes', { count: row.changes }));
   if (row.ahead !== null && row.ahead > 0) parts.push(t('worktree.rows.ahead', { count: row.ahead }));
+  // Ya subidos a la remota de la base, que acá quedó atrás (09-12-2026).
+  if (row.ahead !== null && row.ahead > 0 && row.published !== null) parts.push(t('worktree.rows.published', { upstream: row.published }));
   if (row.integrated === true) parts.push(t('worktree.rows.integrated'));
   if (parts.length === 0 && row.changes === 0) parts.push(t('worktree.rows.clean'));
   return parts;
@@ -412,6 +414,18 @@ export function integrateBlockerText(plan: WorktreeIntegratePlan): string | null
     case null:
       return null;
   }
+}
+
+/**
+ * La frase de arriba del plan de integrar. Si la remota de la base ya tiene los
+ * commits (09-12-2026), dice que integrar sólo pone al día la base, también con
+ * algo que lo impide: es lo que explica por qué se ofrece integrar algo que ya
+ * se subió. Si no, la de siempre, y nada cuando algo lo impide (lo dice el
+ * motivo, `integrateBlockerText`).
+ */
+export function integrateIntroText(plan: WorktreeIntegratePlan): string | null {
+  if (plan.published !== null && plan.ahead > 0) return t('worktree.integrate.published', { upstream: plan.published, base: plan.base, count: plan.ahead });
+  return plan.blocker === null ? t('worktree.integrate.intro', { base: plan.base, count: plan.ahead }) : null;
 }
 
 /**

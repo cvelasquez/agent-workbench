@@ -270,6 +270,14 @@ export interface WorktreeRow {
   overlaps: WorktreeOverlap[];
   /** Hito 49. La última revisión pedida para esta rama, o null. Sólo en las que creó la app. */
   review: WorktreeReviewSummary | null;
+  /**
+   * 09-12-2026. La rama remota que sigue la base (`origin/main`) si ya tiene
+   * todos los commits de la rama aunque la base no: alguien los subió desde la
+   * rama. Según lo último que esta PC subió o trajo, sin conectarse. null si no,
+   * sin nada adelante, si la base no sigue ninguna remota o con un servidor
+   * anterior.
+   */
+  published: string | null;
 }
 
 /** Una pestaña o consola abierta en la carpeta que se va a quitar. */
@@ -572,6 +580,12 @@ export interface WorktreeIntegratePlan {
   branchCommit: string | null;
   ahead: number;
   behind: number;
+  /**
+   * 09-12-2026. La rama remota de la base si ya tiene estos commits
+   * (`WorktreeRow.published`): integrar sólo pone al día la base. null si no, o
+   * con un servidor anterior.
+   */
+  published: string | null;
   /** Los archivos que entran, con tope. */
   files: string[];
   fileCount: number;
@@ -791,6 +805,8 @@ export function parseWorktreeRow(value: unknown): WorktreeRow | null {
     merge: parseWorktreeMerge(record['merge']),
     overlaps: asArrayFiltered(record['overlaps'], parseWorktreeOverlap) ?? [],
     review: parseWorktreeReviewSummary(record['review']),
+    // Ausente en un servidor anterior al 09-12-2026: no se sabe, y la fila dice lo de siempre.
+    published: asNonEmptyString(record['published']),
   };
 }
 
@@ -931,6 +947,8 @@ export function parseWorktreeIntegratePlan(value: unknown): WorktreeIntegratePla
     branchCommit: asCommitId(record['branchCommit']),
     ahead,
     behind,
+    // Ausente en un servidor anterior al 09-12-2026: el plan dice lo de siempre.
+    published: asNonEmptyString(record['published']),
     ...list,
     review: parseWorktreeReviewSummary(record['review']),
     tabs,

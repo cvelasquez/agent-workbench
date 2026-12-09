@@ -1533,6 +1533,122 @@ let reviewSession = '';
 }
 
 // ---------------------------------------------------------------------------
+// UP. Una rama que alguien subió a la remota de la base, con la base de esta
+//     PC atrás (09-12-2026): la fila y el plan lo dicen, sin conectarse
+// ---------------------------------------------------------------------------
+
+{
+  const remote = path.join(root, 'remoto.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', remote);
+  const up = await makeRepo('subida');
+  git(up, 'remote', 'add', 'origin', remote);
+  git(up, 'push', '-q', '-u', 'origin', 'main');
+  const upStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-subida.json'));
+  await upStore.load();
+  const upRegistry = fakeTeamRegistry();
+  const upService = new WorktreeService({
+    store: upStore,
+    registry: upRegistry,
+    projectCwd: (key) => (key === 'subida' ? up : null),
+    findSession: () => null,
+    now: () => clock,
+  });
+  const upTab = await upRegistry.open({ cwd: up });
+  const opened = await upService.create({ source: { kind: 'project', projectKey: 'subida' }, branch: 'fase3', base: 'main', mode: 'new', copyNotes: false });
+  const upId = upStore.byPath(opened.cwd).id;
+  const folder = opened.cwd;
+  await writeFile(path.join(folder, 'README.md'), '# prueba\nla fase 3\n');
+  await writeFile(path.join(folder, 'fase3.txt'), 'uno\n');
+  git(folder, 'add', 'README.md', 'fase3.txt');
+  git(folder, 'commit', '-q', '-m', 'fase3: uno');
+  const rowsNow = () => upService.rows(upTab.terminalId);
+  const fase3 = (rows) => rows.find((entry) => entry.branch === 'fase3');
+
+  tick();
+  let row = fase3(await rowsNow());
+  check('UP1 sin subir: commits adelante, y nada más',
+    row?.ahead === 1 && row.published === null && JSON.stringify(ui.rowStatusParts(row)) === JSON.stringify(['1 commit adelante']), JSON.stringify(row));
+
+  // Subida a otra rama de la remota: la que sigue la base no la tiene.
+  git(folder, 'push', '-q', 'origin', 'fase3');
+  tick();
+  row = fase3(await rowsNow());
+  check('UP2 subida a otra rama de la remota, no a la que sigue la base: no lo dice', row?.ahead === 1 && row.published === null, JSON.stringify(row));
+
+  // Lo que hizo un agente el 09-12-2026: la rama, directo al main de la remota. El main de esta PC no se mueve.
+  const mainBefore = tip(up, 'main');
+  git(folder, 'push', '-q', 'origin', 'fase3:main');
+  // Sin `tick()`: ninguna rama local se movió, pero la remota de la base sí.
+  const afterPush = await rowsNow();
+  row = fase3(afterPush);
+  check('UP3 subida a la remota de la base: la fila lo dice en la lectura siguiente, sin esperar, y sigue ofreciendo integrar',
+    row?.ahead === 1 && row.integrated === false && row.published === 'origin/main' && tip(up, 'main') === mainBefore &&
+      JSON.stringify(ui.rowStatusParts(row)) === JSON.stringify(['1 commit adelante', 'ya en origin/main']) && ui.rowActions(row).integrate,
+    JSON.stringify(row));
+  check('UP3b la principal no se compara con nada, tampoco con su remota', afterPush.find((entry) => entry.isMain)?.published === null);
+
+  let plan = await upService.planIntegrate(upId);
+  check('UP4 el plan dice que sólo pone al día main, con el comando de siempre',
+    plan.published === 'origin/main' && plan.blocker === null && plan.command === 'git merge --ff-only fase3' && plan.ahead === 1 &&
+      ui.integrateIntroText(plan) === 'origin/main ya tiene este commit: integrar solo pone al día tu main, sin crear commits ni subir nada.',
+    JSON.stringify(plan));
+
+  // Como en la principal del usuario: sin commit, lo mismo que la rama ya trae en un archivo que cambia.
+  await writeFile(path.join(up, 'README.md'), '# prueba\nla fase 3\n');
+  plan = await upService.planIntegrate(upId);
+  check('UP5 con un cambio local que estorba, el plan dice las dos cosas: que ya está subida y qué lo impide',
+    plan.published === 'origin/main' && plan.blocker === 'local-changes' &&
+      ui.integrateIntroText(plan)?.startsWith('origin/main ya tiene este commit') === true && ui.integrateBlockerText(plan)?.includes('README.md') === true,
+    JSON.stringify(plan));
+  git(up, 'checkout', '--', 'README.md');
+
+  // Un commit más en la rama, sin subir: la remota ya no tiene todo.
+  await writeFile(path.join(folder, 'fase3.txt'), 'uno\ndos\n');
+  git(folder, 'commit', '-q', '-am', 'fase3: dos');
+  row = fase3(await rowsNow());
+  check('UP6 con un commit que no se subió, ya no lo dice', row?.ahead === 2 && row.published === null, JSON.stringify(row));
+  git(folder, 'reset', '-q', '--hard', 'HEAD~1');
+
+  // Integrar es lo que faltaba: main queda donde ya estaba la remota, y la fila sólo ofrece quitar.
+  const outcome = await upService.integrate(upId);
+  tick();
+  row = fase3(await rowsNow());
+  const actions = row === undefined ? null : ui.rowActions(row);
+  check('UP7 integrada: main queda en la punta de la remota, y la fila dice sólo eso, sin integrar ni ver cambios',
+    outcome.commits === 1 && tip(up, 'main') === tip(up, 'refs/remotes/origin/main') && row?.integrated === true && row.ahead === 0 &&
+      row.published === null && JSON.stringify(ui.rowStatusParts(row)) === JSON.stringify(['integrada']) &&
+      actions !== null && !actions.integrate && !actions.viewChanges && !actions.review,
+    JSON.stringify(row));
+
+  // Una base que sigue otra rama local, no una remota: no cuenta, aunque esa rama tenga los commits.
+  const other = await upService.create({ source: { kind: 'project', projectKey: 'subida' }, branch: 'fase4', base: 'main', mode: 'new', copyNotes: false });
+  await writeFile(path.join(other.cwd, 'fase4.txt'), 'cuatro\n');
+  git(other.cwd, 'add', 'fase4.txt');
+  git(other.cwd, 'commit', '-q', '-m', 'fase4');
+  git(up, 'branch', 'espejo', 'fase4');
+  git(up, 'branch', '-q', '--set-upstream-to=espejo', 'main');
+  tick();
+  const fase4 = (await rowsNow()).find((entry) => entry.branch === 'fase4');
+  check('UP8 una base que sigue otra rama local no cuenta como subida', fase4?.ahead === 1 && fase4.published === null, JSON.stringify(fase4));
+
+  tick();
+  check('UP9 sin remota, ninguna fila lo dice', (await teamService.rows(teamTab.terminalId)).every((entry) => entry.published === null));
+
+  const oldRow = shared.parseWorktreeRow({ path: 'D:\\x', branch: 'b', id: 'w', base: 'main', isCurrent: false, isMain: false, changes: 0, ahead: 1, integrated: false });
+  const newRow = shared.parseWorktreeRow({ ...oldRow, published: 'origin/main' });
+  const oldPlan = shared.parseWorktreeIntegratePlan({
+    id: 'w', branch: 'b', base: 'main', baseFolder: 'D:\\x', command: 'git merge --ff-only b', ahead: 1, behind: 0, files: [], fileCount: 0,
+    review: null, tabs: [], localConflicts: [], branchUncommitted: 0, blocker: null,
+  });
+  check('UP10 una fila y un plan de un servidor anterior no lo traen, y dicen lo de siempre',
+    oldRow?.published === null && newRow?.published === 'origin/main' && oldPlan?.published === null &&
+      JSON.stringify(ui.rowStatusParts(oldRow)) === JSON.stringify(['1 commit adelante']) &&
+      ui.integrateIntroText(oldPlan) === 'Entra 1 commit en main, sin crear ninguno: main avanza hasta la punta de la rama.' &&
+      ui.integrateIntroText({ ...oldPlan, blocker: 'behind' }) === null,
+    JSON.stringify([oldRow?.published, oldPlan?.published]));
+}
+
+// ---------------------------------------------------------------------------
 // H. Las notas que cambiaron en los dos lados se juntan, y viajan al integrar
 //    (21-10-2026)
 // ---------------------------------------------------------------------------
@@ -3431,6 +3547,9 @@ let reviewSession = '';
   // El rebase de ponerse al día lo hace el agente en su terminal, nunca la app (decisión 2 del hito 49).
   const rebasing = [...sources].filter(([, text]) => /'rebase'|"rebase"/.test(text)).map(([name]) => name);
   check('G7 ningún archivo del servidor arma un rebase', rebasing.length === 0, rebasing.join(' '));
+  // La remota de una base se lee como la dejó lo último que esta PC subió o trajo (09-12-2026): la app no se conecta a nadie (§2.4).
+  const networked = runsGit.filter((name) => /'(fetch|pull|push|ls-remote)'/.test(sources.get(name) ?? ''));
+  check('G8 ningún git de la app se conecta a otra máquina: ni fetch, ni pull, ni push, ni ls-remote', networked.length === 0, networked.join(' '));
 
   /*
     Hito 54. El registro de pestañas carga node-pty y un chequeo no lo importa:

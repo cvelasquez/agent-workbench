@@ -12,6 +12,10 @@
  * principal, juntas con lo que cambió allá si hace falta, y el plan dice
  * cuáles; las que no se pueden juntar se quedan en la rama hasta quitarla.
  *
+ * Si la rama remota de la base ya tiene los commits (alguien los subió desde la
+ * rama), la primera frase lo dice: integrar sólo pone al día la base
+ * (09-12-2026, `integrateIntroText`).
+ *
  * Al terminar, la misma ventana sigue con el plan de quitar la rama aparte
  * (05-12-2026): es el diálogo del hito 48 con lo integrado arriba y un solo
  * "Quitar la rama aparte", y ahí `branch -d` ya funciona. Antes este diálogo
@@ -24,7 +28,7 @@ import { formatList } from './i18n/format.js';
 import { t } from './i18n/index.js';
 import type { IntegrateDialog } from './useWorktrees.js';
 import { WorktreeNotesLine } from './WorktreeNotesLine.js';
-import { integrateBlockerText, reviewText } from './worktree-ui.js';
+import { integrateBlockerText, integrateIntroText, reviewText } from './worktree-ui.js';
 
 interface WorktreeIntegrateDialogProps {
   dialog: IntegrateDialog;
@@ -49,6 +53,7 @@ export function WorktreeIntegrateDialog({ dialog, agentLabel, onConfirm, onClose
 
   const plan = state.phase === 'loading' ? null : state.plan;
   const blocker = plan === null ? null : integrateBlockerText(plan);
+  const intro = plan === null ? null : integrateIntroText(plan);
   const busy = state.phase === 'integrating';
   const title = plan === null ? t('worktree.integrate.titleLoading', { branch: dialog.branch }) : t('worktree.integrate.title', { branch: plan.branch, base: plan.base });
 
@@ -67,11 +72,8 @@ export function WorktreeIntegrateDialog({ dialog, agentLabel, onConfirm, onClose
 
           {plan !== null && (
             <>
-              {blocker !== null ? (
-                <p className="worktree-problem">{blocker}</p>
-              ) : (
-                <p className="modal-hint">{t('worktree.integrate.intro', { base: plan.base, count: plan.ahead })}</p>
-              )}
+              {intro !== null && <p className="modal-hint">{intro}</p>}
+              {blocker !== null && <p className="worktree-problem">{blocker}</p>}
 
               {plan.fileCount > 0 && (
                 <p className="modal-hint">

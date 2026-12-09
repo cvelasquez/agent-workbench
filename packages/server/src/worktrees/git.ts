@@ -342,6 +342,61 @@ export async function branchTips(cwd: string): Promise<Map<string, string>> {
   return tips;
 }
 
+const REMOTES_PREFIX = 'refs/remotes/';
+
+/** La rama remota que sigue una rama local, con su punta. */
+export interface UpstreamTip {
+  /** Para mostrar: `origin/main`. */
+  name: string;
+  commit: string;
+}
+
+/**
+ * Las puntas de las ramas locales, como `branchTips`, y la rama remota que
+ * sigue cada una (su upstream), en un solo proceso (09-12-2026). La punta de la
+ * remota es la que dejó lo último que esta PC subió o trajo: no se conecta a
+ * nadie. Sólo cuenta una de `refs/remotes/` que existe; una rama que sigue otra
+ * local, o cuya remota todavía no se trajo, no tiene.
+ */
+export async function refTips(cwd: string): Promise<{ heads: Map<string, string>; upstreams: Map<string, UpstreamTip> }> {
+  const result = await read(cwd, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(upstream)', 'refs/heads', 'refs/remotes']);
+  const heads = new Map<string, string>();
+  const upstreams = new Map<string, UpstreamTip>();
+  if (result.code !== 0) return { heads, upstreams };
+  const remotes = new Map<string, string>();
+  const follows = new Map<string, string>();
+  for (const line of result.stdout.split(/\r?\n/)) {
+    const [ref, sha, upstream] = line.split('\0');
+    if (ref === undefined || sha === undefined || !/^[0-9a-f]{40,64}$/.test(sha)) continue;
+    if (ref.startsWith(REMOTES_PREFIX)) {
+      remotes.set(ref, sha);
+      continue;
+    }
+    const name = branchOfRef(ref);
+    if (name === null) continue;
+    heads.set(name, sha);
+    if (upstream !== undefined && upstream.startsWith(REMOTES_PREFIX)) follows.set(name, upstream);
+  }
+  for (const [branch, upstream] of follows) {
+    const commit = remotes.get(upstream);
+    if (commit !== undefined) upstreams.set(branch, { name: upstream.slice(REMOTES_PREFIX.length), commit });
+  }
+  return { heads, upstreams };
+}
+
+/**
+ * true si el commit `descendant` ya tiene a `ancestor` (es el mismo, o lo trae
+ * en su historia). Los dos van por su id: un nombre lo podría resolver git como
+ * otra cosa (F10, F15). null si git no pudo decirlo.
+ */
+export async function commitContains(cwd: string, descendant: string, ancestor: string): Promise<boolean | null> {
+  if (!/^[0-9a-f]{40,64}$/.test(descendant) || !/^[0-9a-f]{40,64}$/.test(ancestor)) return null;
+  const result = await read(cwd, ['merge-base', '--is-ancestor', ancestor, descendant]);
+  if (result.code === 0) return true;
+  if (result.code === 1) return false;
+  return null;
+}
+
 /**
  * Cuanto avanzo cada lado desde que la rama salio: `behind`, los commits de la
  * base que la rama no tiene ("main avanzo 2"), y `ahead`, los de la rama que la
