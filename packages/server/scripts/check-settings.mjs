@@ -659,6 +659,87 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
     named.length === 0, json(named));
 }
 
+// --- 12. Ajustes agrupados y plegables (10-12-2026) ---------------------------------------
+// Pedido del usuario: con varias CLIs instaladas, Ajustes no cabia en una laptop. Cinco
+// grupos plegables y "Mas", uno abierto a la vez, y cada encabezado dice lo que tiene
+// elegido: se ve todo sin abrir nada (§6.32).
+{
+  const { setLocale } = await import('../../web/src/i18n/index.ts');
+  const groups = await import('../../web/src/settings-groups.ts');
+  await setLocale('es');
+  check('12.1 cinco grupos plegables, en el orden de la ventana',
+    json(groups.SETTINGS_GROUPS) === json(['appearance', 'panels', 'clis', 'scheduled', 'narrator']), json(groups.SETTINGS_GROUPS));
+  check('12.2 uno abierto a la vez: abrir otro pliega el abierto, y tocar el abierto lo pliega',
+    groups.toggleSettingsGroup(null, 'clis') === 'clis' && groups.toggleSettingsGroup('clis', 'narrator') === 'narrator' &&
+      groups.toggleSettingsGroup('clis', 'clis') === null);
+  check('12.3 al abrir Ajustes: el de lo que pide atencion; si no, el ultimo que se uso; la primera vez, ninguno',
+    groups.initialSettingsGroup('narrator', 'clis') === 'clis' && groups.initialSettingsGroup('narrator', null) === 'narrator' &&
+      groups.initialSettingsGroup('none', null) === null);
+  check('12.4 lo guardado: un grupo o "none"; otra cosa no sirve',
+    groups.parseSettingsGroup('clis') === 'clis' && groups.parseSettingsGroup('none') === 'none' &&
+      groups.parseSettingsGroup('more') === null && groups.parseSettingsGroup('') === null);
+
+  check('12.5 Apariencia dice el idioma y la terminal',
+    groups.appearanceSummary('dark') === 'Español · terminal oscura' && groups.appearanceSummary('follow') === 'Español · terminal como la app',
+    json([groups.appearanceSummary('dark'), groups.appearanceSummary('follow')]));
+  check('12.6 Paneles y consola dice los escondidos por su nombre, y la consola',
+    groups.panelsSummary([], 'Automática (PowerShell 7)') === 'Todos los paneles · Automática (PowerShell 7)' &&
+      groups.panelsSummary(['Memoria', 'Notas'], null) === 'Sin Memoria, Notas',
+    json([groups.panelsSummary([], 'Automática (PowerShell 7)'), groups.panelsSummary(['Memoria', 'Notas'], null)]));
+  check('12.7 CLIs dice cuantas se usan y lo elegido al abrir; sin ninguna instalada, nada',
+    groups.clisSummary(2, 3, []) === 'En uso: 2 de 3' && groups.clisSummary(1, 1, ['Opus', 'Máximo']) === 'En uso: 1 de 1 · Opus, Máximo al abrir' &&
+      groups.clisSummary(0, 0, []) === '', json([groups.clisSummary(2, 3, []), groups.clisSummary(1, 1, ['Opus', 'Máximo'])]));
+  check('12.8 Mensajes programados y Narrador',
+    groups.scheduledSummary(false) === 'Desactivado' && groups.scheduledSummary(true) === 'Activado' &&
+      groups.narratorSummary('Sabina', 1) === 'Sabina · 1.0×');
+  await setLocale('en');
+  check('12.9 en el idioma de la ventana', groups.appearanceSummary('dark') === 'English · dark terminal' && groups.scheduledSummary(true) === 'On');
+  await setLocale('es');
+
+  const dialog = await readFile(new URL('../../web/src/SettingsDialog.tsx', import.meta.url), 'utf8');
+  const narratorSource = await readFile(new URL('../../web/src/NarratorControls.tsx', import.meta.url), 'utf8');
+  const blocks = [...dialog.matchAll(/<SettingsGroupSection\s+group="(\w+)"[\s\S]*?<\/SettingsGroupSection>/g)].map((match) => ({ group: match[1], text: match[0] }));
+  const outside = blocks.reduce((rest, block) => rest.replace(block.text, ''), dialog);
+  const CONTROLS = {
+    appearance: ['<LocaleMenu', 'name="terminal-theme"'],
+    panels: ['HIDEABLE_PANELS.map(', 'name="console-shell"'],
+    clis: ['className="settings-clis"', 'launchModelAgents.map(', 'launchEffortAgents.map('],
+    scheduled: ['appSettings.setScheduledMessages(', 'scheduledNeedsStatusLine('],
+    narrator: ['<NarratorSettings'],
+  };
+  const misplaced = [];
+  for (const [group, markers] of Object.entries(CONTROLS)) {
+    for (const marker of markers) {
+      const holders = blocks.filter((block) => block.text.includes(marker)).map((block) => block.group);
+      if (json(holders) !== json([group]) || outside.includes(marker)) misplaced.push(`${marker} en ${json(holders)}`);
+    }
+  }
+  check('12.10 cada control esta en un solo grupo, el suyo, y ninguno queda suelto',
+    json(blocks.map((block) => block.group)) === json(groups.SETTINGS_GROUPS) && misplaced.length === 0, json([blocks.map((block) => block.group), misplaced]));
+  const firstGroup = dialog.indexOf('<SettingsGroupSection');
+  check('12.11 lo que pide atencion va arriba, fuera de los grupos, y el aviso de reiniciar abre las CLIs',
+    firstGroup > 0 && dialog.indexOf("t('settings.cli.restart')") > 0 && dialog.indexOf("t('settings.cli.restart')") < firstGroup &&
+      dialog.indexOf('appSettings.problem !== null') > 0 && dialog.indexOf('appSettings.problem !== null') < firstGroup &&
+      /initialSettingsGroup\([\s\S]{0,120}restartPending \? 'clis' : null\)/.test(dialog));
+  check('12.12 el grupo abierto se recuerda con las preferencias de la ventana',
+    /readStored\(SETTINGS_GROUP_PREF, 'none', parseSettingsGroup\)/.test(dialog) && /writeStored\(SETTINGS_GROUP_PREF, next \?\? 'none'\)/.test(dialog));
+  check('12.13 el encabezado es un boton que dice si esta abierto, y el cuerpo sale solo abierto',
+    /<button[^>]*className="settings-group-header"[^>]*aria-expanded=\{open\}/.test(dialog) && /\{open && <div id=\{bodyId\}/.test(dialog));
+  check('12.14 "Mas" no se pliega, y el Narrador ya no trae su propio titulo',
+    outside.includes("t('settings.section.more')") && !narratorSource.includes("t('settings.section.narrator')") &&
+      dialog.includes("t('settings.section.narrator')"));
+  const wrong = [];
+  for (const locale of ['en', 'es', 'de', 'fr', 'pt-BR', 'ru', 'ja', 'ko', 'zh-CN']) {
+    const texts = JSON.parse(await readFile(new URL(`../../web/src/i18n/locales/${locale}.json`, import.meta.url), 'utf8'));
+    const summaries = Object.entries(texts).filter(([key]) => key.startsWith('settings.summary.') || key === 'settings.section.panelsConsole');
+    if (summaries.length !== 9 || summaries.some(([, text]) => /Antigravity|Claude|Codex|OpenCode|\bPi\b|—/.test(text))) wrong.push(locale);
+    if (!texts['settings.summary.withoutPanels'].includes('{{names}}')) wrong.push(`${locale} sin {{names}}`);
+    if (!texts['settings.summary.clis'].includes('{{on}}') || !texts['settings.summary.clis'].includes('{{total}}')) wrong.push(`${locale} sin {{on}} o {{total}}`);
+    if (!texts['settings.summary.launch'].includes('{{choices}}')) wrong.push(`${locale} sin {{choices}}`);
+  }
+  check('12.15 los resumenes en los nueve idiomas, sin nombrar una CLI ni guion largo, con lo que reciben', wrong.length === 0, json(wrong));
+}
+
 await rm(workDir, { recursive: true, force: true });
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
 process.exit(failures === 0 ? 0 : 1);

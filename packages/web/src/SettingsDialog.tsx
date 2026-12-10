@@ -20,20 +20,38 @@
  *    reiniciar, y la ventana lo dice mientras falte.
  *
  * `Escape` cierra sin llegar a la terminal, como los demas dialogos.
+ *
+ * Desde el 10-12-2026 va en grupos plegables, uno abierto a la vez, con lo
+ * elegido en cada encabezado (`settings-groups.ts`): con varias CLIs no cabia
+ * en la pantalla de una laptop. Lo que pide atencion va arriba, fuera de los
+ * grupos.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { AgentId, AgentInfo, ConsoleShellId } from '@agent-workbench/shared';
 import { scheduledNeedsStatusLine } from './agent-ui.js';
 import { effortLevelLabel, modelAliasLabel } from './AgentControls.js';
 import { t, type MessageKey } from './i18n/index.js';
 import { LocaleMenu } from './LocaleMenu.js';
-import { NarratorSettings } from './NarratorControls.js';
+import { NarratorSettings, narratorVoiceLabel } from './NarratorControls.js';
 import type { NarratorState } from './useNarrator.js';
 import { HIDEABLE_PANELS, type HideablePanel, type PanelVisibility } from './panel-visibility.js';
+import {
+  SETTINGS_GROUP_PREF,
+  appearanceSummary,
+  clisSummary,
+  initialSettingsGroup,
+  narratorSummary,
+  panelsSummary,
+  parseSettingsGroup,
+  scheduledSummary,
+  toggleSettingsGroup,
+  type SettingsGroup,
+} from './settings-groups.js';
 import type { AppSettingsApi } from './useAppSettings.js';
 import type { TerminalThemePreference, TerminalThemeState } from './useTerminalTheme.js';
 import { vaultName } from './vault-ui.js';
+import { readStored, writeStored } from './window-prefs.js';
 
 /** Como se llama cada panel en la lista: el mismo nombre que tiene en la pantalla. */
 const PANEL_NAMES: Readonly<Record<HideablePanel, MessageKey>> = {
@@ -58,6 +76,41 @@ function toggled(list: readonly AgentId[], agent: AgentId, off: boolean): AgentI
 
 function sameSet(a: readonly AgentId[], b: readonly AgentId[]): boolean {
   return a.length === b.length && a.every((id) => b.includes(id));
+}
+
+/**
+ * Un grupo de Ajustes: el encabezado es un boton (Enter y Espacio, y el lector
+ * de pantalla oye si esta abierto) con el titulo y lo elegido, y el cuerpo sale
+ * solo abierto.
+ */
+function SettingsGroupSection({
+  group,
+  title,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  group: SettingsGroup;
+  title: string;
+  summary: string;
+  open: boolean;
+  onToggle: (group: SettingsGroup) => void;
+  children: ReactNode;
+}): JSX.Element {
+  const bodyId = `settings-group-${group}`;
+  return (
+    <section className={`settings-group${open ? ' settings-group-open' : ''}`}>
+      <button type="button" className="settings-group-header" aria-expanded={open} aria-controls={bodyId} onClick={() => onToggle(group)}>
+        <span className="settings-group-chevron" aria-hidden="true">
+          {open ? '▾' : '▸'}
+        </span>
+        <span className="settings-group-title">{title}</span>
+        {summary.length > 0 && <span className="settings-group-summary">{summary}</span>}
+      </button>
+      {open && <div id={bodyId} className="settings-group-body">{children}</div>}
+    </section>
+  );
 }
 
 interface SettingsDialogProps {
@@ -166,6 +219,32 @@ export function SettingsDialog({
           ...status.consoleShells,
         ];
 
+  // El grupo abierto: el de lo que pide atencion, si no el ultimo que se uso (`settings-groups.ts`).
+  const [openGroup, setOpenGroup] = useState<SettingsGroup | null>(() =>
+    initialSettingsGroup(readStored(SETTINGS_GROUP_PREF, 'none', parseSettingsGroup), restartPending ? 'clis' : null),
+  );
+  const toggleGroup = (group: SettingsGroup): void => {
+    const next = toggleSettingsGroup(openGroup, group);
+    setOpenGroup(next);
+    writeStored(SETTINGS_GROUP_PREF, next ?? 'none');
+  };
+
+  // Lo que dice cada encabezado, con lo que se ve elegido ahora (tambien lo que espera al servidor).
+  const hiddenPanels = HIDEABLE_PANELS.filter((panel) => !panels.isVisible(panel)).map((panel) => t(PANEL_NAMES[panel]));
+  const shellSummary =
+    status !== null && status.consoleShells.length > 0 ? (shellChoices.find((choice) => choice.id === shownShell)?.label ?? null) : null;
+  const installedAgents = status === null ? [] : agents.filter((agent) => agent.available || status.disabledAtStart.includes(agent.id));
+  const launchChoices = [
+    ...launchModelAgents.flatMap((agent) => {
+      const alias = shownModel(agent.id);
+      return alias.length === 0 ? [] : [modelAliasLabel(alias, agent.capabilities.models)];
+    }),
+    ...launchEffortAgents.flatMap((agent) => {
+      const level = shownEffort(agent.id);
+      return level.length === 0 ? [] : [effortLevelLabel(level)];
+    }),
+  ];
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -182,90 +261,126 @@ export function SettingsDialog({
         </header>
 
         <div className="modal-body settings-body">
-          <h3 className="modal-section">{t('settings.section.appearance')}</h3>
-          <div className="settings-row">
-            <span className="settings-label">{t('settings.language')}</span>
-            <LocaleMenu />
-          </div>
-          <div className="settings-row settings-row-top">
-            <span className="settings-label">{t('settings.terminalTheme')}</span>
-            <div className="settings-choices" role="radiogroup" aria-label={t('settings.terminalTheme')}>
-              {(['dark', 'follow'] as const).map((preference) => (
-                <label key={preference} className="settings-choice">
+          {/* Lo que pide atencion, arriba y fuera de los grupos: se ve con todos plegados. */}
+          {status === null && <p className="modal-hint">{t('settings.oldServer')}</p>}
+          {status !== null && remoteClient && <p className="modal-hint">{t('settings.hostOnly')}</p>}
+          {restartPending && <p className="settings-restart">{t('settings.cli.restart')}</p>}
+          {appSettings.problem !== null && (
+            <p className="settings-problem" role="alert">
+              {appSettings.problem}
+              <button className="link-button" onClick={appSettings.dismissProblem}>
+                {t('common.close')}
+              </button>
+            </p>
+          )}
+
+          <SettingsGroupSection
+            group="appearance"
+            title={t('settings.section.appearance')}
+            summary={appearanceSummary(terminalTheme.preference)}
+            open={openGroup === 'appearance'}
+            onToggle={toggleGroup}
+          >
+            <div className="settings-row">
+              <span className="settings-label">{t('settings.language')}</span>
+              <LocaleMenu />
+            </div>
+            <div className="settings-row settings-row-top">
+              <span className="settings-label">{t('settings.terminalTheme')}</span>
+              <div className="settings-choices" role="radiogroup" aria-label={t('settings.terminalTheme')}>
+                {(['dark', 'follow'] as const).map((preference) => (
+                  <label key={preference} className="settings-choice">
+                    <input
+                      type="radio"
+                      name="terminal-theme"
+                      checked={terminalTheme.preference === preference}
+                      onChange={() => terminalTheme.setPreference(preference)}
+                    />
+                    {t(TERMINAL_THEME_NAMES[preference])}
+                  </label>
+                ))}
+                <p className="modal-hint">{t('settings.terminalTheme.hint')}</p>
+              </div>
+            </div>
+          </SettingsGroupSection>
+
+          <SettingsGroupSection
+            group="panels"
+            title={t('settings.section.panelsConsole')}
+            summary={panelsSummary(hiddenPanels, shellSummary)}
+            open={openGroup === 'panels'}
+            onToggle={toggleGroup}
+          >
+            <h4 className="settings-subsection">{t('settings.section.panels')}</h4>
+            <div className="settings-panels">
+              {HIDEABLE_PANELS.map((panel) => (
+                <label key={panel} className="settings-choice">
                   <input
-                    type="radio"
-                    name="terminal-theme"
-                    checked={terminalTheme.preference === preference}
-                    onChange={() => terminalTheme.setPreference(preference)}
+                    type="checkbox"
+                    checked={panels.isVisible(panel)}
+                    onChange={(event) => togglePanel(panel, event.target.checked)}
                   />
-                  {t(TERMINAL_THEME_NAMES[preference])}
+                  {t(PANEL_NAMES[panel])}
                 </label>
               ))}
-              <p className="modal-hint">{t('settings.terminalTheme.hint')}</p>
             </div>
-          </div>
+            {confirmingConsole && (
+              <div className="settings-confirm" role="alert">
+                <span>{t('settings.panels.consoleConfirm', { count: consoleCount })}</span>
+                <button
+                  className="link-button"
+                  onClick={() => {
+                    setConfirmingConsole(false);
+                    onHideConsole();
+                  }}
+                >
+                  {t('settings.panels.consoleConfirmYes')}
+                </button>
+                <button className="link-button" onClick={() => setConfirmingConsole(false)}>
+                  {t('common.cancel')}
+                </button>
+              </div>
+            )}
+            <p className="modal-hint">{t('settings.panels.cliAlways')}</p>
 
-          <h3 className="modal-section">{t('settings.section.panels')}</h3>
-          <div className="settings-panels">
-            {HIDEABLE_PANELS.map((panel) => (
-              <label key={panel} className="settings-choice">
-                <input
-                  type="checkbox"
-                  checked={panels.isVisible(panel)}
-                  onChange={(event) => togglePanel(panel, event.target.checked)}
-                />
-                {t(PANEL_NAMES[panel])}
-              </label>
-            ))}
-          </div>
-          {confirmingConsole && (
-            <div className="settings-confirm" role="alert">
-              <span>{t('settings.panels.consoleConfirm', { count: consoleCount })}</span>
-              <button
-                className="link-button"
-                onClick={() => {
-                  setConfirmingConsole(false);
-                  onHideConsole();
-                }}
-              >
-                {t('settings.panels.consoleConfirmYes')}
-              </button>
-              <button className="link-button" onClick={() => setConfirmingConsole(false)}>
-                {t('common.cancel')}
-              </button>
-            </div>
-          )}
-          <p className="modal-hint">{t('settings.panels.cliAlways')}</p>
+            {/* La consola es del servidor: con uno anterior no se elige (el aviso va arriba). */}
+            {status !== null && (
+              <>
+                <h4 className="settings-subsection">{t('settings.section.console')}</h4>
+                {status.consoleShells.length === 0 ? (
+                  <p className="modal-hint">{t('console.noShell')}</p>
+                ) : (
+                  <div className="settings-choices" role="radiogroup" aria-label={t('settings.section.console')}>
+                    {shellChoices.map((choice) => (
+                      <label key={choice.id} className="settings-choice">
+                        <input
+                          type="radio"
+                          name="console-shell"
+                          checked={shownShell === choice.id}
+                          disabled={!serverEditable}
+                          onChange={() => {
+                            setPendingShell(choice.id);
+                            appSettings.setConsoleShell(choice.id);
+                          }}
+                        />
+                        {choice.label}
+                      </label>
+                    ))}
+                    <p className="modal-hint">{t('settings.console.hint')}</p>
+                  </div>
+                )}
+              </>
+            )}
+          </SettingsGroupSection>
 
-          {status === null ? (
-            <p className="modal-hint">{t('settings.oldServer')}</p>
-          ) : (
-            <>
-              <h3 className="modal-section">{t('settings.section.console')}</h3>
-              {status.consoleShells.length === 0 ? (
-                <p className="modal-hint">{t('console.noShell')}</p>
-              ) : (
-                <div className="settings-choices" role="radiogroup" aria-label={t('settings.section.console')}>
-                  {shellChoices.map((choice) => (
-                    <label key={choice.id} className="settings-choice">
-                      <input
-                        type="radio"
-                        name="console-shell"
-                        checked={shownShell === choice.id}
-                        disabled={!serverEditable}
-                        onChange={() => {
-                          setPendingShell(choice.id);
-                          appSettings.setConsoleShell(choice.id);
-                        }}
-                      />
-                      {choice.label}
-                    </label>
-                  ))}
-                  <p className="modal-hint">{t('settings.console.hint')}</p>
-                </div>
-              )}
-
-              <h3 className="modal-section">{t('settings.section.clis')}</h3>
+          {status !== null && (
+            <SettingsGroupSection
+              group="clis"
+              title={t('settings.section.clis')}
+              summary={clisSummary(installedAgents.filter((agent) => !shownDisabled.includes(agent.id)).length, installedAgents.length, launchChoices)}
+              open={openGroup === 'clis'}
+              onToggle={toggleGroup}
+            >
               <ul className="settings-clis">
                 {agents.map((agent) => {
                   const off = shownDisabled.includes(agent.id);
@@ -307,7 +422,6 @@ export function SettingsDialog({
                 })}
               </ul>
               <p className="modal-hint">{t('settings.cli.hint')}</p>
-              {restartPending && <p className="settings-restart">{t('settings.cli.restart')}</p>}
 
               {/*
                 Hito 61 (§4.8.3): con que modelo empieza la app las conversaciones
@@ -373,14 +487,23 @@ export function SettingsDialog({
                 </div>
               ))}
               {launchEffortAgents.length > 0 && <p className="modal-hint">{t('settings.launchEffort.hint')}</p>}
+            </SettingsGroupSection>
+          )}
 
-              {/*
-                Hito 51 (§6.39): viene apagado, porque no es un uso comun. Apagarlo
-                no borra lo programado: queda en pausa, y vuelve a correr al encenderlo.
-                Con la casilla encendida se nombra cada CLI instalada a la que le
-                falta su status line para tener el reloj (27-10-2026).
-              */}
-              <h3 className="modal-section">{t('settings.section.scheduled')}</h3>
+          {/*
+            Hito 51 (§6.39): viene apagado, porque no es un uso comun. Apagarlo
+            no borra lo programado: queda en pausa, y vuelve a correr al encenderlo.
+            Con la casilla encendida se nombra cada CLI instalada a la que le
+            falta su status line para tener el reloj (27-10-2026).
+          */}
+          {status !== null && (
+            <SettingsGroupSection
+              group="scheduled"
+              title={t('settings.section.scheduled')}
+              summary={scheduledSummary(shownScheduled)}
+              open={openGroup === 'scheduled'}
+              onToggle={toggleGroup}
+            >
               <label className="settings-choice">
                 <input
                   type="checkbox"
@@ -403,24 +526,26 @@ export function SettingsDialog({
                     </button>
                   </p>
                 ))}
-              {remoteClient && <p className="modal-hint">{t('settings.hostOnly')}</p>}
-              {appSettings.problem !== null && (
-                <p className="settings-problem" role="alert">
-                  {appSettings.problem}
-                  <button className="link-button" onClick={appSettings.dismissProblem}>
-                    {t('common.close')}
-                  </button>
-                </p>
-              )}
-            </>
+            </SettingsGroupSection>
           )}
 
           {/* Hito 57: la voz del narrador va con este navegador, como el tema; tambien en una ventana remota. */}
-          {narrator !== undefined && <NarratorSettings narrator={narrator} />}
+          {narrator !== undefined && narrator.available && (
+            <SettingsGroupSection
+              group="narrator"
+              title={t('settings.section.narrator')}
+              summary={narratorSummary(narratorVoiceLabel(narrator), narrator.rate)}
+              open={openGroup === 'narrator'}
+              onToggle={toggleGroup}
+            >
+              <NarratorSettings narrator={narrator} />
+            </SettingsGroupSection>
+          )}
 
           {(onOpenVault !== null || onOpenRemote !== null) && (
             <>
-              <h3 className="modal-section">{t('settings.section.more')}</h3>
+              {/* "Mas" no se pliega: son dos botones, y plegados no ahorran nada. */}
+              <h3 className="modal-section settings-more-title">{t('settings.section.more')}</h3>
               {/*
                 Con el formato de botones del resto de la app —el de "Abrir con la
                 app del sistema"—, no como enlaces (pedido del usuario el

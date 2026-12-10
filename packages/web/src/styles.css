@@ -5224,6 +5224,86 @@ kbd {
   width: min(600px, calc(100vw - 32px));
 }
 
+/*
+  Los grupos de Ajustes (10-12-2026, §6.32): uno abierto a la vez. El
+  encabezado es un boton del ancho de la ventana, con el titulo arriba, como
+  los de seccion, y lo elegido abajo, en una linea: asi el resumen tiene todo
+  el ancho tambien en el telefono.
+*/
+.settings-group + .settings-group {
+  border-top: 1px solid var(--border);
+}
+
+.settings-group-header {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 4px;
+  width: 100%;
+  padding: 8px 4px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-group-header:hover {
+  background: var(--hover);
+}
+
+.settings-group-chevron {
+  grid-row: 1 / span 2;
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.settings-group-title {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-dim);
+}
+
+.settings-group-open .settings-group-title {
+  color: var(--text);
+}
+
+.settings-group-summary {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-group-body {
+  padding: 2px 4px 10px 22px;
+}
+
+/* Dentro de "Paneles y consola", el nombre de cada parte. */
+.settings-subsection {
+  margin: 10px 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.settings-subsection:first-child {
+  margin-top: 2px;
+}
+
+/* "Mas" no se pliega: va despues de los grupos, con la misma linea que los separa. */
+.settings-more-title {
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
 .settings-row {
   display: flex;
   align-items: center;

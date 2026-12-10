@@ -215,18 +215,27 @@ export function NarratorVoiceDialog({ narrator }: { narrator: NarratorState }): 
   );
 }
 
-/** La sección de Ajustes: la voz, la velocidad y una prueba. */
+/** Lo que dice la opcion automatica del combo de la voz. */
+function automaticVoiceLabel(narrator: NarratorState): string {
+  return narrator.savedVoice === null && narrator.choice.kind === 'voice'
+    ? t('settings.narrator.voiceAuto', { voice: narrator.choice.voice.name })
+    : t('settings.narrator.voiceAutoNone', { language: narratorLanguageName() });
+}
+
+/** Lo que muestra el combo de la voz ahora: el resumen del grupo en Ajustes (10-12-2026). */
+export function narratorVoiceLabel(narrator: NarratorState): string {
+  const saved = narrator.savedVoice === null ? undefined : narrator.voices.find((voice) => voice.voiceURI === narrator.savedVoice);
+  return saved?.name ?? automaticVoiceLabel(narrator);
+}
+
+/** Lo de adentro del grupo Narrador de Ajustes: la voz, la velocidad y una prueba. El titulo lo pone el grupo. */
 export function NarratorSettings({ narrator }: { narrator: NarratorState }): JSX.Element | null {
   if (!narrator.available) return null;
   const language = narratorLanguageName();
-  const automatic =
-    narrator.savedVoice === null && narrator.choice.kind === 'voice'
-      ? t('settings.narrator.voiceAuto', { voice: narrator.choice.voice.name })
-      : t('settings.narrator.voiceAutoNone', { language });
+  const automatic = automaticVoiceLabel(narrator);
   const savedMissing = narrator.savedVoice !== null && !narrator.voices.some((voice) => voice.voiceURI === narrator.savedVoice);
   return (
     <>
-      <h3 className="modal-section">{t('settings.section.narrator')}</h3>
       <div className="settings-row">
         <span className="settings-label">{t('settings.narrator.voice')}</span>
         <select
