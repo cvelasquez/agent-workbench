@@ -1540,6 +1540,52 @@ const event = (eventId, role, text, at, parts = [{ kind: 'text', text, truncated
       (view.match(/showEffort=\{effortShown\.has\((?:block\.)?card\.event\.eventId\)\}/g) ?? []).length === 2);
 }
 
+// --- 15. La lupa busca lo que se dijo, no las herramientas (10-12-2026) --------------
+// Buscar "npm" saltaba por cada Bash y cada salida, y abria cada herramienta. Ahora
+// busca lo mismo que "Buscar en todo" (§6.19, D22): los mensajes, las preguntas y
+// los avisos. Copiar una tarjeta sigue llevando sus herramientas.
+{
+  const { readFileSync } = await import('node:fs');
+  const { searchableText, matchesThreadSearch } = await import('../../web/src/thread-search.ts');
+  const { noticeText } = await import('../../web/src/conversation-notice.ts');
+  const text = (value) => ({ kind: 'text', text: value, truncated: false });
+  const call = (name, input) => ({ kind: 'tool-call', toolUseId: `t-${name}`, name, input, truncated: false });
+  const result = (value) => ({ kind: 'tool-result', toolUseId: 't-Bash', text: value, isError: false, truncated: false, imageCount: 0 });
+  const question = (label) => ({
+    kind: 'question',
+    toolUseId: 'q-1',
+    questions: [{ question: '¿Qué formato?', header: 'Formato', multiSelect: false, options: [{ label, description: '' }] }],
+  });
+  const error = { kind: 'notice', notice: 'error', detail: 'overloaded_error: Overloaded' };
+
+  check('15.1 una tarjeta de solo herramientas no coincide aunque su comando y su salida lo digan',
+    !matchesThreadSearch([call('Bash', '{"command":"npm test"}'), result('npm ERR! missing script')], 'npm') &&
+      !matchesThreadSearch([call('Edit', '{"file_path":"src/app.ts"}')], 'app.ts'));
+  check('15.2 con texto y herramientas, coincide solo por el texto',
+    !matchesThreadSearch([text('Corro las pruebas'), call('Bash', 'npm test')], 'npm') &&
+      matchesThreadSearch([text('Corro las pruebas'), call('Bash', 'npm test')], 'pruebas'));
+  check('15.3 la pregunta y sus opciones si', matchesThreadSearch([question('Exportar a CSV')], 'csv') &&
+    matchesThreadSearch([question('Exportar a CSV')], 'formato'));
+  check('15.4 los avisos si, con el texto que dibuja el hilo',
+    matchesThreadSearch([error], 'overloaded') && searchableText([error]) === noticeText(error));
+  check('15.5 el razonamiento y las imagenes no aportan texto',
+    searchableText([{ kind: 'thinking' }, { kind: 'image', index: 0, mediaType: 'image/png', source: { kind: 'file' } }]) === '');
+  check('15.6 sin distinguir mayusculas, y una busqueda vacia no coincide',
+    matchesThreadSearch([text('Hola Mundo')], 'MUNDO') && !matchesThreadSearch([text('Hola Mundo')], ''));
+
+  const view = readFileSync(new URL('../../web/src/ConversationView.tsx', import.meta.url), 'utf8');
+  const matchesMemo = view.slice(view.indexOf('const matches = useMemo('), view.indexOf('const matches = useMemo(') + 400);
+  check('15.7 la vista busca con esto, y copiar sigue llevando las herramientas',
+    /\.filter\(\(card\) => matchesThreadSearch\(card\.parts, needle\)\)/.test(matchesMemo) &&
+      !matchesMemo.includes('cardText(') &&
+      /const text = cardText\(card, results\);/.test(view));
+  check('15.8 una herramienta no se abre ni se resalta por la busqueda',
+    !view.includes('matchesSearch') &&
+      !/highlight\(part\.input, needle\)/.test(view) &&
+      !/highlight\(result\.text, needle\)/.test(view) &&
+      !/<ToolGroup[^>]*open=/.test(view));
+}
+
 await rm(root, { recursive: true, force: true });
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);

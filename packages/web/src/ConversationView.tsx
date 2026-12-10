@@ -95,6 +95,7 @@ import type { ThreadToolsState } from './useThreadTools.js';
 import { nextCompactSearch, threadBarLayout } from './thread-tools.js';
 import { useThreadBarFit } from './useThreadBarFit.js';
 import { effortShownIds } from './turn-effort.js';
+import { matchesThreadSearch } from './thread-search.js';
 import { ContinueButton, ContinueIcon } from './ContinueButton.js';
 import { MoveBranchIcon } from './BranchIcon.js';
 import { pastedLineCount, splitPastedBlocks } from './composer-paste.js';
@@ -778,19 +779,18 @@ export function ConversationView({
 
   // Sin el cuadro a la vista no se marca nada, aunque quede algo escrito.
   const needle = bar.searchField ? query.trim() : '';
+  // Lo que se dijo, no las herramientas (`thread-search.ts`): lo mismo que "Buscar en todo".
   const matches = useMemo(() => {
     if (needle.length === 0) return [];
-    const lower = needle.toLowerCase();
     return cards
-      .filter((card) => cardText(card, results).toLowerCase().includes(lower))
+      .filter((card) => matchesThreadSearch(card.parts, needle))
       .map((card) => card.event.eventId);
-  }, [cards, results, needle, locale]);
+  }, [cards, needle, locale]);
 
   useEffect(() => {
     setMatchIndex(0);
   }, [needle]);
 
-  const matched = useMemo(() => new Set(matches), [matches]);
   const activeMatchId = matches[matchIndex] ?? null;
   useEffect(() => {
     if (activeMatchId === null) return;
@@ -1454,12 +1454,10 @@ export function ConversationView({
               );
             }
 
-            // Una tanda se abre sola si adentro esta lo que se busca: encontrar
-            // algo escondido no sirve de nada.
-            const hit = block.cards.some((card) => matched.has(card.event.eventId));
-
+            // Una tanda es de herramientas solas: la busqueda no mira adentro
+            // (`thread-search.ts`), asi que nunca se abre por ella.
             return (
-              <ToolGroup key={block.id} summary={block.summary} at={block.at} open={hit}>
+              <ToolGroup key={block.id} summary={block.summary} at={block.at}>
                 {block.cards.map((card) => (
                   <MessageBlock
                     key={card.event.eventId}
@@ -2129,17 +2127,15 @@ function ScheduledPrompts({
 function ToolGroup({
   summary,
   at,
-  open,
   children,
 }: {
   summary: string;
   at: number;
-  open: boolean;
   children: React.ReactNode;
 }): JSX.Element {
   const time = at > 0 ? formatTime(at) : '';
   return (
-    <details className="tool-group" open={open}>
+    <details className="tool-group">
       <summary className="tool-group-summary">
         <span className="tool-group-chevron" aria-hidden="true">
           ▸
@@ -2267,14 +2263,9 @@ function PartView({
       );
 
     case 'tool-call': {
-      const matchesSearch =
-        needle.length > 0 &&
-        `${part.name} ${part.input} ${result?.text ?? ''}`
-          .toLowerCase()
-          .includes(needle.toLowerCase());
-
+      // La lupa no mira las herramientas (`thread-search.ts`): ni se abren ni se resaltan.
       return (
-        <details className="tool" open={matchesSearch}>
+        <details className="tool">
           <summary className="tool-summary">
             <span className="tool-name">{part.name}</span>
             {result !== null && result.isError && <span className="tool-error">{t('thread.tool.error')}</span>}
@@ -2286,7 +2277,7 @@ function PartView({
           <div className="tool-block">
             <span className="tool-label">{t('thread.tool.input')}</span>
             <pre className="tool-pre">
-              {highlight(part.input, needle)}
+              {part.input}
               {part.truncated && <span className="part-truncated"> {t('thread.truncated')}</span>}
             </pre>
           </div>
@@ -2296,7 +2287,7 @@ function PartView({
               <span className="tool-label">{t('thread.tool.result')}</span>
               <pre className={`tool-pre${result.isError ? ' tool-pre-error' : ''}`}>
                 {result.text.length > 0
-                  ? highlight(result.text, needle)
+                  ? result.text
                   : result.imageCount > 0
                     ? t('thread.tool.imagesNotSent', { count: result.imageCount })
                     : t('thread.tool.noOutput')}
