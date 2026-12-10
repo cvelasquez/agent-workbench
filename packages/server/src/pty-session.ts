@@ -9,12 +9,14 @@
  * El entorno tambien lo decide quien la construye, y llega ya armado: el de una
  * pestana y el de la consola salen de todos los adaptadores encadenados
  * (`AgentRegistry.composedEnvironment`, que aplica el `environment()` de cada
- * uno). Aca no se le agrega ni se le quita
- * nada. REGLA DURA que se cumple alla: el entorno se hereda del proceso padre y
- * **nunca gana variables**, mucho menos de autenticacion.
+ * uno). Aca solo se le declara que terminal es (`TERM`, `terminal-type.ts`), la
+ * excepcion escrita en §2.1. REGLA DURA que se cumple alla: el entorno se hereda
+ * del proceso padre y **nunca gana variables** de un adaptador, mucho menos de
+ * autenticacion.
  */
 
 import { spawn, type IPty } from 'node-pty';
+import { TERMINAL_TYPE, withTerminalType } from './terminal-type.js';
 
 /** Cuanto esperamos a que el proceso ceda ante SIGTERM antes de matarlo. */
 const GRACEFUL_KILL_TIMEOUT_MS = 3_000;
@@ -36,8 +38,9 @@ export interface PtySessionOptions {
   /** Directorio de trabajo del proceso. */
   cwd: string;
   /**
-   * Entorno completo del proceso, ya filtrado. Se usa tal cual: node-pty no
-   * hereda nada por su cuenta cuando se le pasa uno.
+   * Entorno completo del proceso, ya filtrado. Se usa tal cual, con `TERM`
+   * declarado (`terminal-type.ts`): node-pty no hereda nada por su cuenta cuando
+   * se le pasa uno.
    */
   env: Record<string, string>;
   cols: number;
@@ -66,13 +69,15 @@ export class PtySession {
       options.launch.file,
       [...options.launch.args],
       {
-        // `name` declara las capacidades del terminal (TERM). Es lo que hace que
-        // la CLI renderice color y no una configuracion de autenticacion.
-        name: 'xterm-256color',
+        // `name` y `TERM` declaran que terminal es. En macOS y Linux node-pty pone
+        // `TERM` a partir de `name`; en Windows no, y sin el Claude Code dibuja su
+        // caja con `>` y no con `❯` (09-12-2026). No es una configuracion de
+        // autenticacion.
+        name: TERMINAL_TYPE,
         cols: options.cols,
         rows: options.rows,
         cwd: options.cwd,
-        env: options.env,
+        env: withTerminalType(options.env),
         // En Windows node-pty usa ConPTY por defecto desde Windows 10.
         useConpty: process.platform === 'win32' ? true : undefined,
       },

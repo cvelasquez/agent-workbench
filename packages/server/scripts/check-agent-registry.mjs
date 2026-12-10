@@ -17,7 +17,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setLocale } from '../../web/src/i18n/index.ts';
@@ -841,6 +841,28 @@ await adapter.locate();
     consoleEnv.PATH === 'p', JSON.stringify(consoleEnv));
   check('con las CLIs de la app registradas, el entorno compuesto es el de claude-code: las demas no quitan nada',
     sameShape(consoleEnv, withMarker.env), JSON.stringify(consoleEnv));
+
+  /*
+    09-12-2026 (§2.1): la pty declara que terminal es, `TERM=xterm-256color`, la
+    unica variable que gana lo que se lanza en una pty. node-pty lo hace en macOS
+    y Linux a partir de `name`; en Windows no, y con la app abierta fuera de
+    Windows Terminal Claude Code dibujaba su caja con `>`: ningun lector la veia.
+  */
+  const { TERMINAL_TYPE, withTerminalType } = await import('../src/terminal-type.ts');
+  const typed = withTerminalType(consoleEnv);
+  check('T1 la pty declara TERM=xterm-256color aunque el servidor no lo tenga',
+    !('TERM' in base) && typed.TERM === 'xterm-256color' && TERMINAL_TYPE === 'xterm-256color', JSON.stringify(typed));
+  check('T2 y no gana ninguna otra variable, ni cambia las que hay',
+    sameShape(Object.keys(typed).filter((key) => key !== 'TERM'), Object.keys(consoleEnv)) &&
+    Object.entries(consoleEnv).every(([key, value]) => typed[key] === value), JSON.stringify(typed));
+  check('T3 un TERM heredado se reemplaza, como hace node-pty en macOS y Linux',
+    withTerminalType({ PATH: 'p', TERM: 'cygwin' }).TERM === 'xterm-256color');
+  check('T4 el entorno que recibe no se toca', !('TERM' in consoleEnv), JSON.stringify(consoleEnv));
+  // Este chequeo no carga node-pty: que la pty lance con ese entorno y ese nombre se mira en el fuente.
+  const ptySource = await readFile(path.join(import.meta.dirname, '..', 'src', 'pty-session.ts'), 'utf8');
+  check('T5 pty-session lanza con withTerminalType y con TERMINAL_TYPE de nombre',
+    /\benv:\s*withTerminalType\(options\.env\)/.test(ptySource) && /\bname:\s*TERMINAL_TYPE\b/.test(ptySource) &&
+    !/\benv:\s*options\.env\b/.test(ptySource));
 
   // Hito 29 (D18, §11.4): como nombra cada CLI el transcript de una continuacion.
   const registered = Object.fromEntries(AGENT_IDS.map((id) => [id, appRegistry.adapter(id).input.transcriptReference]));
