@@ -875,6 +875,8 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
   /** Una pestana de mentira: la fila corre el trabajo en el acto y anota cada pieza. */
   function fake({ input, adapter = null, blind = false, openTool = false, waitingFor = null, activity = 'idle', sessionId = 's1', screen = null, launchedAt = NOW - 60_000, drop = false, stopAfter = null } = {}) {
     const log = [];
+    // Lo que se anoto para la burbuja, entero: las rutas de sus imagenes no viajan en `log`.
+    const noted = [];
     const deps = {
       adapterOf: () => adapter,
       inputOf: () => input,
@@ -889,8 +891,14 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
         hasOpenToolCall: () => openTool,
         checkOpenToolCall: async () => openTool,
         checkWaitingFor: async () => waitingFor,
-        noteQueued: (_t, queued) => log.push(['noteQueued', queued.text, queued.images]),
-        noteSent: (_t, sent) => log.push(['noteSent', sent.text, sent.images]),
+        noteQueued: (_t, queued) => {
+          log.push(['noteQueued', queued.text, queued.images]);
+          noted.push(queued);
+        },
+        noteSent: (_t, sent) => {
+          log.push(['noteSent', sent.text, sent.images]);
+          noted.push(sent);
+        },
       },
       queuedSubmits: { note: (_t, noted) => log.push(['queuedSubmit', noted]) },
       enqueue: async (_t, job, options) => {
@@ -914,7 +922,7 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
       },
       now: () => NOW,
     };
-    return { deps, log };
+    return { deps, log, noted };
   }
   const caps = (over = {}) => ({ permissionCycle: null, waitingBlocksSubmit: false, ...over });
   const send = async (world, textToSend, imagePaths = [], extra = {}) => {
@@ -1047,6 +1055,8 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
     const queued = world.log.find((entry) => entry[0] === 'noteQueued');
     check('S52 con la CLI trabajando y la cola de la app: se anota en cola con su texto y sus imagenes', same(queued, ['noteQueued', 'mensaje en cola', 1]), JSON.stringify(queued));
     check('S52 y lo que la CLI devolveria al interrumpir', world.log.some((entry) => entry[0] === 'queuedSubmit'));
+    check('S52 la cola anota donde quedaron sus imagenes, para la burbuja (10-12-2026)',
+      same(world.noted.map((each) => each.imagePaths), [['C:\\tmp\\uno.png']]), JSON.stringify(world.noted));
     check('S52 el acuse sale antes de las anotaciones',
       world.log.findIndex((entry) => entry[0] === 'onWritten') < world.log.findIndex((entry) => entry[0] === 'noteQueued'));
     const slash = fake({ input: inputs.pi, adapter, activity: 'busy' });
@@ -1061,6 +1071,8 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
     await send(idle, 'corrige el titulo', ['C:\\tmp\\uno.png']);
     check('S53 con la CLI libre: "enviado", con su texto y sus imagenes, y nada en cola',
       same(notes(idle), [['noteSent', 'corrige el titulo', 1]]), JSON.stringify(notes(idle)));
+    check('S53 "enviado" anota donde quedaron sus imagenes, para la burbuja (10-12-2026)',
+      same(idle.noted.map((each) => each.imagePaths), [['C:\\tmp\\uno.png']]), JSON.stringify(idle.noted));
     check('S53 y despues del acuse del cuadro',
       idle.log.findIndex((entry) => entry[0] === 'onWritten') < idle.log.findIndex((entry) => entry[0] === 'noteSent'));
     const busy = fake({ input: inputs.claude, adapter: claude, activity: 'busy' });

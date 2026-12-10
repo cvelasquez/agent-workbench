@@ -42,6 +42,8 @@ interface Entry {
   /** El texto del cuadro, sin las referencias a sus adjuntos: lo que se muestra y con lo que se reconoce. */
   text: string;
   images: number;
+  /** Donde dejo `PasteStore` sus imagenes: no viajan; la burbuja pide los bytes por el id (§6.35). */
+  imagePaths: readonly string[];
   at: number;
   forced: boolean;
 }
@@ -78,12 +80,24 @@ export class AppPromptQueue {
   private seq = 0;
 
   /** La app termino de escribir un mensaje con el agente trabajando. */
-  note(terminalId: TerminalId, input: { text: string; images: number; at: number }): void {
+  note(terminalId: TerminalId, input: { text: string; images: number; imagePaths?: readonly string[]; at: number }): void {
     if (input.text.trim().length === 0 && input.images === 0) return;
     this.seq += 1;
     const entries = this.byTerminal.get(terminalId) ?? [];
-    entries.push({ id: `app-${this.seq}`, text: input.text, images: input.images, at: input.at, forced: false });
+    entries.push({
+      id: `app-${this.seq}`,
+      text: input.text,
+      images: input.images,
+      imagePaths: input.imagePaths ?? [],
+      at: input.at,
+      forced: false,
+    });
     this.byTerminal.set(terminalId, entries.slice(-MAX_QUEUED_PROMPTS));
+  }
+
+  /** Las rutas de las imagenes de una que sigue en cola, por su id; null si ya no esta. */
+  imagePathsOf(terminalId: TerminalId, id: string): readonly string[] | null {
+    return this.byTerminal.get(terminalId)?.find((entry) => entry.id === id)?.imagePaths ?? null;
   }
 
   /**

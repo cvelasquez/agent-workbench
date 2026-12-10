@@ -53,6 +53,7 @@ import type {
 import type { AgentRegistry } from './agents/registry.js';
 import { AppPromptQueue } from './app-prompt-queue.js';
 import { debugLog } from './debug.js';
+import { readPastedImageFile } from './pasted-image.js';
 import { SentPrompts } from './sent-prompts.js';
 import { LiveQuestionWatch, type LiveQuestionCheck } from './live-question.js';
 import { rewindTargetFrom, type RewindTarget } from './rewind-target.js';
@@ -864,7 +865,7 @@ export class ConversationHub extends EventEmitter {
    * escrita (`source: 'app'`), con el agente trabajando: queda en cola hasta
    * que aparezca en el hilo.
    */
-  noteQueued(terminalId: TerminalId, input: { text: string; images: number; at: number }): void {
+  noteQueued(terminalId: TerminalId, input: { text: string; images: number; imagePaths?: readonly string[]; at: number }): void {
     this.appQueue.note(terminalId, input);
     this.refreshQueue(terminalId);
   }
@@ -895,7 +896,7 @@ export class ConversationHub extends EventEmitter {
    * (§6.35.2): la burbuja "enviado" sale ya y queda hasta que el agente
    * empiece. Si a los `SENT_UNTAKEN_MS` la CLI sigue libre, no lo tomo, y se va.
    */
-  noteSent(terminalId: TerminalId, input: { text: string; images: number; at: number }): void {
+  noteSent(terminalId: TerminalId, input: { text: string; images: number; imagePaths?: readonly string[]; at: number }): void {
     this.sentPrompts.note(terminalId, input);
     this.refreshQueue(terminalId);
     const previous = this.sentTimers.get(terminalId);
@@ -1266,6 +1267,35 @@ export class ConversationHub extends EventEmitter {
     const entry = this.entries.get(terminalId);
     if (entry === undefined) return null;
     return entry.follower.readImage(eventId, index, source);
+  }
+
+  /**
+   * Una imagen de un mensaje que espera en la burbuja "en cola" o "enviado"
+   * (§6.35, §6.35.2; 10-12-2026). La pagina la pide por el id del mensaje y su
+   * posicion, y la ruta no viaja nunca: sale de lo que el servidor anoto al
+   * mandarlo o de la cola que escribe la CLI, y se lee con el guardia de lo
+   * pegado (`pasted-image.ts`). Uno que ya es un evento del hilo sin rutas
+   * anotadas (la cola de OpenCode) da la de ese evento. null si el mensaje ya
+   * no esta en la burbuja, si la posicion no es de una de sus imagenes, o si
+   * la imagen no se puede leer.
+   */
+  async readQueuedImage(terminalId: TerminalId, promptId: string, index: number): Promise<LoadedImage | null> {
+    const prompt = this.computeShownQueue(terminalId).find((each) => each.id === promptId);
+    if (prompt === undefined || !Number.isInteger(index) || index < 0 || index >= prompt.images) return null;
+    const entry = this.entries.get(terminalId);
+    const paths =
+      this.sentPrompts.imagePathsOf(terminalId, promptId) ??
+      this.appQueue.imagePathsOf(terminalId, promptId) ??
+      entry?.follower.queuedImagePaths?.(promptId) ??
+      null;
+    const target = paths?.[index];
+    if (target !== undefined) return readPastedImageFile(target);
+    if (prompt.eventId === undefined || entry === undefined) return null;
+    const event = entry.follower.getTail(QUEUE_SETTLE_LOOKBACK).events.find((each) => each.eventId === prompt.eventId);
+    const image = event?.parts.filter((part) => part.kind === 'image')[index];
+    return image === undefined || image.kind !== 'image'
+      ? null
+      : entry.follower.readImage(prompt.eventId, image.index, image.source);
   }
 
   /**

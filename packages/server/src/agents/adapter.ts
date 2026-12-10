@@ -439,6 +439,14 @@ export interface SessionFollower {
    */
   queuedPrompts?(launchedAt: number): readonly QueuedPrompt[];
   /**
+   * Las rutas de las imagenes de un mensaje de `queuedPrompts`, por su id y en
+   * orden, para la burbuja (§6.35, 10-12-2026). Las lee el hub con el guardia
+   * de lo pegado (`pasted-image.ts`). null si ya no espera. Ausente: la cola
+   * de esta CLI no nombra imagenes por ruta (OpenCode las tiene en el evento,
+   * `QueuedPrompt.eventId`).
+   */
+  queuedImagePaths?(promptId: string): readonly string[] | null;
+  /**
    * Suelta lo que el seguidor dejo abierto con `FollowOptions.keepOpen`. Lo
    * llama el hub al dejar de seguir la sesion. No lanza. Ausente: no deja nada
    * abierto.

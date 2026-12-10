@@ -1255,7 +1255,6 @@
   "thread.queue.forced": "エージェントに送信済み",
   "thread.queue.forcedTitle": "送信を強制しました。CLI がエージェントに渡している最中で、CLI が記録すると会話に表示されます",
   "thread.queue.forcing": "送信中…",
-  "thread.queue.images_other": "+{{count}} 枚の画像",
   "thread.queue.label": "送信待ち",
   "thread.queue.labelTitle": "エージェントの作業中に送信しました。エージェントが読めるようになると CLI が渡します",
   "thread.queue.sent": "送信済み",

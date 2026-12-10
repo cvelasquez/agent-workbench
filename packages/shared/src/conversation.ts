@@ -186,6 +186,20 @@ export const CONVERSATION_IMAGE_SOURCES: readonly ConversationImageSource[] = [
 ];
 
 /**
+ * Donde buscar una imagen que pide la pagina: las tres de un mensaje del hilo,
+ * o `queued`, la de un mensaje que todavia espera en la burbuja "en cola" o
+ * "enviado" (§6.35, §6.35.2; 10-12-2026). Con `queued`, el `eventId` del pedido
+ * es el `id` del `QueuedPrompt`, y el servidor busca la ruta: no viaja nunca.
+ * No es un `source` de `ConversationImagePart`: un mensaje del hilo no la usa.
+ */
+export type ConversationImageRequestSource = ConversationImageSource | 'queued';
+
+export const CONVERSATION_IMAGE_REQUEST_SOURCES: readonly ConversationImageRequestSource[] = [
+  ...CONVERSATION_IMAGE_SOURCES,
+  'queued',
+];
+
+/**
  * Una imagen de un mensaje del usuario.
  *
  * **Sin bytes.** El JSONL las guarda en base64 y pesan cientos de KB; mandarlas
@@ -431,7 +445,10 @@ export interface QueuedPrompt {
   /** El texto, sin envoltorios y recortado a `MAX_QUEUED_PROMPT_CHARS`. */
   text: string;
   truncated: boolean;
-  /** Cuantas imagenes lleva: la burbuja no tiene de donde pedir los bytes. */
+  /**
+   * Cuantas imagenes lleva. Los bytes se piden con `conversation.image` y
+   * `source: 'queued'`, por este `id` y su posicion (10-12-2026).
+   */
   images: number;
   /** Epoch ms de cuando se mando, o 0 si no se sabe. */
   at: number;

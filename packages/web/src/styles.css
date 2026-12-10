@@ -2832,9 +2832,16 @@ kbd {
   border-style: solid;
 }
 
+/* Las miniaturas de un mensaje en cola o enviado (§6.35): las del hilo, un poco mas chicas. */
 .turn-pending-images {
-  font-size: calc(12px * var(--thread-scale, 1));
-  color: var(--text-dim);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.turn-pending-images .conversation-image {
+  max-width: 160px;
+  max-height: 110px;
 }
 
 /*

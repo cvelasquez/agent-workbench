@@ -39,6 +39,8 @@ interface Entry {
   /** El texto del cuadro, sin las referencias a sus adjuntos: lo que se muestra y con lo que se reconoce. */
   text: string;
   images: number;
+  /** Donde dejo `PasteStore` sus imagenes: no viajan; la burbuja pide los bytes por el id (§6.35.2). */
+  imagePaths: readonly string[];
   at: number;
   /** El mensaje del hilo que ya es este, o null si la CLI todavia no lo escribio. */
   eventId: string | null;
@@ -49,12 +51,24 @@ export class SentPrompts {
   private seq = 0;
 
   /** La app termino de escribirle un mensaje a la CLI libre. */
-  note(terminalId: TerminalId, input: { text: string; images: number; at: number }): void {
+  note(terminalId: TerminalId, input: { text: string; images: number; imagePaths?: readonly string[]; at: number }): void {
     if (input.text.trim().length === 0 && input.images === 0) return;
     this.seq += 1;
     const entries = this.byTerminal.get(terminalId) ?? [];
-    entries.push({ id: `sent-${this.seq}`, text: input.text, images: input.images, at: input.at, eventId: null });
+    entries.push({
+      id: `sent-${this.seq}`,
+      text: input.text,
+      images: input.images,
+      imagePaths: input.imagePaths ?? [],
+      at: input.at,
+      eventId: null,
+    });
     this.byTerminal.set(terminalId, entries.slice(-MAX_QUEUED_PROMPTS));
+  }
+
+  /** Las rutas de las imagenes de una que sigue, por su id; null si ya no esta. */
+  imagePathsOf(terminalId: TerminalId, id: string): readonly string[] | null {
+    return this.byTerminal.get(terminalId)?.find((entry) => entry.id === id)?.imagePaths ?? null;
   }
 
   /**

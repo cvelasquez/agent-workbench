@@ -213,6 +213,11 @@ export class ClaudeCodeSessionFollower implements SessionFollower {
     return this.inner.queuedPrompts(launchedAt);
   }
 
+  /** Las rutas de las imagenes de un mensaje en cola, para la burbuja (§6.35). */
+  queuedImagePaths(promptId: string): readonly string[] | null {
+    return this.inner.queuedImagePaths(promptId);
+  }
+
   /** Esconde desde un mensaje que la CLI deshizo sin escribirlo todavia (hito 44, §4.16). */
   withdrawFrom(eventId: string): boolean {
     return this.inner.withdrawFrom(eventId);

@@ -121,6 +121,18 @@ export class PromptQueueTracker {
     return result;
   }
 
+  /**
+   * Las rutas de las imagenes de un mensaje en cola, por su id (`queue-<n>`) y
+   * en orden: las que la CLI copio de lo pegado. La burbuja pide sus bytes
+   * (§6.35, 10-12-2026); quien las lee las pasa por el guardia de rutas. null
+   * si ese mensaje ya no espera o no es del usuario.
+   */
+  imagePathsOf(id: string): string[] | null {
+    const item = this.queue.find((each) => `queue-${each.seq}` === id);
+    if (item === undefined || AGENT_NOTICE.test(item.content)) return null;
+    return takePastedImages(cleanUserText(item.content)).images.map((image) => image.path);
+  }
+
   /** El archivo se reemplazo: lo anotado era de otra lectura. */
   reset(): void {
     this.queue = [];

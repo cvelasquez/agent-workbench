@@ -2851,9 +2851,11 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
         case 'conversation.image':
           void (async () => {
             const { terminalId, eventId, index, source } = message;
-            const image = await conversations
-              .readImage(terminalId, eventId, index, source)
-              .catch(() => null);
+            // `queued`: la de un mensaje en cola o enviado, por su id (§6.35); la ruta la busca el hub.
+            const image = await (source === 'queued'
+              ? conversations.readQueuedImage(terminalId, eventId, index)
+              : conversations.readImage(terminalId, eventId, index, source)
+            ).catch(() => null);
             send(socket, {
               type: 'conversation.imageData',
               terminalId,

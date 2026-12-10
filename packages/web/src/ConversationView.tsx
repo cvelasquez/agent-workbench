@@ -35,7 +35,7 @@ import type {
   AgentInfo,
   AnswerSelection,
   ConversationEvent,
-  ConversationImageSource,
+  ConversationImageRequestSource,
   ConversationPart,
   ConversationQuestionPart,
   ConversationSubagent,
@@ -107,7 +107,8 @@ import { ImageViewer } from './ImageViewer.js';
 import { nextUrl } from './inline-markup.js';
 import { Markdown } from './Markdown.js';
 import { toolCategory, toolRunSummary } from './tool-categories.js';
-import { imageKey, type ConversationFeed } from './useConversation.js';
+import { imageKey } from './queued-images.js';
+import type { ConversationFeed } from './useConversation.js';
 import type { FileLinks } from './useFileLinks.js';
 import { isPromptEvent } from './rewind-ui.js';
 
@@ -1521,6 +1522,8 @@ export function ConversationView({
               onEdit={editQueue}
               editingSent={editingSent}
               onEditSent={editSent}
+              images={images}
+              onRequestImage={requestImage}
             />
           )}
 
@@ -1832,7 +1835,7 @@ interface MessageBlockProps {
   isMatch: boolean;
   copied: boolean;
   images: Record<string, string | null>;
-  onRequestImage: (eventId: string, index: number, source: ConversationImageSource) => void;
+  onRequestImage: (eventId: string, index: number, source: ConversationImageRequestSource) => void;
   onCopy: () => void;
   /** Sin el no hay "volver aqui". */
   onRewind?: (eventId: string) => void;
@@ -1959,6 +1962,8 @@ function QueuedPrompts({
   onEdit,
   editingSent,
   onEditSent,
+  images,
+  onRequestImage,
 }: {
   queue: readonly QueuedPrompt[];
   canForce: boolean;
@@ -1973,6 +1978,9 @@ function QueuedPrompts({
   /** Editar en una burbuja "enviado" (§6.35.2): Detener, que la devuelve al cuadro. */
   editingSent: boolean;
   onEditSent: () => void;
+  /** La cache de imagenes del hilo: las de la burbuja se piden por el id del mensaje (`queued`). */
+  images: Record<string, string | null>;
+  onRequestImage: (eventId: string, index: number, source: ConversationImageRequestSource) => void;
 }): JSX.Element {
   const stateOf = (prompt: QueuedPrompt): { label: string; title: string } =>
     prompt.sent === true
@@ -1985,8 +1993,20 @@ function QueuedPrompts({
       {queue.map((prompt) => (
         <article key={prompt.id} className={`turn turn-user turn-pending${prompt.forced === true ? ' turn-pending-forced' : ''}`}>
           {prompt.text.length > 0 && <OwnText text={prompt.text} truncated={prompt.truncated} needle="" />}
+          {/* Las miniaturas, como en el hilo; los bytes se piden por el id del mensaje (§6.35). */}
           {prompt.images > 0 && (
-            <div className="turn-pending-images">{t('thread.queue.images', { count: prompt.images })}</div>
+            <div className="turn-pending-images">
+              {Array.from({ length: prompt.images }, (_, index) => (
+                <ConversationImage
+                  key={index}
+                  eventId={prompt.id}
+                  index={index}
+                  source="queued"
+                  src={images[imageKey(prompt.id, index, 'queued')]}
+                  onRequest={onRequestImage}
+                />
+              ))}
+            </div>
           )}
           <div className="turn-meta">
             <span className="turn-who">{t('thread.turn.you')}</span>
@@ -2188,7 +2208,7 @@ interface PartViewProps {
   result: ConversationToolResultPart | null;
   needle: string;
   images: Record<string, string | null>;
-  onRequestImage: (eventId: string, index: number, source: ConversationImageSource) => void;
+  onRequestImage: (eventId: string, index: number, source: ConversationImageRequestSource) => void;
   /** Lo elegido para esta pregunta, o null si sigue esperando respuesta. */
   answeredAt: AnswerSelection[] | null;
   /** Motivo por el que la respuesta no llego, si no llego. */
@@ -2686,9 +2706,9 @@ function ConversationImage({
 }: {
   eventId: string;
   index: number;
-  source: ConversationImageSource;
+  source: ConversationImageRequestSource;
   src: string | null | undefined;
-  onRequest: (eventId: string, index: number, source: ConversationImageSource) => void;
+  onRequest: (eventId: string, index: number, source: ConversationImageRequestSource) => void;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
 

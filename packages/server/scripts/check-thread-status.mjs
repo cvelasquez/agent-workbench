@@ -1586,6 +1586,199 @@ const event = (eventId, role, text, at, parts = [{ kind: 'text', text, truncated
       !/<ToolGroup[^>]*open=/.test(view));
 }
 
+// --- 16. Las imagenes de la burbuja "en cola" o "enviado" (10-12-2026) --------------
+// La burbuja decia "+1 imagen" y no la mostraba. Ahora la pagina pide cada una por
+// el id del mensaje y su posicion (`source: 'queued'`): la ruta se queda en el
+// servidor, que la lee con el guardia de lo pegado (§6.35, §6.35.2).
+{
+  const { readFileSync } = await import('node:fs');
+  const { readPastedImageFile } = await import('../src/pasted-image.ts');
+  const { pasteRoot } = await import('../src/paste-paths.ts');
+  const { AppPromptQueue } = await import('../src/app-prompt-queue.ts');
+  const { SentPrompts } = await import('../src/sent-prompts.ts');
+  const { imageKey, queuedImageOwner, withoutStaleQueuedImages } = await import('../../web/src/queued-images.ts');
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]);
+
+  const savedTemp = [process.env['TEMP'], process.env['TMP'], process.env['TMPDIR']];
+  const temp = path.join(root, 'temporal-16');
+  process.env['TEMP'] = process.env['TMP'] = process.env['TMPDIR'] = temp;
+  const restoreTemp = () => {
+    const names = ['TEMP', 'TMP', 'TMPDIR'];
+    names.forEach((name, i) => {
+      if (savedTemp[i] === undefined) delete process.env[name];
+      else process.env[name] = savedTemp[i];
+    });
+  };
+  try {
+    const pastedDir = pasteRoot();
+    check('16.0 (fixture) la carpeta de lo pegado cae en la temporal del chequeo', pastedDir.startsWith(temp), pastedDir);
+    const tab = path.join(pastedDir, 't-img');
+    const outsideTab = path.join(temp, 'otra', 'agent-workbench', 'pasted', 't-img');
+    await mkdir(tab, { recursive: true });
+    await mkdir(outsideTab, { recursive: true });
+    const inside = path.join(tab, 'pegada-1-0a1b2c3d.png');
+    const jpegNamedPng = path.join(tab, 'pegada-2-0a1b2c3e.png');
+    const notFromStore = path.join(tab, 'secreto.png');
+    const notImage = path.join(tab, 'pegada-3-0a1b2c3f.png');
+    const outside = path.join(outsideTab, 'pegada-4-0a1b2c40.png');
+    const escaping = [pastedDir, 't-img', '..', '..', '..', 'otra', 'agent-workbench', 'pasted', 't-img', 'pegada-4-0a1b2c40.png'].join(path.sep);
+    await writeFile(inside, PNG);
+    await writeFile(jpegNamedPng, JPEG);
+    await writeFile(notFromStore, PNG);
+    await writeFile(notImage, 'no soy una imagen');
+    await writeFile(outside, PNG);
+
+    // El lector, con las tres comprobaciones de una imagen pegada del hilo.
+    const read = await readPastedImageFile(inside);
+    check('16.1 una imagen pegada de la carpeta: sus bytes', read?.mediaType === 'image/png' && read.data === PNG.toString('base64'), json(read));
+    check('16.2 los bytes ganan a la extension', (await readPastedImageFile(jpegNamedPng))?.mediaType === 'image/jpeg');
+    check('16.3 un nombre que no puso PasteStore, aunque sea una imagen de la carpeta: nada', (await readPastedImageFile(notFromStore)) === null);
+    check('16.4 un archivo que no es una imagen, o que ya no esta: nada',
+      (await readPastedImageFile(notImage)) === null && (await readPastedImageFile(path.join(tab, 'pegada-9-0a1b2c99.png'))) === null);
+    check('16.5 con el nombre bien pero fuera de la carpeta, o saliendo por "..": nada',
+      (await readPastedImageFile(outside)) === null && (await readPastedImageFile(escaping)) === null);
+
+    // Lo enviado y la cola de la app guardan las rutas, y no las mandan.
+    const sentStore = new SentPrompts();
+    sentStore.note('t', { text: 'mira', images: 1, imagePaths: [inside], at: 1 });
+    const appStore = new AppPromptQueue();
+    appStore.note('t', { text: 'mira', images: 1, imagePaths: [inside], at: 1 });
+    const sentId = sentStore.list('t', true)[0]?.id;
+    const appId = appStore.list('t')[0]?.id;
+    check('16.6 lo enviado y la cola de la app dan las rutas por id, y la lista no las lleva',
+      json(sentStore.imagePathsOf('t', sentId)) === json([inside]) && json(appStore.imagePathsOf('t', appId)) === json([inside]) &&
+        !json(sentStore.list('t', true)).includes('pegada-') && !json(appStore.list('t')).includes('pegada-') &&
+        sentStore.imagePathsOf('t', 'sent-999') === null && appStore.imagePathsOf('otra', appId) === null);
+
+    // La cola que escribe Claude Code: las rutas salen de lo que la CLI anoto.
+    const tracker = new PromptQueueTracker();
+    tracker.observe(queueOp('enqueue', `@"${inside}" mira esto`, 81));
+    tracker.observe(queueOp('enqueue', notification('a1', 'toolu_X'), 82));
+    const [cliPrompt] = tracker.pending(LAUNCHED_AT);
+    check('16.7 la cola de la CLI da las rutas de cada mensaje; de un aviso o de uno que no esta, nada',
+      json(tracker.imagePathsOf(cliPrompt?.id)) === json([inside]) && tracker.imagePathsOf('queue-2') === null &&
+        tracker.imagePathsOf('queue-99') === null, json(tracker.imagePathsOf(cliPrompt?.id)));
+
+    // El hub: por el id de lo que se ve en la burbuja, con el guardia.
+    let tail = [];
+    let cliQueue = [];
+    const cliPaths = new Map();
+    const follower = () => ({
+      label: 'imagenes', start: async () => undefined,
+      poll: async () => ({ reset: false, added: [], turns: [], plans: [], parts: [] }),
+      getState: () => 'live', getUsage: () => ({ ...shared.EMPTY_CONTEXT_USAGE }), getPermissionMode: () => null,
+      getTail: () => ({ events: tail, hasMore: false }), getPageBefore: () => ({ events: [], hasMore: false }),
+      getPlanFiles: () => [], noticeChange: () => true, hasOpenToolCall: () => false,
+      readImage: async (eventId, index, source) =>
+        eventId === 'msg_oc' && index === 1 && source === 'content' ? { mediaType: 'image/png', data: 'T0M=' } : null,
+      queuedPrompts: () => cliQueue,
+      queuedImagePaths: (id) => cliPaths.get(id) ?? null,
+    });
+    const sessionAdapter = {
+      id: 'claude-code', capabilities: { ...shared.NO_CAPABILITIES, sessionIdAtLaunch: true }, status: null,
+      promptQueue: { source: 'session', forceSend: null }, queuedSubmits: { returnReason: 'stopped-early' },
+      history: { follow: () => follower(), plans: null },
+    };
+    const appAdapter = {
+      id: 'pi', capabilities: { ...shared.NO_CAPABILITIES }, status: null,
+      promptQueue: { source: 'app', forceSend: null }, history: { follow: () => follower(), plans: null },
+    };
+    const agents = {
+      get: (id) => (id === 'claude-code' ? { adapter: sessionAdapter, location: null } : id === 'pi' ? { adapter: appAdapter, location: null } : null),
+    };
+    const registry = new EventEmitter();
+    const descriptorOf = (terminalId, agent) =>
+      ({ terminalId, kind: 'agent', agent, cwd: root, sessionId: 's', label: '', resumed: false, createdAt: 0, alive: true, exitCode: null, sleeping: false });
+    registry.get = (terminalId) =>
+      terminalId === 't-img' ? descriptorOf(terminalId, 'claude-code') : terminalId === 't-pi' ? descriptorOf(terminalId, 'pi') : null;
+    registry.launchedAtOf = () => LAUNCHED_AT;
+    const hub = new ConversationHub(registry, agents, {});
+    try {
+      await hub.subscribe('t-img');
+      hub.noteSent('t-img', { text: 'mira esto', images: 2, imagePaths: [inside, jpegNamedPng], at: Date.now() });
+      const [sent] = hub.getQueue('t-img');
+      check('16.8 la burbuja "enviado" dice cuantas, y lo que viaja no nombra ninguna ruta',
+        sent?.sent === true && sent.images === 2 && !json(hub.getQueue('t-img')).includes('pegada-'), json(hub.getQueue('t-img')));
+      const first = await hub.readQueuedImage('t-img', sent.id, 0);
+      const second = await hub.readQueuedImage('t-img', sent.id, 1);
+      check('16.9 cada una por el id del mensaje y su posicion',
+        first?.data === PNG.toString('base64') && second?.mediaType === 'image/jpeg', json([first?.mediaType, second?.mediaType]));
+      check('16.10 una posicion que no es de sus imagenes, un id que no esta u otra pestana: nada',
+        (await hub.readQueuedImage('t-img', sent.id, 2)) === null && (await hub.readQueuedImage('t-img', sent.id, -1)) === null &&
+          (await hub.readQueuedImage('t-img', sent.id, 0.5)) === null && (await hub.readQueuedImage('t-img', 'sent-999', 0)) === null &&
+          (await hub.readQueuedImage('t-otra', sent.id, 0)) === null);
+
+      cliQueue = [{ id: 'queue-1', text: 'y esta', truncated: false, images: 1, at: Date.now() }];
+      cliPaths.set('queue-1', [outside]);
+      check('16.11 la cola de la CLI, con el mismo guardia: una ruta fuera de la carpeta no se lee',
+        (await hub.readQueuedImage('t-img', 'queue-1', 0)) === null);
+      cliPaths.set('queue-1', [inside]);
+      check('16.12 y una de la carpeta, si', (await hub.readQueuedImage('t-img', 'queue-1', 0))?.mediaType === 'image/png');
+
+      cliQueue = [{ id: 'msg_oc', eventId: 'msg_oc', text: 'de otra CLI', truncated: false, images: 1, at: Date.now() }];
+      tail = [event('msg_oc', 'user', 'de otra CLI', Date.now(), [
+        { kind: 'text', text: 'de otra CLI', truncated: false },
+        { kind: 'image', index: 1, mediaType: 'image/png', source: 'content' },
+      ])];
+      check('16.13 sin rutas, la del mensaje que la CLI ya escribio (la primera imagen de ese evento)',
+        (await hub.readQueuedImage('t-img', 'msg_oc', 0))?.data === 'T0M=');
+      tail = [];
+      check('16.14 y si ese evento no esta, nada', (await hub.readQueuedImage('t-img', 'msg_oc', 0)) === null);
+
+      hub.noteQueued('t-pi', { text: 'para Pi', images: 1, imagePaths: [inside], at: Date.now() });
+      const [queued] = hub.getQueue('t-pi');
+      check('16.15 la cola de la app (Pi, Antigravity): por su id, y lo que viaja sin ruta',
+        (await hub.readQueuedImage('t-pi', queued?.id, 0))?.mediaType === 'image/png' && !json(hub.getQueue('t-pi')).includes('pegada-'));
+      check('16.16 un id de la cola de otra pestana no se lee en esta', (await hub.readQueuedImage('t-img', queued?.id, 0)) === null);
+
+      cliQueue = [];
+      registry.emit('activity', 't-img', 'offline', null);
+      registry.emit('activity', 't-pi', 'offline', null);
+      // El seguidor falso sigue dando la ruta de `queue-1`: decide lo que se ve en la burbuja.
+      check('16.17 el mensaje salio de la burbuja: ya no se lee nada por su id',
+        (await hub.readQueuedImage('t-img', sent.id, 0)) === null && (await hub.readQueuedImage('t-pi', queued?.id, 0)) === null &&
+          (await hub.readQueuedImage('t-img', 'queue-1', 0)) === null);
+    } finally {
+      hub.disposeAll();
+    }
+  } finally {
+    restoreTemp();
+  }
+
+  // El protocolo: la fuente nueva se lee en los dos sentidos, y una desconocida sigue cayendo a la de antes.
+  const request = shared.parseClientMessage(JSON.stringify({ type: 'conversation.image', terminalId: 't', eventId: 'sent-1', index: 0, source: 'queued' }));
+  const unknown = shared.parseClientMessage(JSON.stringify({ type: 'conversation.image', terminalId: 't', eventId: 'u1', index: 0, source: 'otra' }));
+  const answer = shared.parseServerMessage(JSON.stringify({
+    type: 'conversation.imageData', terminalId: 't', eventId: 'sent-1', index: 0, source: 'queued', mediaType: 'image/png', data: null,
+  }));
+  check('16.18 el pedido y la respuesta con `queued`; una fuente desconocida es la de antes',
+    request?.source === 'queued' && answer?.source === 'queued' && unknown?.source === 'content', json([request, answer, unknown]));
+  check('16.19 `queued` no es una forma de imagen de un mensaje del hilo', !shared.CONVERSATION_IMAGE_SOURCES.includes('queued'));
+
+  const socket = readFileSync(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  check('16.20 el socket manda `queued` al lector de la burbuja, no al del hilo',
+    /source === 'queued'\s*\?\s*conversations\.readQueuedImage\(terminalId, eventId, index\)/.test(socket));
+
+  // La pagina: suelta las de un mensaje que ya salio, porque su id puede volver.
+  check('16.21 la clave dice de que mensaje de la burbuja es; una del hilo no es de ninguno',
+    queuedImageOwner(imageKey('sent-3', 1, 'queued')) === 'sent-3' && queuedImageOwner(imageKey('u1', 0, 'pasted')) === null);
+  const cache = { 'sent-1:queued:0': 'a', 'sent-2:queued:0': 'b', 'u1:pasted:0': 'c', 'u2:content:0': null };
+  const pruned = withoutStaleQueuedImages(cache, new Set(['sent-2']));
+  check('16.22 suelta solo las de los mensajes que ya no estan, y si no sobra ninguna es la misma',
+    json(Object.keys(pruned).sort()) === json(['sent-2:queued:0', 'u1:pasted:0', 'u2:content:0']) &&
+      withoutStaleQueuedImages(pruned, new Set(['sent-2'])) === pruned, json(Object.keys(pruned)));
+  const view = readFileSync(new URL('../../web/src/ConversationView.tsx', import.meta.url), 'utf8');
+  const hook = readFileSync(new URL('../../web/src/useConversation.ts', import.meta.url), 'utf8');
+  const bubble = view.slice(view.indexOf('function QueuedPrompts('), view.indexOf('function QueuedPrompts(') + 4_000);
+  check('16.23 la burbuja dibuja cada miniatura, pedida por el id del mensaje',
+    /<ConversationImage[\s\S]{0,200}eventId=\{prompt\.id\}[\s\S]{0,80}source="queued"[\s\S]{0,80}src=\{images\[imageKey\(prompt\.id, index, 'queued'\)\]\}/.test(bubble) &&
+      !view.includes('thread.queue.images'));
+  check('16.24 la pagina suelta las viejas al cambiar la cola, y no guarda una respuesta que llego tarde',
+    /setImages\(\(current\) => withoutStaleQueuedImages\(current, alive\)\)/.test(hook) &&
+      /message\.source === 'queued' && !requested\.current\.has\(key\)/.test(hook));
+}
+
 await rm(root, { recursive: true, force: true });
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);

@@ -58,8 +58,8 @@ export interface SubmitMessageDeps {
     hasOpenToolCall(terminalId: TerminalId, launchedAt: number): boolean;
     checkOpenToolCall(terminalId: TerminalId, launchedAt: number): Promise<boolean>;
     checkWaitingFor(terminalId: TerminalId): Promise<string | null>;
-    noteQueued(terminalId: TerminalId, input: { text: string; images: number; at: number }): void;
-    noteSent(terminalId: TerminalId, input: { text: string; images: number; at: number }): void;
+    noteQueued(terminalId: TerminalId, input: { text: string; images: number; imagePaths?: readonly string[]; at: number }): void;
+    noteSent(terminalId: TerminalId, input: { text: string; images: number; imagePaths?: readonly string[]; at: number }): void;
   };
   queuedSubmits: { note(terminalId: TerminalId, text: string, at: number, original?: string): void };
   enqueue(terminalId: TerminalId, job: (lane: WriteLane) => Promise<void>, options?: EnqueueOptions): Promise<void>;
@@ -301,7 +301,8 @@ export async function runSubmit(deps: SubmitMessageDeps, plan: SubmitPlan, reque
         Si no, sale "enviado" (§6.35.2).
       */
       if (outcome === 'written' && request.send && !request.text.trimStart().startsWith('/')) {
-        const sent = { text: request.text, images: request.imageCount, at: deps.now() };
+        // Las rutas se quedan en el servidor: la burbuja pide cada imagen por su id (§6.35).
+        const sent = { text: request.text, images: request.imageCount, imagePaths, at: deps.now() };
         const queued = deps.activityOf(terminalId) === 'busy' && plan.promptQueueSource !== null;
         if (queued && plan.promptQueueSource === 'app') deps.conversations.noteQueued(terminalId, sent);
         else if (!queued) deps.conversations.noteSent(terminalId, sent);

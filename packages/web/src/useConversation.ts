@@ -17,7 +17,7 @@ import {
   type AgentDefaults,
   type ContextUsage,
   type ConversationEvent,
-  type ConversationImageSource,
+  type ConversationImageRequestSource,
   type ConversationQuestionPart,
   type ConversationState,
   type ConversationSubagent,
@@ -36,6 +36,7 @@ import { t } from './i18n/index.js';
 import { serverTextMessage } from './i18n/server-text.js';
 import { liveCarryOvers, type LiveAnswerRecord } from './live-question-ui.js';
 import { EDIT_STOP_HOLD_MS, markEditStop } from './sent-edit.js';
+import { imageKey, queuedImageOwner, withoutStaleQueuedImages } from './queued-images.js';
 
 /** Sin configuracion leida todavia. El combo muestra "sin datos". */
 const NO_DEFAULTS: AgentDefaults = { model: null, effort: null, contextWindow: null };
@@ -157,7 +158,7 @@ export interface ConversationFeed {
    * Distinguirlos es lo que evita pedir en bucle una imagen que no aparece.
    */
   images: Record<string, string | null>;
-  requestImage: (eventId: string, index: number, source: ConversationImageSource) => void;
+  requestImage: (eventId: string, index: number, source: ConversationImageRequestSource) => void;
   /**
    * Responde la pregunta de eleccion abierta, sin pasar por la solapa CLI.
    *
@@ -193,21 +194,6 @@ export interface ConversationFeed {
    * y al contestarla la escribe y aparece en su lugar.
    */
   liveQuestion: ConversationQuestionPart | null;
-}
-
-/**
- * Clave de una imagen dentro de la conversacion.
- *
- * El `source` es parte de la clave y no un adorno: un mensaje puede traer una
- * imagen pegada en la CLI y otra adjuntada por ruta, y las dos se numeran desde
- * cero por separado.
- */
-export function imageKey(
-  eventId: string,
-  index: number,
-  source: ConversationImageSource,
-): string {
-  return `${eventId}:${source}:${index}`;
 }
 
 export function useConversation(
@@ -625,6 +611,8 @@ export function useConversation(
         case 'conversation.imageData': {
           if (message.terminalId !== terminalId) break;
           const key = imageKey(message.eventId, message.index, message.source);
+          // La de un mensaje que salio de la burbuja mientras viajaba: su id puede volver con otro.
+          if (message.source === 'queued' && !requested.current.has(key)) break;
           setImages((current) => ({
             ...current,
             [key]:
@@ -831,7 +819,7 @@ export function useConversation(
   }, [connection, terminalId, loadingMore]);
 
   const requestImage = useCallback(
-    (eventId: string, index: number, source: ConversationImageSource) => {
+    (eventId: string, index: number, source: ConversationImageRequestSource) => {
       if (terminalId === null) return;
       const key = imageKey(eventId, index, source);
       if (requested.current.has(key)) return;
@@ -840,6 +828,16 @@ export function useConversation(
     },
     [connection, terminalId],
   );
+
+  // Las imagenes de la burbuja de un mensaje que ya salio se sueltan: su id puede volver (`queued-images.ts`).
+  useEffect(() => {
+    const alive = new Set(queue.map((prompt) => prompt.id));
+    for (const key of [...requested.current]) {
+      const owner = queuedImageOwner(key);
+      if (owner !== null && !alive.has(owner)) requested.current.delete(key);
+    }
+    setImages((current) => withoutStaleQueuedImages(current, alive));
+  }, [queue]);
 
   const answer = useCallback(
     (toolUseId: string, selections: AnswerSelection[]) => {

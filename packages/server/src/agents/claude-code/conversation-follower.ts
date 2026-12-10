@@ -276,6 +276,11 @@ export class ConversationFollower implements JsonlLineSink {
     return this.promptQueue.pending(launchedAt);
   }
 
+  /** Las rutas de las imagenes de un mensaje en cola, para la burbuja (§6.35). */
+  queuedImagePaths(promptId: string): string[] | null {
+    return this.promptQueue.imagePathsOf(promptId);
+  }
+
   /** Ultimos `limit` eventos, que es lo que se quiere ver al abrir el panel. */
   getTail(limit: number): EventPage {
     return this.jsonl.getTail(limit);

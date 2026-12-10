@@ -167,13 +167,13 @@ import {
   parsePlanContent,
   parseQueuedPrompt,
   parseSessionPlan,
-  CONVERSATION_IMAGE_SOURCES,
+  CONVERSATION_IMAGE_REQUEST_SOURCES,
   CONVERSATION_STATES,
   MAX_QUEUED_PROMPTS,
   MAX_REPORTED_SUBAGENTS,
   type ContextUsage,
   type ConversationEvent,
-  type ConversationImageSource,
+  type ConversationImageRequestSource,
   type ConversationPart,
   type ConversationQuestionPart,
   type ConversationState,
@@ -751,8 +751,11 @@ export interface ClientConversationImageMessage {
   eventId: string;
   /** Posicion dentro de su fuente. */
   index: number;
-  /** En cual de las dos formas buscarla. Ver `ConversationImageSource`. */
-  source: ConversationImageSource;
+  /**
+   * En cual de las formas buscarla. Ver `ConversationImageSource`; con
+   * `queued`, `eventId` es el id de un mensaje en cola o enviado (§6.35).
+   */
+  source: ConversationImageRequestSource;
 }
 
 /**
@@ -2139,7 +2142,7 @@ export interface ServerConversationImageMessage {
   eventId: string;
   index: number;
   /** La forma en la que se pidio. Es parte de la clave con la que se guarda. */
-  source: ConversationImageSource;
+  source: ConversationImageRequestSource;
   mediaType: string;
   /** base64 sin prefijo, o null si no se pudo encontrar. */
   data: string | null;
@@ -3270,7 +3273,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const index = asFiniteNumber(record['index']);
       // Sin `source` es una imagen del propio mensaje, que es lo unico que
       // habia antes de que existieran las dos formas.
-      const source = asLiteral(record['source'], CONVERSATION_IMAGE_SOURCES) ?? 'content';
+      const source = asLiteral(record['source'], CONVERSATION_IMAGE_REQUEST_SOURCES) ?? 'content';
       return terminalId === null || eventId === null || index === null || index < 0
         ? null
         : { type: 'conversation.image', terminalId, eventId, index, source };
@@ -4213,7 +4216,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         terminalId,
         eventId,
         index,
-        source: asLiteral(record['source'], CONVERSATION_IMAGE_SOURCES) ?? 'content',
+        source: asLiteral(record['source'], CONVERSATION_IMAGE_REQUEST_SOURCES) ?? 'content',
         mediaType,
         data: typeof data === 'string' ? data : null,
       };

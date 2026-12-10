@@ -1299,8 +1299,6 @@
   "thread.queue.forced": "an den Agenten gesendet",
   "thread.queue.forcedTitle": "Sie haben das Senden erzwungen: Die CLI gibt es gerade an den Agenten weiter. In der Unterhaltung erscheint es, sobald die CLI es festhält",
   "thread.queue.forcing": "Wird gesendet…",
-  "thread.queue.images_one": "+{{count}} Bild",
-  "thread.queue.images_other": "+{{count}} Bilder",
   "thread.queue.label": "in Warteschlange",
   "thread.queue.labelTitle": "Sie haben das gesendet, während der Agent arbeitete: Die CLI gibt es weiter, sobald der Agent es lesen kann",
   "thread.queue.sent": "gesendet",

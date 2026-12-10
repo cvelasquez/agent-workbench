@@ -1299,8 +1299,6 @@
   "thread.queue.forced": "enviada ao agente",
   "thread.queue.forcedTitle": "Você forçou o envio: a CLI está repassando a mensagem ao agente, e ela aparece na conversa quando a CLI a registrar",
   "thread.queue.forcing": "Enviando…",
-  "thread.queue.images_one": "+{{count}} imagem",
-  "thread.queue.images_other": "+{{count}} imagens",
   "thread.queue.label": "na fila",
   "thread.queue.labelTitle": "Você enviou com o agente trabalhando: a CLI repassa a mensagem quando o agente puder lê-la",
   "thread.queue.sent": "enviada",

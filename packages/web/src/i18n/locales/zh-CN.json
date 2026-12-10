@@ -1255,7 +1255,6 @@
   "thread.queue.forced": "已发送给智能体",
   "thread.queue.forcedTitle": "你已强制发送：CLI 正在把它交给智能体，CLI 记录后会显示在对话中",
   "thread.queue.forcing": "正在发送…",
-  "thread.queue.images_other": "+{{count}} 张图片",
   "thread.queue.label": "排队中",
   "thread.queue.labelTitle": "你在智能体工作时发送了这条消息：等智能体可以读取时，CLI 会转交给它",
   "thread.queue.sent": "已发送",

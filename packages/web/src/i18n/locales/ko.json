@@ -1255,7 +1255,6 @@
   "thread.queue.forced": "에이전트에 보냄",
   "thread.queue.forcedTitle": "전송을 강제했습니다. CLI가 에이전트에 전달하는 중이며, CLI가 기록하면 대화에 표시됩니다",
   "thread.queue.forcing": "보내는 중…",
-  "thread.queue.images_other": "이미지 +{{count}}개",
   "thread.queue.label": "대기 중",
   "thread.queue.labelTitle": "에이전트가 작업하는 동안 보냈습니다. 에이전트가 읽을 수 있게 되면 CLI가 전달합니다",
   "thread.queue.sent": "보냄",

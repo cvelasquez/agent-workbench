@@ -1299,8 +1299,6 @@
   "thread.queue.forced": "sent to the agent",
   "thread.queue.forcedTitle": "You forced the send: the CLI is handing it to the agent, and it shows up in the conversation once the CLI records it",
   "thread.queue.forcing": "Sending…",
-  "thread.queue.images_one": "+{{count}} image",
-  "thread.queue.images_other": "+{{count}} images",
   "thread.queue.label": "queued",
   "thread.queue.labelTitle": "You sent it while the agent was working: the CLI hands it over when the agent can read it",
   "thread.queue.sent": "sent",
