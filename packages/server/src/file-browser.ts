@@ -16,18 +16,22 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { open, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   serverText,
   type DirectoryEntry,
   type DirectoryListing,
+  type DocCheckResult,
+  type FileMedia,
   type FilePreview,
   type FileSearchResult,
   type HiddenReason,
 } from '@agent-workbench/shared';
 import type { CliFolders } from './cli-folders.js';
+import { UNKNOWN_VERSION, versionOfRead, type DocVersions } from './doc-version.js';
 import { filterIgnored, findRepoRoot } from './git-repo.js';
+import { MEDIA_SNIFF_BYTES, detectMedia, mediaFits } from './media-passes.js';
 import { InvalidPathError, resolveInside, toPosixPath } from './path-guard.js';
 
 /** Tope por directorio. Un `node_modules` sin ignorar tiene decenas de miles. */
@@ -149,7 +153,7 @@ function joinRelative(parent: string, name: string): string {
  * La ruta de un pedido de Archivos, ya validada: dentro del `cwd` y fuera de la
  * carpeta de toda CLI.
  */
-async function resolveForFiles(cwd: string, relativePath: string, folders: CliFolders): Promise<string> {
+export async function resolveForFiles(cwd: string, relativePath: string, folders: CliFolders): Promise<string> {
   const absolute = await resolveInside(cwd, relativePath, { mustExist: true });
   if (await folders.contains(absolute)) throw new InvalidPathError(serverText('cliFolderClosed'));
   return absolute;
@@ -505,10 +509,35 @@ export function isEditableText(content: Buffer, text: string): boolean {
 }
 
 /**
+ * Los primeros `maxBytes` de un archivo, o todo si es mas chico.
+ *
+ * La vista previa lee solo esto (Hito 65): antes leia el archivo entero aunque
+ * fuera binario, y un video de 2 GB se cargaba en memoria para decir "No se
+ * muestra".
+ */
+export async function readHead(absolute: string, maxBytes: number): Promise<Buffer> {
+  const handle = await open(absolute, 'r');
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    let filled = 0;
+    while (filled < maxBytes) {
+      const { bytesRead } = await handle.read(buffer, filled, maxBytes - filled, filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    return buffer.subarray(0, filled);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * Previsualizacion recortada de un archivo del `cwd`.
  *
  * Uno que se puede editar llega con `editable` y la huella de su contenido: el
- * texto entero, sin cortar, y que pasa `isEditableText`.
+ * texto entero, sin cortar, y que pasa `isEditableText`. Desde el Hito 65 todo
+ * llega con su `version` (`doc-version.ts`), y una imagen o un PDF, por sus
+ * bytes, con `media` si no pasa el tope de su tipo.
  */
 export async function readPreview(cwd: string, relativePath: string, folders: CliFolders): Promise<FilePreview> {
   const absolute = await resolveForFiles(cwd, relativePath, folders);
@@ -518,21 +547,28 @@ export async function readPreview(cwd: string, relativePath: string, folders: Cl
     throw new Error("It's a directory, not a file.");
   }
 
-  const content = await readFile(absolute);
+  // Un byte mas que el tope: alcanza para saber si se corta.
+  const content = await readHead(absolute, MAX_PREVIEW_BYTES + 1);
+  const complete = content.length <= MAX_PREVIEW_BYTES;
+  const version = versionOfRead(content, complete, info);
   const fileName = path.basename(absolute);
 
-  if (looksBinary(content)) {
-    return {
+  // Un PDF puede no traer un NUL en el primer bloque: se mira su cabecera antes.
+  const media = detectMedia(content);
+  if (media !== null || looksBinary(content)) {
+    const preview: FilePreview = {
       path: relativePath,
       language: null,
       text: '',
       sizeBytes: info.size,
       truncated: false,
       binary: true,
+      version,
     };
+    return media !== null && mediaFits(media, info.size) ? { ...preview, media } : preview;
   }
 
-  const truncated = content.length > MAX_PREVIEW_BYTES;
+  const truncated = !complete;
   const text = content.subarray(0, MAX_PREVIEW_BYTES).toString('utf8');
   const preview: FilePreview = {
     path: relativePath,
@@ -541,6 +577,47 @@ export async function readPreview(cwd: string, relativePath: string, folders: Cl
     sizeBytes: info.size,
     truncated,
     binary: false,
+    version,
   };
   return truncated || !isEditableText(content, text) ? preview : { ...preview, editable: true, hash: contentHash(content) };
+}
+
+/**
+ * Lo que hay ahora en un archivo que el visor muestra (`docs.check`, Hito 65).
+ *
+ * Con las guardas de siempre, pero sin exigir que exista: uno que se borro
+ * contesta `gone`. Uno que ya no pasa la guarda (un enlace que ahora sale del
+ * proyecto) contesta `unknown`, sin mirar adonde apunta.
+ */
+export async function fileVersion(
+  cwd: string,
+  relativePath: string,
+  folders: CliFolders,
+  versions: DocVersions,
+): Promise<DocCheckResult> {
+  let absolute: string;
+  try {
+    absolute = await resolveInside(cwd, relativePath);
+  } catch {
+    return UNKNOWN_VERSION;
+  }
+  if (await folders.contains(absolute)) return UNKNOWN_VERSION;
+  return versions.check(absolute);
+}
+
+/**
+ * Una imagen o un PDF del `cwd` que se puede mostrar, para darle un pase
+ * (`files.media`, Hito 65): con las guardas de `files.read`, por sus bytes y
+ * dentro del tope de su tipo. null si ya no lo es.
+ */
+export async function locateMedia(
+  cwd: string,
+  relativePath: string,
+  folders: CliFolders,
+): Promise<{ absolute: string; media: FileMedia } | null> {
+  const absolute = await resolveForFiles(cwd, relativePath, folders);
+  const info = await stat(absolute);
+  if (!info.isFile()) return null;
+  const media = detectMedia(await readHead(absolute, MEDIA_SNIFF_BYTES));
+  return media !== null && mediaFits(media, info.size) ? { absolute, media } : null;
 }

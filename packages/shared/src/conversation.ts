@@ -26,6 +26,7 @@ import {
   asRecord,
   asString,
 } from './validation.js';
+import { isDocVersion } from './files.js';
 
 /** Quien habla. Los tipos de linea que no son mensajes ni llegan hasta aca. */
 export type ConversationRole = 'user' | 'assistant';
@@ -364,6 +365,12 @@ export interface PlanContent {
   fileName: string;
   text: string;
   truncated: boolean;
+  /**
+   * La version de lo que se mando, si el plan es un archivo (Hito 65, §6.31):
+   * con ella el visor pregunta si cambio (`docs.check`). Un plan de Codex que
+   * no es un archivo no la trae: ese ya se actualiza solo.
+   */
+  version?: string;
 }
 
 export interface ConversationEvent {
@@ -897,5 +904,7 @@ export function parsePlanContent(value: unknown): PlanContent | null {
   const text = asString(record['text']);
   if (fileName === null || text === null) return null;
 
-  return { fileName, text, truncated: record['truncated'] === true };
+  const plan: PlanContent = { fileName, text, truncated: record['truncated'] === true };
+  const version = record['version'];
+  return isDocVersion(version) ? { ...plan, version } : plan;
 }

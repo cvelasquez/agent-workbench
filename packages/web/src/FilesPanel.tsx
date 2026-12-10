@@ -426,6 +426,11 @@ export function FilesPanel({
           initialScroll={docs.scrollOf(activeDoc.key)}
           onScrollChange={(top) => docs.rememberScroll(activeDoc.key, top)}
           editor={docs.editorFor(activeDoc.key)}
+          onCheck={() => docs.check(activeDoc.key)}
+          onKeep={() => docs.keep(activeDoc.key)}
+          onCloseDoc={() => docs.requestClose(activeDoc.key)}
+          media={docs.media(activeDoc.key)}
+          onRequestMedia={() => docs.requestMedia(activeDoc.key)}
           insertButton={
             <InsertPathButton
               className="icon-button"

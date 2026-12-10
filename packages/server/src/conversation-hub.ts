@@ -35,6 +35,7 @@ import {
   type ConversationState,
   type ConversationSubagent,
   type PermissionMode,
+  type DocCheckResult,
   type PlanContent,
   type SessionId,
   type QueuedPrompt,
@@ -53,6 +54,7 @@ import type {
 import type { AgentRegistry } from './agents/registry.js';
 import { AppPromptQueue } from './app-prompt-queue.js';
 import { debugLog } from './debug.js';
+import { UNKNOWN_VERSION, type DocVersions } from './doc-version.js';
 import { readPastedImageFile } from './pasted-image.js';
 import { SentPrompts } from './sent-prompts.js';
 import { LiveQuestionWatch, type LiveQuestionCheck } from './live-question.js';
@@ -1352,6 +1354,21 @@ export class ConversationHub extends EventEmitter {
     if (plans === null) return null;
     if (!entry.follower.getPlanFiles().includes(fileName)) return null;
     return plans.read({ cwd: entry.cwd, sessionId: entry.sessionId }, fileName);
+  }
+
+  /**
+   * Lo que hay ahora en el disco de un plan abierto (`docs.check`, Hito 65,
+   * §6.31), con el mismo criterio que leerlo: un plan **de esta conversacion**,
+   * ubicado por su adaptador. Uno que no es un archivo, o una CLI que no sabe
+   * ubicarlo, contesta `unknown`, y el visor no cambia nada.
+   */
+  async planVersion(terminalId: TerminalId, fileName: string, versions: DocVersions): Promise<DocCheckResult> {
+    const entry = this.entries.get(terminalId);
+    const plans = entry?.adapter.history.plans ?? null;
+    if (entry === undefined || plans === null || plans.locate === undefined) return UNKNOWN_VERSION;
+    if (!entry.follower.getPlanFiles().includes(fileName)) return UNKNOWN_VERSION;
+    const absolute = await plans.locate({ cwd: entry.cwd, sessionId: entry.sessionId }, fileName);
+    return absolute === null ? UNKNOWN_VERSION : versions.check(absolute);
   }
 
   /**

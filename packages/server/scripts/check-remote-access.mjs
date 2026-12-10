@@ -792,6 +792,39 @@ try {
       /PowerShell como administrador/.test(phoneAuthorizeText('powershell-admin')) &&
       /en PowerShell\.$/.test(phoneAuthorizeText('powershell')) && /una terminal/.test(phoneAuthorizeText('terminal')));
   }
+
+  // --- 15. Los pases de las imagenes y los PDF del visor (Hito 65, §6.4) ----------
+  {
+    const { MediaPasses, HOST_OWNER, deviceOwner } = await import('../src/media-passes.ts');
+    const passes = new MediaPasses();
+    const grantFor = (owner) => ({ owner, mediaType: 'image/png', fileName: 'a.png', locate: async () => 'x' });
+    const phoneA = passes.issue(grantFor(deviceOwner('tel-a')));
+    const phoneB = passes.issue(grantFor(deviceOwner('tel-b')));
+    const host = passes.issue(grantFor(HOST_OWNER));
+    check('15.1 el pase de un teléfono no le sirve a otro, ni a la PC',
+      passes.redeem(phoneA, deviceOwner('tel-a')) !== null && passes.redeem(phoneA, deviceOwner('tel-b')) === null && passes.redeem(phoneA, HOST_OWNER) === null);
+    check('15.2 ni el de la PC a un teléfono', passes.redeem(host, HOST_OWNER) !== null && passes.redeem(host, deviceOwner('tel-a')) === null);
+    passes.revokeDevice('tel-a');
+    check('15.3 revocado el teléfono, sus pases dejan de existir; los de otro, no',
+      passes.redeem(phoneA, deviceOwner('tel-a')) === null && passes.redeem(phoneB, deviceOwner('tel-b')) !== null);
+    passes.revokeDevice(null);
+    check('15.4 revocados todos los equipos, sólo quedan los de la PC',
+      passes.redeem(phoneB, deviceOwner('tel-b')) === null && passes.redeem(host, HOST_OWNER) !== null);
+
+    const index = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
+    const socket = await readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+    const guard = index.indexOf('app.use(createAuthMiddleware(port, token, remote));');
+    const route = index.indexOf("app.get('/api/files/media/:pass'");
+    check('15.5 la ruta va detrás de la guarda de todas, y el dueño sale de la credencial con que se entró',
+      guard > 0 && route > guard &&
+        /const credential = matchCredential\(request, token, remote\.verifier\(\)\);[\s\S]{0,200}deviceOwner\(credential\.deviceId\) : HOST_OWNER;[\s\S]{0,200}mediaPasses\.redeem\(pass, owner\)/.test(index));
+    check('15.6 revocar un equipo borra sus pases',
+      index.includes('remote.onRevoked((deviceId) => mediaPasses.revokeDevice(deviceId));'));
+    check('15.7 el pase sale con el dueño del socket que lo pidió',
+      /case 'files\.media':[\s\S]{0,900}owner: deviceId === null \? HOST_OWNER : deviceOwner\(deviceId\),/.test(socket));
+    check('15.8 un remoto puede ver imágenes y PDF y preguntar si cambiaron',
+      remoteRefusal('files.media', true) === null && remoteRefusal('docs.check', true) === null);
+  }
 } finally {
   await rm(workDir, { recursive: true, force: true });
 }

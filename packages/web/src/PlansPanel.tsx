@@ -115,6 +115,9 @@ export function PlansPanel({ view, docs, onInsertPath }: PlansPanelProps): JSX.E
           onOpenWithSystem={null}
           initialScroll={docs.scrollOf(activeDoc.key)}
           onScrollChange={(top) => docs.rememberScroll(activeDoc.key, top)}
+          onCheck={() => docs.check(activeDoc.key)}
+          onKeep={() => docs.keep(activeDoc.key)}
+          onCloseDoc={() => docs.close(activeDoc.key)}
         />
       ) : (
         <div className="panel-scroll">

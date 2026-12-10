@@ -275,6 +275,12 @@ export interface ScannedSession {
 export interface PlanSource {
   describe(target: { cwd: string; sessionId: string }, refs: readonly string[]): Promise<SessionPlan[]>;
   read(target: { cwd: string; sessionId: string }, ref: string): Promise<PlanContent | null>;
+  /**
+   * Donde esta en el disco un plan que es un archivo, ya validado, para
+   * preguntar si cambio (Hito 65, §6.31). null si no es un archivo (un plan de
+   * Codex dentro de la conversacion). Opcional: sin esto, no se pregunta.
+   */
+  locate?(target: { cwd: string; sessionId: string }, ref: string): Promise<string | null>;
 }
 
 export interface EventPage {

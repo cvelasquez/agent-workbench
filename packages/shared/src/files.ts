@@ -102,11 +102,98 @@ export interface FilePreview {
   editable?: boolean;
   /** SHA-256 del contenido, en hex: la huella con la que se guarda (`files.write`). */
   hash?: string;
+  /**
+   * La version de lo que se mando (Hito 65, §6.31): con ella el visor pregunta
+   * si el archivo cambio en el disco (`docs.check`). Es opaca: solo se compara.
+   * Un servidor anterior no la manda, y el visor no pregunta.
+   */
+  version?: string;
+  /**
+   * Una imagen o un PDF que el visor puede mostrar (Hito 65, §6.4): lo dicen
+   * sus bytes, no su nombre. Llega con `binary` en true, asi una pagina anterior
+   * muestra lo de siempre. Los bytes no viajan aca: se piden con `files.media`.
+   */
+  media?: FileMedia;
 }
 
 /** Una huella de `FilePreview.hash`: SHA-256 en hex. */
 export function isContentHash(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
+
+// ---------------------------------------------------------------------------
+// Imagenes y PDF en el visor, y si un documento cambio (Hito 65)
+// ---------------------------------------------------------------------------
+
+export type FileMediaKind = 'image' | 'pdf';
+
+/** Los tipos que el servidor sirve: los de las firmas que reconoce, y ninguno mas. */
+export const FILE_MEDIA_TYPES: Readonly<Record<string, FileMediaKind>> = {
+  'image/png': 'image',
+  'image/jpeg': 'image',
+  'image/gif': 'image',
+  'image/webp': 'image',
+  'application/pdf': 'pdf',
+};
+
+export interface FileMedia {
+  kind: FileMediaKind;
+  mediaType: string;
+}
+
+/** La direccion de un pase (`files.media`): la ruta nunca recibe un nombre de archivo (§2.4). */
+export const FILE_MEDIA_URL_PATTERN = /^\/api\/files\/media\/[A-Za-z0-9_-]{22}$/;
+
+/** Una version de un documento (`FilePreview.version`, `PlanContent.version`): corta y sin espacios. */
+export function isDocVersion(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w:.-]{1,128}$/.test(value);
+}
+
+export function parseFileMedia(value: unknown): FileMedia | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const mediaType = asString(record['mediaType']);
+  const kind = mediaType === null ? undefined : FILE_MEDIA_TYPES[mediaType];
+  // El tipo manda: un `kind` que no es el de su tipo no se muestra.
+  return mediaType === null || kind === undefined || record['kind'] !== kind ? null : { kind, mediaType };
+}
+
+/** Un documento por el que se pregunta: un archivo por su ruta relativa, o un plan por su ref. */
+export type DocCheckRef = { kind: 'file'; path: string } | { kind: 'plan'; ref: string };
+
+/**
+ * Lo que el servidor sabe de ese documento ahora: su version, `gone` si ya no
+ * esta en el disco, o `unknown` si no se pudo mirar (un archivo tomado por otro
+ * programa): ahi el visor no cambia lo que muestra.
+ */
+export type DocCheckResult = { state: 'version'; version: string } | { state: 'gone' } | { state: 'unknown' };
+
+const DOC_CHECK_MAX_REF_CHARS = 1_024;
+
+export function parseDocCheckRef(value: unknown): DocCheckRef | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const kind = asLiteral(record['kind'], ['file', 'plan'] as const);
+  if (kind === 'file') {
+    const docPath = asNonEmptyString(record['path']);
+    return docPath === null || docPath.length > DOC_CHECK_MAX_REF_CHARS ? null : { kind, path: docPath };
+  }
+  if (kind === 'plan') {
+    const ref = asNonEmptyString(record['ref']);
+    return ref === null || ref.length > DOC_CHECK_MAX_REF_CHARS ? null : { kind, ref };
+  }
+  return null;
+}
+
+export function parseDocCheckResult(value: unknown): DocCheckResult | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const state = asLiteral(record['state'], ['version', 'gone', 'unknown'] as const);
+  if (state === 'version') {
+    const version = record['version'];
+    return isDocVersion(version) ? { state, version } : null;
+  }
+  return state === null ? null : { state };
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +273,11 @@ export function parseFilePreview(value: unknown): FilePreview | null {
     truncated: record['truncated'] === true,
     binary,
   };
+  // Lo del Hito 65 es aditivo: sin forma, se ve como antes.
+  const version = record['version'];
+  if (isDocVersion(version)) preview.version = version;
+  const media = parseFileMedia(record['media']);
+  if (media !== null && binary) preview.media = media;
   // Sin una huella con forma no hay con que guardar: se ve, pero no se edita.
   const hash = record['hash'];
   return record['editable'] === true && isContentHash(hash) ? { ...preview, editable: true, hash } : preview;

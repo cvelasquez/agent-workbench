@@ -10,8 +10,9 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { PlanContent, PlanOrigin, SessionPlan } from '@agent-workbench/shared';
+import { versionOfFile } from '../../doc-version.js';
 import { resolveInside } from '../../path-guard.js';
-import { describePlans, readPlan } from '../claude-code/plans-store.js';
+import { describePlans, locatePlan, readPlan } from '../claude-code/plans-store.js';
 import { sessionBrainDir, sessionScratchDir } from './paths.js';
 
 const MAX_PLAN_BYTES = 256 * 1024;
@@ -167,7 +168,26 @@ export async function readAntigravityPlan(
       fileName: ref,
       text: content.subarray(0, MAX_PLAN_BYTES).toString('utf8'),
       truncated,
+      // Con esto el visor pregunta si cambio (Hito 65, §6.31).
+      version: await versionOfFile(inside, content),
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Donde esta un plan de Antigravity, ya validado, para preguntar si cambio (Hito 65). */
+export async function locateAntigravityPlan(target: AntigravityPlanTarget, ref: string): Promise<string | null> {
+  if (ref.startsWith('proj:')) return locatePlan(target, ref);
+  const root = ref.startsWith('brain:')
+    ? sessionBrainDir(target.sessionId)
+    : ref.startsWith('scratch:')
+      ? sessionScratchDir(target.sessionId)
+      : null;
+  const relPath = ref.slice(ref.indexOf(':') + 1);
+  if (root === null || relPath.length === 0) return null;
+  try {
+    return await resolveInside(root, relPath);
   } catch {
     return null;
   }
@@ -176,9 +196,11 @@ export async function readAntigravityPlan(
 export function createAntigravityPlanSource(): {
   describe: (target: AntigravityPlanTarget, refs: readonly string[]) => Promise<SessionPlan[]>;
   read: (target: AntigravityPlanTarget, ref: string) => Promise<PlanContent | null>;
+  locate: (target: AntigravityPlanTarget, ref: string) => Promise<string | null>;
 } {
   return {
     describe: describeAntigravityPlans,
     read: readAntigravityPlan,
+    locate: locateAntigravityPlan,
   };
 }

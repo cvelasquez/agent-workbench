@@ -49,6 +49,7 @@ import {
   type DocTabsState,
   type OpenDoc,
 } from './doc-tabs.js';
+import { nextDisk, type DiskState } from './doc-freshness.js';
 import { CHANGES_GAP, editChanges, plainLineBreaks } from './edit-changes.js';
 
 const STORAGE_KEY = 'agent-workbench.docTabs';
@@ -64,6 +65,18 @@ export interface DocContent {
   loading: boolean;
   /** El ultimo pedido fallo. */
   failed: boolean;
+  /** Hito 65: lo ultimo que dijo el servidor del disco desde que llego este contenido (`doc-freshness.ts`). */
+  disk?: DiskState;
+  /** Lo del disco que se descarto con "Seguir con esta": el aviso no vuelve hasta que cambie otra vez. */
+  kept?: DiskState;
+}
+
+/** La direccion de una imagen o un PDF (Hito 65, §6.4): de que version es y cuando llego. */
+export interface DocMedia {
+  version: string | undefined;
+  /** `/api/files/media/<pase>`, o null si ya no se puede mostrar. */
+  url: string | null;
+  receivedAt: number;
 }
 
 /** Por que no se guardo: lo dijo el servidor, o se corto la conexion con el pedido en camino. */
@@ -136,6 +149,17 @@ export interface DocStripView {
   editorFor: (key: string) => DocEditor | null;
   /** true si ese documento tiene algo sin guardar. */
   unsaved: (key: string) => boolean;
+  /**
+   * Hito 65: pregunta si cambio en el disco. Nada si no trajo version, si se
+   * esta editando o si ya hay una pregunta en camino.
+   */
+  check: (key: string) => void;
+  /** "Seguir con esta": el aviso se va hasta que vuelva a cambiar. */
+  keep: (key: string) => void;
+  /** La direccion de la imagen o el PDF, si ya llego. */
+  media: (key: string) => DocMedia | undefined;
+  /** Pide una direccion nueva: al mostrarlo, y si la que habia no sirvio. */
+  requestMedia: (key: string) => void;
 }
 
 export interface DocumentsView {
@@ -162,6 +186,28 @@ interface PendingSave {
   sent: boolean;
 }
 
+/**
+ * Una pregunta en camino (Hito 65): de que documento, de que contenido (si
+ * llego otro mientras tanto, la respuesta ya no le sirve) y si salio.
+ */
+interface PendingCheck {
+  id: string;
+  seq: number;
+  sent: boolean;
+}
+
+/** Un pedido de direccion en camino: de que documento y de que version. */
+interface PendingMedia {
+  id: string;
+  version: string | undefined;
+  sent: boolean;
+}
+
+function versionOf(loaded: LoadedDoc | null | undefined): string | undefined {
+  if (loaded === null || loaded === undefined) return undefined;
+  return loaded.kind === 'file' ? loaded.preview.version : loaded.plan.version;
+}
+
 export function useDocuments(
   connection: AgentConnection,
   terminals: readonly TerminalDescriptor[],
@@ -181,6 +227,12 @@ export function useDocuments(
   const scrolls = useRef(new Map<string, number>());
   const pendingSaves = useRef(new Map<string, PendingSave>());
   const savedTimers = useRef(new Map<string, number>());
+  // Hito 65: las preguntas en camino, cuantas veces llego contenido de cada uno y las direcciones.
+  const pendingChecks = useRef(new Map<string, PendingCheck>());
+  const checking = useRef(new Set<string>());
+  const arrivals = useRef(new Map<string, number>());
+  const [medias, setMedias] = useState<ReadonlyMap<string, DocMedia>>(new Map());
+  const pendingMedia = useRef(new Map<string, PendingMedia>());
 
   // Lo de una pestana que se cerro se olvida.
   useEffect(() => {
@@ -209,6 +261,14 @@ export function useDocuments(
       for (const id of stale) next.delete(id);
       return next;
     });
+    setMedias((current) => {
+      const stale = [...current.keys()].filter((id) => !live.has(id));
+      if (stale.length === 0) return current;
+      const next = new Map(current);
+      for (const id of stale) next.delete(id);
+      return next;
+    });
+    for (const id of [...arrivals.current.keys()]) if (!live.has(id)) arrivals.current.delete(id);
   }, [state]);
 
   useEffect(() => {
@@ -285,8 +345,11 @@ export function useDocuments(
   }, []);
 
   useEffect(() => {
-    const arrived = (id: string, loaded: LoadedDoc): void =>
+    // Contenido nuevo: lo que se pregunto del anterior ya no le sirve, y el aviso empieza de cero.
+    const arrived = (id: string, loaded: LoadedDoc): void => {
+      arrivals.current.set(id, (arrivals.current.get(id) ?? 0) + 1);
       setContents((current) => (current.has(id) ? new Map(current).set(id, { loaded, loading: false, failed: false }) : current));
+    };
 
     const offMessage = connection.onMessage((message) => {
       switch (message.type) {
@@ -296,6 +359,31 @@ export function useDocuments(
         case 'plans.content':
           arrived(docId(message.terminalId, 'plan', message.plan.fileName), { kind: 'plan', plan: message.plan });
           break;
+        case 'docs.checked': {
+          const pending = pendingChecks.current.get(message.requestId);
+          if (pending === undefined) break;
+          pendingChecks.current.delete(message.requestId);
+          checking.current.delete(pending.id);
+          const result = message.results[0];
+          // Llego otro contenido mientras se preguntaba: la respuesta es de lo de antes.
+          if (result === undefined || pending.seq !== (arrivals.current.get(pending.id) ?? 0)) break;
+          setContents((current) => {
+            const content = current.get(pending.id);
+            if (content === undefined) return current;
+            const disk = nextDisk(content.disk, result);
+            return disk === content.disk ? current : new Map(current).set(pending.id, { ...content, disk });
+          });
+          break;
+        }
+        case 'files.mediaReady': {
+          const pending = pendingMedia.current.get(message.requestId);
+          if (pending === undefined) break;
+          pendingMedia.current.delete(message.requestId);
+          setMedias((current) =>
+            new Map(current).set(pending.id, { version: pending.version, url: message.url, receivedAt: Date.now() }),
+          );
+          break;
+        }
         case 'files.saved': {
           const pending = pendingSaves.current.get(message.requestId);
           if (pending === undefined) break;
@@ -354,6 +442,27 @@ export function useDocuments(
         }
         pendingSaves.current.delete(requestId);
         updateEdit(pending.id, (edit) => ({ ...edit, saving: false, failure: { kind: 'lost' } }));
+      }
+      // Una pregunta o un pedido de direccion que ya habia salido no va a volver: se suelta, y se pide de nuevo.
+      for (const [requestId, pending] of pendingChecks.current) {
+        if (!pending.sent) {
+          pending.sent = true;
+          continue;
+        }
+        pendingChecks.current.delete(requestId);
+        checking.current.delete(pending.id);
+      }
+      for (const [requestId, pending] of [...pendingMedia.current]) {
+        if (!pending.sent) {
+          pending.sent = true;
+          continue;
+        }
+        pendingMedia.current.delete(requestId);
+        const [terminalId, , key] = pending.id.split('\u0000');
+        if (terminalId === undefined || key === undefined) continue;
+        const retry = crypto.randomUUID();
+        const sent = connection.send({ type: 'files.media', terminalId, requestId: retry, path: key });
+        pendingMedia.current.set(retry, { ...pending, sent });
       }
     });
 
@@ -484,9 +593,43 @@ export function useDocuments(
         scrollOf: (key) => (terminalId === null ? undefined : scrolls.current.get(docId(terminalId, kind, key))),
         editorFor,
         unsaved,
+        check: (key) => {
+          const id = idOf(key);
+          if (terminalId === null || id === null || checking.current.has(id) || editsRef.current.has(id)) return;
+          const content = contentsRef.current.get(id);
+          if (content === undefined || content.loading || versionOf(content.loaded) === undefined) return;
+          const requestId = crypto.randomUUID();
+          const sent = connection.send({
+            type: 'docs.check',
+            terminalId,
+            requestId,
+            docs: [kind === 'file' ? { kind: 'file', path: key } : { kind: 'plan', ref: key }],
+          });
+          checking.current.add(id);
+          pendingChecks.current.set(requestId, { id, seq: arrivals.current.get(id) ?? 0, sent });
+        },
+        keep: (key) => {
+          const id = idOf(key);
+          if (id === null) return;
+          setContents((current) => {
+            const content = current.get(id);
+            return content === undefined || content.disk === undefined ? current : new Map(current).set(id, { ...content, kept: content.disk });
+          });
+        },
+        media: (key) => (terminalId === null ? undefined : medias.get(docId(terminalId, kind, key))),
+        requestMedia: (key) => {
+          const id = idOf(key);
+          if (terminalId === null || id === null || kind !== 'file') return;
+          const version = versionOf(contentsRef.current.get(id)?.loaded);
+          // Uno en camino para esta misma version alcanza.
+          if ([...pendingMedia.current.values()].some((pending) => pending.id === id && pending.version === version)) return;
+          const requestId = crypto.randomUUID();
+          const sent = connection.send({ type: 'files.media', terminalId, requestId, path: key });
+          pendingMedia.current.set(requestId, { id, version, sent });
+        },
       };
     },
-    [activeTerminalId, state, contents, edits, saved, fileWrite, connection, request, updateEdit],
+    [activeTerminalId, state, contents, edits, saved, medias, fileWrite, connection, request, updateEdit],
   );
 
   return useMemo(() => ({ files: stripView('file'), plans: stripView('plan') }), [stripView]);

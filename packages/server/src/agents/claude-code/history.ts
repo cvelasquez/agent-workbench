@@ -24,7 +24,7 @@ import type {
 } from '../adapter.js';
 import type { ModelVariantRegistry } from './model-variants.js';
 import { findSessionFile, sessionsRoot } from './paths.js';
-import { describePlans, readPlan } from './plans-store.js';
+import { describePlans, locatePlan, readPlan } from './plans-store.js';
 import { ClaudeCodeSessionFollower } from './session-follower.js';
 import { scanSessionFile } from './session-scan.js';
 
@@ -164,7 +164,7 @@ export function createClaudeCodeHistory(variants: ModelVariantRegistry): History
     // `follow` respeta `FollowOptions`: la copia propia puede leer de aca (hito 28).
     wholeRead: true,
 
-    plans: { describe: describePlans, read: readPlan },
+    plans: { describe: describePlans, read: readPlan, locate: locatePlan },
 
     // La CLI abre y cierra el archivo en cada linea: el watcher alcanza.
     followPollMs: null,

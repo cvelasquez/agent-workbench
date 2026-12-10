@@ -31,6 +31,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { PlanContent, PlanOrigin, SessionPlan } from '@agent-workbench/shared';
+import { versionOfFile } from '../../doc-version.js';
 import { resolveInside } from '../../path-guard.js';
 import { plansRoot, scratchRoot } from './paths.js';
 
@@ -231,8 +232,20 @@ export async function readPlan(target: PlanTarget, ref: string): Promise<PlanCon
       fileName: ref,
       text: content.subarray(0, MAX_PLAN_BYTES).toString('utf8'),
       truncated,
+      // Con esto el visor pregunta si cambio (Hito 65, §6.31).
+      version: await versionOfFile(absolute, content),
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * Donde esta en el disco un documento, ya validado, para preguntar si cambio
+ * (Hito 65). null si la ref no tiene forma o el guardia la rechaza; uno que se
+ * borro se ubica igual, y la pregunta contesta que ya no esta.
+ */
+export async function locatePlan(target: PlanTarget, ref: string): Promise<string | null> {
+  const parsed = parseRef(ref);
+  return parsed === null ? null : resolveRef(parsed, target);
 }

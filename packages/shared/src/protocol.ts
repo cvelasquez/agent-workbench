@@ -183,13 +183,18 @@ import {
   type SessionPlan,
 } from './conversation.js';
 import {
+  FILE_MEDIA_URL_PATTERN,
   isContentHash,
+  parseDocCheckRef,
+  parseDocCheckResult,
   parseDirectoryListing,
   parseDirectoryPickerListing,
   parseFilePreview,
   parseFileSearchResult,
   type DirectoryListing,
   type DirectoryPickerListing,
+  type DocCheckRef,
+  type DocCheckResult,
   type FilePreview,
   type FileSearchResult,
 } from './files.js';
@@ -828,6 +833,38 @@ export interface ClientSearchFilesMessage {
 export interface ClientReadFileMessage {
   type: 'files.read';
   terminalId: TerminalId;
+  path: string;
+}
+
+/**
+ * Pregunta si cambiaron en el disco los documentos que se estan viendo (Hito
+ * 65, §6.31): un archivo por su ruta relativa, como en `files.read`, y un plan
+ * por su ref, como en `plans.read`. Las mismas guardas que leerlos.
+ *
+ * Solo lo manda una pagina que recibio una `version` con el documento: un
+ * servidor anterior no la manda, y nunca recibe este pedido.
+ */
+export interface ClientCheckDocsMessage {
+  type: 'docs.check';
+  terminalId: TerminalId;
+  /** Eco: la respuesta lo trae. */
+  requestId: string;
+  docs: DocCheckRef[];
+}
+
+/** Cuantos documentos lleva como mucho un `docs.check`: el visor pregunta por el que se ve. */
+export const DOCS_CHECK_MAX = 8;
+
+/**
+ * Pide la direccion de una imagen o un PDF del `cwd` para mostrarlo (Hito 65,
+ * §6.4): el servidor hace las guardas de `files.read`, mira sus bytes y su
+ * tamano, y contesta con un pase. Solo lo manda una pagina que recibio
+ * `FilePreview.media`.
+ */
+export interface ClientFileMediaMessage {
+  type: 'files.media';
+  terminalId: TerminalId;
+  requestId: string;
   path: string;
 }
 
@@ -1636,6 +1673,8 @@ export type ClientMessage =
   | ClientSearchFilesMessage
   | ClientReadFileMessage
   | ClientCheckFilesMessage
+  | ClientCheckDocsMessage
+  | ClientFileMediaMessage
   | ClientWriteFileMessage
   | ClientRevealFileMessage
   | ClientReadPlanMessage
@@ -2274,6 +2313,27 @@ export interface ServerFilesCheckedMessage {
    * Aditivo: un servidor anterior no las manda, y se leen como ninguna.
    */
   directories: string[];
+}
+
+/** Respuesta a `docs.check`, solo al socket que pregunto: una por documento, en el mismo orden. */
+export interface ServerDocsCheckedMessage {
+  type: 'docs.checked';
+  terminalId: TerminalId;
+  requestId: string;
+  results: DocCheckResult[];
+}
+
+/**
+ * Respuesta a `files.media`, solo al socket que pregunto: la direccion con el
+ * pase (`/api/files/media/<pase>`), o null si ya no se puede mostrar (cambio,
+ * crecio de mas, ya no esta). Sin cartel de error: el visor muestra lo de antes.
+ */
+export interface ServerFileMediaMessage {
+  type: 'files.mediaReady';
+  terminalId: TerminalId;
+  requestId: string;
+  path: string;
+  url: string | null;
 }
 
 /** Lo que paso con un `files.write`. */
@@ -2942,6 +3002,8 @@ export type ServerMessage =
   | ServerFilesListingMessage
   | ServerFilePreviewMessage
   | ServerFilesCheckedMessage
+  | ServerDocsCheckedMessage
+  | ServerFileMediaMessage
   | ServerFileSavedMessage
   | ServerFileSearchMessage
   | ServerConversationPlansMessage
@@ -3343,6 +3405,28 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         }
       }
       return { type: 'files.check', terminalId, requestId, paths };
+    }
+    case 'docs.check': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      const rawDocs = record['docs'];
+      if (terminalId === null || requestId === null || !Array.isArray(rawDocs) || rawDocs.length > DOCS_CHECK_MAX) return null;
+      // Uno sin forma invalida el pedido: la respuesta va por posicion, y correria las demas.
+      const docs: DocCheckRef[] = [];
+      for (const candidate of rawDocs) {
+        const doc = parseDocCheckRef(candidate);
+        if (doc === null) return null;
+        docs.push(doc);
+      }
+      return { type: 'docs.check', terminalId, requestId, docs };
+    }
+    case 'files.media': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      const mediaPath = asNonEmptyString(record['path']);
+      return terminalId === null || requestId === null || mediaPath === null
+        ? null
+        : { type: 'files.media', terminalId, requestId, path: mediaPath };
     }
     case 'files.write': {
       const terminalId = asNonEmptyString(record['terminalId']);
@@ -4268,6 +4352,30 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return terminalId === null || requestId === null || existing === null
         ? null
         : { type: 'files.checked', terminalId, requestId, existing, directories };
+    }
+    case 'docs.checked': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      const rawResults = record['results'];
+      if (terminalId === null || requestId === null || !Array.isArray(rawResults)) return null;
+      const results: DocCheckResult[] = [];
+      for (const candidate of rawResults) {
+        const result = parseDocCheckResult(candidate);
+        if (result === null) return null;
+        results.push(result);
+      }
+      return { type: 'docs.checked', terminalId, requestId, results };
+    }
+    case 'files.mediaReady': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      const mediaPath = asNonEmptyString(record['path']);
+      const rawUrl = record['url'];
+      // Solo una direccion de pase de este servidor: nunca algo que haga a la pagina pedir otra cosa.
+      const url = typeof rawUrl === 'string' && FILE_MEDIA_URL_PATTERN.test(rawUrl) ? rawUrl : null;
+      return terminalId === null || requestId === null || mediaPath === null
+        ? null
+        : { type: 'files.mediaReady', terminalId, requestId, path: mediaPath, url };
     }
     case 'files.saved': {
       const terminalId = asNonEmptyString(record['terminalId']);

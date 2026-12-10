@@ -16,6 +16,8 @@
  *    en que el resaltador parte una linea.
  *  - **Un enlace de un .md** abre otro documento del proyecto, y nunca algo de
  *    afuera.
+ *  - **Si cambio en el disco** (Hito 65): que aviso corresponde a cada estado,
+ *    nada mientras se edita, y la cache que no relee lo que no cambio.
  *
  * Puro: no carga React, ni un navegador, ni el servidor.
  */
@@ -340,6 +342,89 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
     /event\.key\.toLowerCase\(\) === 's'/.test(viewer) && !/Escape/.test(viewer.slice(viewer.indexOf('function FileEditor'))));
   check('7.12 lo que se edita no va a sessionStorage, y F5 con algo sin guardar pregunta',
     !/sessionStorage[^\n]*edit/i.test(documents) && documents.includes("window.addEventListener('beforeunload', onBeforeUnload)"));
+}
+
+// --- 8. Si el documento cambio en el disco (Hito 65, §6.31) -----------------------------
+{
+  const { readFileSync } = await import('node:fs');
+  const { DOC_CHECK_INTERVAL_MS, docFreshness, nextDisk } = await import('../../web/src/doc-freshness.ts');
+  const { DocVersions, HASHED_VERSION_MAX_BYTES, hashVersion, statVersion, versionOfRead } = await import('../src/doc-version.ts');
+  const v = (version) => ({ state: 'version', version });
+  const gone = { state: 'gone' };
+
+  check('8.1 al dia, o sin preguntar todavia: nada',
+    docFreshness('a', v('a'), undefined, false) === 'current' && docFreshness('a', undefined, undefined, false) === 'current');
+  check('8.2 cambio: el aviso', docFreshness('a', v('b'), undefined, false) === 'changed');
+  check('8.3 "Seguir con esta": la marca, para esa version', docFreshness('a', v('b'), v('b'), false) === 'older');
+  check('8.4 si vuelve a cambiar, vuelve el aviso', docFreshness('a', v('c'), v('b'), false) === 'changed');
+  check('8.5 ya no esta: el aviso; "Seguir con esta": la marca',
+    docFreshness('a', gone, undefined, false) === 'gone' && docFreshness('a', gone, gone, false) === 'goneKept');
+  check('8.6 vuelve con otra version despues de "ya no esta": el aviso; igual a lo que se ve: nada',
+    docFreshness('a', v('d'), gone, false) === 'changed' && docFreshness('a', v('a'), gone, false) === 'current');
+  check('8.7 mientras se edita, nada (§6.36)',
+    docFreshness('a', v('b'), undefined, true) === 'current' && docFreshness('a', gone, undefined, true) === 'current');
+  check('8.8 un documento sin version (un plan de Codex que no es un archivo) no avisa nunca',
+    docFreshness(undefined, v('b'), undefined, false) === 'current');
+  const previous = v('a');
+  check('8.9 "no se pudo mirar" no cambia nada, y la misma respuesta devuelve lo mismo',
+    nextDisk(previous, { state: 'unknown' }) === previous && nextDisk(previous, v('a')) === previous && nextDisk(previous, v('b'))?.version === 'b');
+  check('8.10 pregunta cada 5 s', DOC_CHECK_INTERVAL_MS === 5_000);
+
+  // La cache, con un disco de mentira que cuenta lecturas.
+  const disk = new Map();
+  const missing = () => Object.assign(new Error('no esta'), { code: 'ENOENT' });
+  const fakeFs = {
+    stat: async (file) => {
+      const entry = disk.get(file);
+      if (entry === undefined) throw missing();
+      return { size: entry.content.length, mtimeMs: entry.mtimeMs, isFile: () => true };
+    },
+    readFile: async (file) => {
+      const entry = disk.get(file);
+      if (entry === undefined) throw missing();
+      return entry.content;
+    },
+  };
+  const versions = new DocVersions(fakeFs);
+  disk.set('/p/a.md', { content: Buffer.from('uno'), mtimeMs: 1_000 });
+  const first = await versions.check('/p/a.md');
+  const second = await versions.check('/p/a.md');
+  check('8.11 sin cambios no relee: un stat y nada mas',
+    versions.reads === 1 && first.version === second.version && first.version === hashVersion(Buffer.from('uno')), `${versions.reads} lecturas`);
+  disk.set('/p/a.md', { content: Buffer.from('uno'), mtimeMs: 2_000 });
+  const touched = await versions.check('/p/a.md');
+  check('8.12 el mismo contenido con otra fecha da la misma version: el agente que reescribe lo mismo no avisa',
+    touched.version === first.version && versions.reads === 2);
+  disk.set('/p/a.md', { content: Buffer.from('dos'), mtimeMs: 3_000 });
+  check('8.13 otro contenido, otra version', (await versions.check('/p/a.md')).version !== first.version);
+  disk.delete('/p/a.md');
+  check('8.14 borrado: gone', (await versions.check('/p/a.md')).state === 'gone');
+  const busy = new DocVersions({ stat: async () => { throw Object.assign(new Error('tomado'), { code: 'EBUSY' }); }, readFile: fakeFs.readFile });
+  check('8.15 tomado por otro programa: unknown, no "ya no esta"', (await busy.check('/p/x')).state === 'unknown');
+  disk.set('/p/grande.bin', { content: Buffer.alloc(HASHED_VERSION_MAX_BYTES + 1), mtimeMs: 5_000 });
+  const before = versions.reads;
+  const big = await versions.check('/p/grande.bin');
+  check('8.16 uno de mas de 512 KB se mira por tamano y fecha, sin leerlo',
+    versions.reads === before && big.version === statVersion({ size: HASHED_VERSION_MAX_BYTES + 1, mtimeMs: 5_000 }));
+  const content = Buffer.from('hola');
+  check('8.17 la version de lo que se mostro es la misma que la de preguntar',
+    versionOfRead(content, true, { size: 4, mtimeMs: 1 }) === hashVersion(content) &&
+      versionOfRead(content, false, { size: 9, mtimeMs: 1 }) === statVersion({ size: 9, mtimeMs: 1 }));
+
+  const viewer = readFileSync(new URL('../../web/src/DocumentViewer.tsx', import.meta.url), 'utf8');
+  const documents = readFileSync(new URL('../../web/src/useDocuments.ts', import.meta.url), 'utf8');
+  check('8.18 el visor pregunta solo con la ventana enfocada y nunca mientras se edita',
+    /document\.visibilityState === 'visible' && document\.hasFocus\(\)/.test(viewer) &&
+      viewer.includes('const checkable = shownVersion !== undefined && onCheck !== undefined && !editing;') &&
+      /checking\.current\.has\(id\) \|\| editsRef\.current\.has\(id\)/.test(documents));
+  check('8.19 una respuesta de antes de que llegara otro contenido no se usa',
+    /pending\.seq !== \(arrivals\.current\.get\(pending\.id\) \?\? 0\)/.test(documents));
+  const preview = readFileSync(new URL('../../web/src/FilePreviewView.tsx', import.meta.url), 'utf8');
+  check('8.21 un enlace del PDF pregunta antes de dejar la app, solo con el foco en el PDF; el marco va sin sandbox (no se dibuja)',
+    /document\.activeElement !== frameRef\.current\) return;\s*event\.preventDefault\(\);/.test(preview) &&
+      preview.includes('<iframe ref={frameRef} className="doc-media-pdf"') && !/<iframe[^>]*sandbox/.test(preview));
+  check('8.20 avisa y no recarga solo: la version nueva se pide con un boton, y el visor nunca recarga por su cuenta',
+    /freshness === 'changed'[\s\S]{0,300}onClick=\{onReload\}/.test(viewer) && !/onReload\(/.test(viewer));
 }
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);

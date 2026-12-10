@@ -19,6 +19,10 @@
  *    usuario no lista `.claude`, no lo recorre y no lee nada de adentro, ni por
  *    una junction.
  *  - **El protocolo** de `files.write` y `files.saved`.
+ *  - **Imagenes y PDF** (Hito 65, §6.4): por sus bytes y no por su nombre, con
+ *    tope, solo la cabeza del archivo, las guardas de leer tambien para el pase,
+ *    y la ruta que nunca recibe un nombre ni sirve lo que cambio despues del
+ *    pase. Y la version con que el visor pregunta si un archivo cambio (§6.31).
  *
  * Trabaja sobre una carpeta temporal propia y un home falso. No lanza ninguna
  * CLI ni toca un proyecto real.
@@ -338,6 +342,177 @@ let cliLink = false;
       socket.includes('searchFiles(cwd, message.query, await folders') &&
       socket.includes('readPreview(cwd, message.path, await folders)') &&
       /case 'files\.reveal':[\s\S]{0,600}\(await folders\)\.contains\(absolute\)/.test(socket));
+}
+
+// --- 7. Imagenes y PDF, y si un archivo cambio (Hito 65, §6.4, §6.31) ------------------
+{
+  const { readFileSync } = await import('node:fs');
+  const { open: openFile } = await import('node:fs/promises');
+  const { once } = await import('node:events');
+  const { DocVersions } = await import('../src/doc-version.ts');
+  const { fileVersion, locateMedia, resolveForFiles } = await import('../src/file-browser.ts');
+  const { MediaPasses, MEDIA_MAX_BYTES, HOST_OWNER, deviceOwner, mediaUrl, serveMedia } = await import('../src/media-passes.ts');
+
+  const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(40, 7)]);
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 9)]);
+  // Un PDF sin un NUL en el primer bloque: antes se mostraba como texto.
+  const PDF = Buffer.from('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'latin1');
+  await mkdir(path.join(project, 'media'), { recursive: true });
+  await writeFile(path.join(project, 'media', 'foto.png'), PNG);
+  await writeFile(path.join(project, 'media', 'doc.pdf'), PDF);
+  await writeFile(path.join(project, 'media', 'falso.png'), '<html><script>alert(1)</script></html>');
+  await writeFile(path.join(project, 'media', 'falso.pdf'), '<html><body>no soy un PDF</body></html>');
+  await writeFile(path.join(project, 'media', 'sin-extension'), PNG);
+  await writeFile(path.join(project, 'media', 'dibujo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  // Uno de mas del tope, sin escribir 30 MB: la cabecera y el resto en cero.
+  const bigPdf = path.join(project, 'media', 'enorme.pdf');
+  const handle = await openFile(bigPdf, 'w');
+  await handle.write(PDF, 0, PDF.length, 0);
+  await handle.truncate(MEDIA_MAX_BYTES.pdf + 1);
+  await handle.close();
+  await writeFile(path.join(cliDir, 'captura.png'), PNG);
+
+  const png = await readPreview(project, 'media/foto.png', folders);
+  check('7.1 una imagen se reconoce por sus bytes: binaria, con media', png.binary === true && json(png.media) === json({ kind: 'image', mediaType: 'image/png' }));
+  check('7.2 control: el PDF del fixture no trae un NUL', !PDF.includes(0));
+  const pdf = await readPreview(project, 'media/doc.pdf', folders);
+  check('7.3 un PDF se reconoce por su cabecera aunque parezca texto', pdf.binary === true && json(pdf.media) === json({ kind: 'pdf', mediaType: 'application/pdf' }));
+  const fakePng = await readPreview(project, 'media/falso.png', folders);
+  const fakePdf = await readPreview(project, 'media/falso.pdf', folders);
+  check('7.4 un .png que no es imagen y un .pdf que es HTML: lo de siempre, sin media',
+    fakePng.media === undefined && fakePng.binary === false && fakePdf.media === undefined && fakePdf.binary === false);
+  check('7.5 una imagen sin extension se reconoce igual', (await readPreview(project, 'media/sin-extension', folders)).media?.kind === 'image');
+  check('7.6 un SVG no se muestra como imagen: puede llevar codigo', (await readPreview(project, 'media/dibujo.svg', folders)).media === undefined);
+  check('7.7 control: el PDF enorme pasa el tope', (await stat(bigPdf)).size > MEDIA_MAX_BYTES.pdf);
+  const big = await readPreview(project, 'media/enorme.pdf', folders);
+  check('7.8 uno de mas del tope: binario y sin media, "No se muestra"', big.binary === true && big.media === undefined);
+
+  const browser = readFileSync(new URL('../src/file-browser.ts', import.meta.url), 'utf8');
+  const previewBody = browser.slice(browser.indexOf('export async function readPreview'), browser.indexOf('export async function fileVersion'));
+  check('7.9 la vista previa lee solo la cabeza: un archivo grande no se carga entero',
+    previewBody.length > 0 && !/readFile\(/.test(previewBody) && previewBody.includes('readHead(absolute, MAX_PREVIEW_BYTES + 1)'));
+
+  // La version: la de lo que se mostro y la de lo que se pregunta despues coinciden.
+  const lf = await readPreview(project, 'lf.env', folders);
+  const versions = new DocVersions();
+  const asked = await fileVersion(project, 'lf.env', folders, versions);
+  check('7.10 todo llega con su version, y preguntar da la misma mientras no cambie',
+    lf.version === sha(await readFile(path.join(project, 'lf.env'))) && asked.state === 'version' && asked.version === lf.version && png.version === sha(PNG),
+    json({ shown: lf.version, asked }));
+  check('7.11 uno grande se versiona por tamano y fecha', big.version?.startsWith('s:') === true);
+  check('7.12 uno que se borro: gone', (await fileVersion(project, 'no-esta.md', folders, versions)).state === 'gone');
+  const readsBefore = versions.reads;
+  const outsideVersion = await fileVersion(project, '../afuera/secreto.txt', folders, versions);
+  const cliVersion = await fileVersion(home, '.claude/.credentials.json', folders, versions);
+  const linkVersion = cliLink ? await fileVersion(home, 'enlace-cli/.credentials.json', folders, versions) : { state: 'unknown' };
+  if (!cliLink) console.log('OMITIDO 7.13 por el enlace: el sistema no dejo crear la junction');
+  check('7.13 fuera del proyecto, en la carpeta de una CLI o por un enlace hacia ella: unknown, sin leer nada',
+    outsideVersion.state === 'unknown' && cliVersion.state === 'unknown' && linkVersion.state === 'unknown' && versions.reads === readsBefore);
+
+  // Las guardas del pase son las de leer.
+  const located = await locateMedia(project, 'media/foto.png', folders);
+  check('7.14 una imagen del proyecto se ubica para darle un pase', located !== null && located.media.mediaType === 'image/png');
+  check('7.15 un .png que no es imagen, o uno de mas del tope, no',
+    (await locateMedia(project, 'media/falso.png', folders)) === null && (await locateMedia(project, 'media/enorme.pdf', folders)) === null);
+  const outsideMedia = await thrown(locateMedia(project, '../afuera/secreto.txt', folders));
+  const cliMedia = await thrown(locateMedia(home, '.claude/captura.png', folders));
+  const linkMedia = cliLink ? await thrown(locateMedia(home, 'enlace-cli/captura.png', folders)) : new InvalidPathError({ key: 'cliFolderClosed' });
+  check('7.16 ni fuera del proyecto ni en la carpeta de una CLI, ni por un enlace hacia ella, aunque sea una imagen',
+    outsideMedia instanceof InvalidPathError && cliMedia instanceof InvalidPathError && cliMedia.text.key === 'cliFolderClosed' &&
+      linkMedia instanceof InvalidPathError);
+
+  // El pase.
+  let now = 1_000_000;
+  const passes = new MediaPasses(() => now, 10 * 60_000);
+  const grant = { owner: HOST_OWNER, mediaType: 'image/png', fileName: 'foto.png', locate: () => resolveForFiles(project, 'media/foto.png', folders) };
+  const pass = passes.issue(grant);
+  check('7.17 el pase: 128 bits al azar, uno distinto cada vez', /^[A-Za-z0-9_-]{22}$/.test(pass) && passes.issue(grant) !== pass);
+  check('7.18 le sirve a quien lo pidio, y a otro no', passes.redeem(pass, HOST_OWNER) === grant && passes.redeem(pass, deviceOwner('tel')) === null);
+  check('7.19 una ruta o un nombre no son un pase',
+    passes.redeem('foto.png', HOST_OWNER) === null && passes.redeem('../../afuera/secreto.txt', HOST_OWNER) === null);
+  now += 10 * 60_000;
+  check('7.20 vence a los 10 minutos', passes.redeem(pass, HOST_OWNER) === null);
+
+  // La ruta, con un express de verdad en loopback y la misma funcion que sirve.
+  const express = (await import('express')).default;
+  const app = express();
+  const routePasses = new MediaPasses();
+  app.get('/api/files/media/:pass', (request, response) => {
+    const found = routePasses.redeem(String(request.params.pass), HOST_OWNER);
+    if (found === null) {
+      response.status(404).end();
+      return;
+    }
+    void serveMedia(request, response, found);
+  });
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const issue = (relative, mediaType) =>
+      mediaUrl(routePasses.issue({ owner: HOST_OWNER, mediaType, fileName: path.basename(relative), locate: () => resolveForFiles(project, relative, folders) }));
+
+    const whole = await fetch(base + issue('media/foto.png', 'image/png'));
+    const body = Buffer.from(await whole.arrayBuffer());
+    check('7.21 la ruta sirve la imagen con el tipo de su firma, nosniff, sin cache, inline y sin referer',
+      whole.status === 200 && whole.headers.get('content-type') === 'image/png' && whole.headers.get('x-content-type-options') === 'nosniff' &&
+        whole.headers.get('cache-control') === 'no-store' && /^inline;/.test(whole.headers.get('content-disposition') ?? '') && body.equals(PNG) &&
+        whole.headers.get('referrer-policy') === 'no-referrer');
+    const pdfUrl = issue('media/doc.pdf', 'application/pdf');
+    const part = await fetch(base + pdfUrl, { headers: { Range: 'bytes=0-7' } });
+    const partBody = Buffer.from(await part.arrayBuffer());
+    check('7.22 por partes, si el visor lo pide (S6)',
+      part.status === 206 && part.headers.get('content-range') === `bytes 0-7/${PDF.length}` && partBody.equals(PDF.subarray(0, 8)));
+    const beyond = await fetch(base + pdfUrl, { headers: { Range: `bytes=${PDF.length + 10}-` } });
+    check('7.23 un tramo fuera del archivo: 416', beyond.status === 416);
+    const byName = await fetch(base + '/api/files/media/foto.png');
+    const byPath = await fetch(base + '/api/files/media/' + encodeURIComponent('../media/foto.png'));
+    check('7.24 la ruta nunca recibe un nombre de archivo', byName.status === 404 && byPath.status === 404);
+
+    // Cambiado entre el pase y la descarga.
+    const swap = path.join(project, 'media', 'cambia.png');
+    await writeFile(swap, PNG);
+    const swapUrl = issue('media/cambia.png', 'image/png');
+    await writeFile(swap, '<html><script>alert(1)</script></html>');
+    const swapped = await fetch(base + swapUrl);
+    await writeFile(swap, JPEG);
+    const otherImage = await fetch(base + swapUrl);
+    check('7.25 un archivo cambiado por uno que no es imagen, o por otra imagen, no se sirve con el pase viejo',
+      swapped.status === 404 && otherImage.status === 404 && swapped.headers.get('content-type')?.startsWith('text/plain') === true);
+    await rm(swap);
+    const deleted = await fetch(base + swapUrl);
+    check('7.26 uno que se borro: 404', deleted.status === 404);
+  } finally {
+    server.close();
+  }
+
+  // El protocolo.
+  const client = (message) => shared.parseClientMessage(json(message));
+  const server2 = (message) => shared.parseServerMessage(json(message));
+  const check1 = { type: 'docs.check', terminalId: 't1', requestId: 'r1', docs: [{ kind: 'file', path: 'a.md' }, { kind: 'plan', ref: 'proj:docs/plan.md' }] };
+  check('7.27 docs.check pasa con archivos por ruta y planes por ref', json(client(check1)) === json(check1));
+  check('7.28 uno sin forma, o demasiados, no pasa: la respuesta va por posicion',
+    client({ ...check1, docs: [{ kind: 'file' }] }) === null && client({ ...check1, docs: Array.from({ length: shared.DOCS_CHECK_MAX + 1 }, () => ({ kind: 'file', path: 'a' })) }) === null);
+  const checked = { type: 'docs.checked', terminalId: 't1', requestId: 'r1', results: [{ state: 'version', version: lf.version }, { state: 'gone' }, { state: 'unknown' }] };
+  check('7.29 docs.checked con version, gone y unknown', json(server2(checked)) === json(checked));
+  const media = { type: 'files.media', terminalId: 't1', requestId: 'r2', path: 'media/foto.png' };
+  check('7.30 files.media pasa con la ruta relativa', json(client(media)) === json(media));
+  const ready = { type: 'files.mediaReady', terminalId: 't1', requestId: 'r2', path: 'media/foto.png', url: '/api/files/media/' + 'a'.repeat(22) };
+  check('7.31 files.mediaReady solo acepta una direccion de pase de este servidor',
+    server2(ready)?.url === ready.url && server2({ ...ready, url: 'https://ejemplo.com/x.png' })?.url === null && server2({ ...ready, url: '/api/notes/files/x' })?.url === null);
+  check('7.32 la vista previa conserva version y media; media sin binario, o con un tipo que no es el suyo, se descarta',
+    json(shared.parseFilePreview(png)) === json(png) &&
+      shared.parseFilePreview({ ...png, binary: false }).media === undefined &&
+      shared.parseFilePreview({ ...png, media: { kind: 'pdf', mediaType: 'image/png' } }).media === undefined &&
+      shared.parseFilePreview({ ...png, media: { kind: 'image', mediaType: 'image/svg+xml' } }).media === undefined);
+  const plan = shared.parsePlanContent({ fileName: 'proj:plan.md', text: 'x', truncated: false, version: lf.version });
+  check('7.33 un plan conserva su version; sin forma, se descarta',
+    plan?.version === lf.version && shared.parsePlanContent({ fileName: 'p', text: 'x', truncated: false, version: 'con espacios' })?.version === undefined);
+
+  const socket = readFileSync(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  check('7.34 docs.check y files.media pasan por las guardas de leer',
+    /case 'docs\.check':[\s\S]{0,900}fileVersion\(cwd, doc\.path, closed, docVersions\)/.test(socket) &&
+      /case 'files\.media':[\s\S]{0,500}locateMedia\(cwd, relativePath, closed\)[\s\S]{0,700}locate: \(\) => resolveForFiles\(cwd, relativePath, closed\)/.test(socket));
 }
 
 await rm(root, { recursive: true, force: true });

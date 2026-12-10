@@ -24,11 +24,12 @@
  * crea el propio chequeo.
  */
 
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { toPlanRefs } from '../src/agents/claude-code/jsonl-events.ts';
-import { describePlans, readPlan } from '../src/agents/claude-code/plans-store.ts';
+import { describePlans, locatePlan, readPlan } from '../src/agents/claude-code/plans-store.ts';
+import { hashVersion } from '../src/doc-version.ts';
 import { scratchRoot } from '../src/agents/claude-code/paths.ts';
 
 let failures = 0;
@@ -315,6 +316,19 @@ check(
 
 const readScratch = await readPlan(target, 'tmp:scratchpad/hito-31-spec.md');
 check('uno de la temporal tambien', readScratch !== null && readScratch.text.startsWith('# Spec'));
+
+// Hito 65 (§6.31): la version de lo que se leyo, y la ruta para preguntar despues si cambio.
+const planFile = path.join(cwd, 'plans', 'plan-de-sincronizacion.md');
+check('un plan trae la version de lo que se leyo: la huella de su contenido',
+  readProject !== null && readProject.version === hashVersion(await readFile(planFile)), String(readProject?.version));
+check('para preguntar si cambio se ubica por su ref, con el mismo guardia que al leerlo',
+  (await locatePlan(target, 'proj:plans/plan-de-sincronizacion.md')) === planFile &&
+    (await locatePlan(target, 'proj:../afuera.md')) === null &&
+    (await locatePlan({ cwd: '', sessionId: '' }, 'proj:plans/plan-de-sincronizacion.md')) === null &&
+    (await locatePlan(noSession, 'tmp:scratchpad/hito-31-spec.md')) === null);
+const hubSource = await readFile(new URL('../src/conversation-hub.ts', import.meta.url), 'utf8');
+check('y solo de uno que la conversacion nombro, como al leerlo',
+  /async planVersion\([\s\S]{0,400}if \(!entry\.follower\.getPlanFiles\(\)\.includes\(fileName\)\) return UNKNOWN_VERSION;\s*const absolute = await plans\.locate\(/.test(hubSource));
 
 check(
   'una ref valida de una pestana sin cwd no se lee',

@@ -7,6 +7,7 @@
  */
 
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
@@ -68,7 +69,9 @@ import { DraftTabs, draftEntriesOf, draftOwnerOf, submitClearsDraft, type DraftS
 import type { ConversationHub } from './conversation-hub.js';
 import { debugLog } from './debug.js';
 import { cliFolders } from './cli-folders.js';
-import { existingPaths, listDirectory, readPreview, searchFiles } from './file-browser.js';
+import { docVersions, UNKNOWN_VERSION } from './doc-version.js';
+import { existingPaths, fileVersion, listDirectory, locateMedia, readPreview, resolveForFiles, searchFiles } from './file-browser.js';
+import { HOST_OWNER, deviceOwner, mediaUrl, type MediaPasses } from './media-passes.js';
 import { FileWriteError, saveProjectFile } from './file-write.js';
 import { readDiff } from './git-repo.js';
 import { GlobalSearchSlot } from './global-search.js';
@@ -236,6 +239,8 @@ export interface TerminalSocketOptions {
   restored: Promise<unknown>;
   /** Hito 52: las otras instancias de la app que corren sobre la misma carpeta. Ausente: ninguna. */
   instances?: Pick<RunningInstances, 'othersRunning'>;
+  /** Hito 65: los pases de las imagenes y los PDF del visor, que sirve la ruta HTTP. */
+  mediaPasses: MediaPasses;
 }
 
 export function attachTerminalSocket(options: TerminalSocketOptions): () => void {
@@ -259,6 +264,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     worktrees,
     locations,
     scheduled,
+    mediaPasses,
   } = options;
 
   const pasteStore = options.pasteStore ?? new PasteStore();
@@ -3116,6 +3122,56 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
             } catch (error) {
               sendPathError(error, serverText('fileReadFailed'));
             }
+          })();
+          break;
+
+        /*
+          Si cambiaron en el disco los documentos que se ven (Hito 65, §6.31).
+          El visor pregunta cada 5 s por el que se ve; sin cartel de error para
+          ningun caso: lo que no se pudo mirar contesta `unknown`, y el visor
+          no cambia nada.
+        */
+        case 'docs.check':
+          void (async () => {
+            const { terminalId, requestId, docs } = message;
+            const cwd = cwdOf(terminalId);
+            const results = await Promise.all(
+              docs.map((doc) =>
+                (doc.kind === 'plan'
+                  ? conversations.planVersion(terminalId, doc.ref, docVersions)
+                  : cwd === null
+                    ? Promise.resolve(UNKNOWN_VERSION)
+                    : folders.then((closed) => fileVersion(cwd, doc.path, closed, docVersions))
+                ).catch(() => UNKNOWN_VERSION),
+              ),
+            );
+            send(socket, { type: 'docs.checked', terminalId, requestId, results });
+          })();
+          break;
+
+        /*
+          La direccion de una imagen o un PDF de Archivos (Hito 65, §6.4): con
+          las guardas de `files.read`, un pase que vale solo para este equipo.
+          La ruta HTTP vuelve a mirar todo al servir (`media-passes.ts`).
+        */
+        case 'files.media':
+          void (async () => {
+            const { terminalId, requestId, path: relativePath } = message;
+            const cwd = cwdOf(terminalId);
+            const closed = await folders;
+            const found = cwd === null ? null : await locateMedia(cwd, relativePath, closed).catch(() => null);
+            const url =
+              cwd === null || found === null
+                ? null
+                : mediaUrl(
+                    mediaPasses.issue({
+                      owner: deviceId === null ? HOST_OWNER : deviceOwner(deviceId),
+                      mediaType: found.media.mediaType,
+                      fileName: path.basename(found.absolute),
+                      locate: () => resolveForFiles(cwd, relativePath, closed),
+                    }),
+                  );
+            send(socket, { type: 'files.mediaReady', terminalId, requestId, path: relativePath, url });
           })();
           break;
 

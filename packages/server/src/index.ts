@@ -28,6 +28,7 @@ import {
   buildDeviceCookie,
   buildTokenCookie,
   createSessionToken,
+  matchCredential,
   readPairingCode,
 } from './security.js';
 import { appConfigDir } from './paths.js';
@@ -44,6 +45,7 @@ import {
 } from './startup-summary.js';
 import { NotesStore } from './notes-store.js';
 import { safeFileName } from './attachments.js';
+import { HOST_OWNER, MediaPasses, deviceOwner, serveMedia } from './media-passes.js';
 import { DraftStore, workspaceDraftOwners } from './draft-store.js';
 import { ScheduledMessageStore } from './scheduled-messages/store.js';
 import { RunningInstances } from './scheduled-messages/instances.js';
@@ -581,6 +583,26 @@ async function main(): Promise<void> {
     response.attachment(safeFileName(file.name));
     response.type('application/octet-stream').send(Buffer.from(file.data, 'base64'));
   });
+
+  /*
+    Las imagenes y los PDF del visor (Hito 65, §6.4): la ruta recibe un pase,
+    nunca un nombre de archivo, y el pase vale solo para quien lo pidio, la PC
+    o ese equipo. Al servir se vuelve a mirar todo (`media-passes.ts`).
+  */
+  const mediaPasses = new MediaPasses();
+  remote.onRevoked((deviceId) => mediaPasses.revokeDevice(deviceId));
+  app.get('/api/files/media/:pass', (request: Request, response: Response) => {
+    const credential = matchCredential(request, token, remote.verifier());
+    const owner = credential === null ? null : credential.kind === 'device' ? deviceOwner(credential.deviceId) : HOST_OWNER;
+    const pass = request.params['pass'];
+    const grant = owner === null || typeof pass !== 'string' ? null : mediaPasses.redeem(pass, owner);
+    if (grant === null) {
+      response.setHeader('Cache-Control', 'no-store');
+      response.status(404).type('text/plain').send(NOT_FOUND_TEXT);
+      return;
+    }
+    void serveMedia(request, response, grant);
+  });
   const closeUi = isProduction ? mountBuiltUi(app) : await mountDevUi(app, httpServer);
 
   const detachSocket = attachTerminalSocket({
@@ -606,6 +628,7 @@ async function main(): Promise<void> {
     scheduled,
     restored,
     instances,
+    mediaPasses,
   });
 
   // El indice arranca en segundo plano: 3,2 s en frio no pueden demorar la URL.

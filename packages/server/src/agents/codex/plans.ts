@@ -1,7 +1,7 @@
 import type { PlanContent, SessionPlan } from '@agent-workbench/shared';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { describePlans, readPlan } from '../claude-code/plans-store.js';
+import { describePlans, locatePlan, readPlan } from '../claude-code/plans-store.js';
 
 const PREFIX = 'codex-plan:';
 const DOCUMENT_PREFIX = 'codex-doc:';
@@ -214,4 +214,11 @@ export async function readCodexPlan(target: { cwd: string; sessionId: string }, 
   if (ref.startsWith('proj:')) return readPlan(target, ref);
   const text = decode(ref);
   return text === null ? null : { fileName: ref, text, truncated: false };
+}
+
+/** Donde esta un plan de Codex que es un archivo (Hito 65); uno dentro de la conversacion no esta en el disco. */
+export async function locateCodexPlan(target: { cwd: string; sessionId: string }, ref: string): Promise<string | null> {
+  const location = decodeDocument(ref);
+  if (location !== null) return locatePlan(location.target, location.projectRef);
+  return ref.startsWith('proj:') ? locatePlan(target, ref) : null;
 }

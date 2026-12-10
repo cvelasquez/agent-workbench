@@ -18,17 +18,23 @@
  *    a montar con cada documento. Si el archivo cambio en el disco mientras se
  *    editaba, lo tuyo ya no se guarda: se descarta, o se pasa a mano a la
  *    version nueva con la lista de tus cambios al lado.
+ *  - **Avisa si cambio en el disco** (Hito 65, §6.31): pregunta cada 5 s por el
+ *    que se ve, con la ventana enfocada, y al enfocarla (`doc-freshness.ts`).
+ *    No recarga solo: "Ver la version nueva" o "Seguir con esta".
+ *  - **Muestra imagenes y PDF de Archivos** (Hito 65, §6.4), por una direccion
+ *    con pase (`MediaPreview`).
  */
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { DiffLines } from './DiffView.js';
+import { DOC_CHECK_INTERVAL_MS, docFreshness } from './doc-freshness.js';
 import { isMarkdownPath, resolveDocLink } from './doc-search.js';
 import type { DocMode, OpenDoc } from './doc-tabs.js';
-import { CodePreview, PreviewActions } from './FilePreviewView.js';
+import { CodePreview, MediaPreview, PreviewActions, pdfViewerAvailable } from './FilePreviewView.js';
 import { t } from './i18n/index.js';
 import { serverTextMessage } from './i18n/server-text.js';
 import { Markdown } from './Markdown.js';
-import type { DocContent, DocEditor } from './useDocuments.js';
+import type { DocContent, DocEditor, DocMedia } from './useDocuments.js';
 import { useDocSearch } from './useDocSearch.js';
 
 interface DocumentViewerProps {
@@ -53,6 +59,15 @@ interface DocumentViewerProps {
   editor?: DocEditor | null;
   /** El boton de poner la ruta en tu mensaje, al lado de ⟳. Lo arma Archivos, que es quien la sabe. */
   insertButton?: ReactNode;
+  /** Hito 65: pregunta si cambio en el disco. El visor lo llama cada 5 s mientras se ve. */
+  onCheck?: () => void;
+  /** "Seguir con esta": el aviso se va hasta que vuelva a cambiar. */
+  onKeep?: () => void;
+  /** "Cerrar", cuando ya no esta en el disco. */
+  onCloseDoc?: () => void;
+  /** Solo en Archivos: la direccion de la imagen o el PDF, y pedirla. */
+  media?: DocMedia;
+  onRequestMedia?: () => void;
 }
 
 export function DocumentViewer({
@@ -69,6 +84,11 @@ export function DocumentViewer({
   onScrollChange,
   editor = null,
   insertButton,
+  onCheck,
+  onKeep,
+  onCloseDoc,
+  media,
+  onRequestMedia,
 }: DocumentViewerProps): JSX.Element {
   const [query, setQuery] = useState('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -77,6 +97,7 @@ export function DocumentViewer({
   const loaded = content?.loaded ?? null;
   const text = loaded === null ? '' : loaded.kind === 'file' ? loaded.preview.text : loaded.plan.text;
   const binary = loaded !== null && loaded.kind === 'file' && loaded.preview.binary;
+  const fileMedia = loaded !== null && loaded.kind === 'file' ? loaded.preview.media : undefined;
   const truncated = loaded !== null && (loaded.kind === 'file' ? loaded.preview.truncated : loaded.plan.truncated);
   const markdown =
     loaded !== null &&
@@ -94,6 +115,32 @@ export function DocumentViewer({
     restored.current = true;
     if (initialScroll !== undefined && scrollRef.current !== null) scrollRef.current.scrollTop = initialScroll;
   }, [loaded, initialScroll]);
+
+  /*
+    Hito 65: si cambio en el disco. Se pregunta por el que se ve, al mostrarlo,
+    cada 5 s con la ventana enfocada y al enfocarla; nunca mientras se edita
+    (§6.36). Un documento que no trajo version (un plan de Codex que no es un
+    archivo, un servidor anterior) no pregunta.
+  */
+  const shownVersion = loaded === null ? undefined : loaded.kind === 'file' ? loaded.preview.version : loaded.plan.version;
+  const editing = editor !== null && editor.edit !== null;
+  const freshness = docFreshness(shownVersion, content?.disk, content?.kept, editing);
+  const checkable = shownVersion !== undefined && onCheck !== undefined && !editing;
+  const checkRef = useRef(onCheck);
+  checkRef.current = onCheck;
+  useEffect(() => {
+    if (!checkable) return;
+    const tick = (): void => {
+      if (document.visibilityState === 'visible' && document.hasFocus()) checkRef.current?.();
+    };
+    tick();
+    const timer = window.setInterval(tick, DOC_CHECK_INTERVAL_MS);
+    window.addEventListener('focus', tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', tick);
+    };
+  }, [checkable]);
 
   const localLink =
     onOpenLink === undefined || loaded === null || loaded.kind !== 'file'
@@ -168,6 +215,12 @@ export function DocumentViewer({
           </button>
         )}
         {insertButton}
+        {freshness === 'older' && (
+          <button className="link-button doc-fresh-mark" onClick={onReload} title={t('docs.fresh.olderTitle')}>
+            {t('docs.fresh.older')}
+          </button>
+        )}
+        {freshness === 'goneKept' && <span className="doc-fresh-mark doc-fresh-gone">{t('docs.fresh.goneMark')}</span>}
         <button className="icon-button" onClick={onReload} disabled={content?.loading === true} title={t('docs.reload')}>
           ⟳
         </button>
@@ -175,8 +228,43 @@ export function DocumentViewer({
 
       {content?.failed === true && loaded !== null && <p className="panel-note doc-note">{t('docs.reloadFailed')}</p>}
 
+      {freshness === 'changed' && (
+        <div className="note-closing doc-edit-bar doc-fresh-bar" role="status">
+          <span>{t('docs.fresh.changed')}</span>
+          <button className="primary-button primary-button-small" onClick={onReload} disabled={content?.loading === true}>
+            {t('docs.fresh.showNew')}
+          </button>
+          <button className="link-button" onClick={onKeep}>
+            {t('docs.fresh.keep')}
+          </button>
+        </div>
+      )}
+      {freshness === 'gone' && (
+        <div className="note-closing doc-edit-bar doc-fresh-bar" role="status">
+          <span>{t('docs.fresh.gone')}</span>
+          {onCloseDoc !== undefined && (
+            <button className="link-button" onClick={onCloseDoc}>
+              {t('common.close')}
+            </button>
+          )}
+          <button className="link-button" onClick={onKeep}>
+            {t('docs.fresh.keep')}
+          </button>
+        </div>
+      )}
+
       {loaded === null ? (
         <p className="panel-note">{content?.failed === true ? t('docs.failed') : readingText}</p>
+      ) : binary && fileMedia !== undefined && onRequestMedia !== undefined && (fileMedia.kind === 'image' || pdfViewerAvailable()) ? (
+        <MediaPreview
+          media={fileMedia}
+          entry={media}
+          version={shownVersion}
+          sizeBytes={loaded.kind === 'file' ? loaded.preview.sizeBytes : 0}
+          name={doc.title}
+          onRequest={onRequestMedia}
+          fallback={<PreviewActions onInsert={onInsert} onOpenWithSystem={onOpenWithSystem} />}
+        />
       ) : binary ? (
         <div className="preview-fallback">
           <p className="panel-note">{t('files.preview.binary')}</p>
