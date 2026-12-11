@@ -26,6 +26,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { FileMedia } from '@agent-workbench/shared';
+import { newTabClickKey } from './doc-search.js';
 import { formatBytes } from './i18n/format.js';
 import { t } from './i18n/index.js';
 import { ImageViewer } from './ImageViewer.js';
@@ -166,7 +167,8 @@ interface MediaPreviewProps {
  *    abre superpuesta, como las del hilo (§6.10), tambien en el telefono.
  *  - **El PDF, en un marco**, con el visor del propio navegador: paginas, zoom
  *    y busqueda. Solo si el navegador lo tiene (`pdfViewerAvailable`). Un
- *    enlace dentro del PDF pregunta antes de dejar la app (abajo).
+ *    enlace dentro del PDF pregunta antes de dejar la app (abajo), y la linea
+ *    de abajo dice como abrirlo en otra pestana: Ctrl+clic.
  */
 export function MediaPreview({ media, entry, version, sizeBytes, name, onRequest, fallback }: MediaPreviewProps): JSX.Element {
   const usable = (candidate: DocMedia | undefined, since: number): boolean =>
@@ -224,6 +226,7 @@ export function MediaPreview({ media, entry, version, sizeBytes, name, onRequest
     return (
       <div className="doc-media doc-media-pdf-wrap">
         <iframe ref={frameRef} className="doc-media-pdf" src={url} title={name} />
+        <p className="doc-media-info">{t('docs.media.pdfLinkHint', { key: newTabClickKey(navigator.platform) })}</p>
       </div>
     );
   }

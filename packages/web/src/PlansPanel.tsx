@@ -82,6 +82,15 @@ export function PlansPanel({ view, docs, onInsertPath }: PlansPanelProps): JSX.E
     const loaded = docs.content(doc.key)?.loaded;
     return loaded?.kind === 'plan' ? (headingOf(loaded.plan.text) ?? doc.title) : doc.title;
   };
+  /*
+    El plan abierto, para poner su ruta en tu mensaje desde la barra. Solo de
+    la lista de esta pestana: en el primer dibujo despues de cambiar de
+    pestana, la lista todavia es la de la anterior (`listFor`), y un documento
+    con la misma ref en otro proyecto daria otra ruta.
+  */
+  const activePlan =
+    activeDoc !== null && view.listFor === docs.terminalId ? plans.find((plan) => plan.fileName === activeDoc.key) : undefined;
+
   // La ruta de un documento del proyecto o de la temporal; la de un plan de la CLI viaja vacia.
   const tooltipOf = (doc: OpenDoc): string => {
     const path = plans.find((plan) => plan.fileName === doc.key)?.path ?? '';
@@ -118,6 +127,11 @@ export function PlansPanel({ view, docs, onInsertPath }: PlansPanelProps): JSX.E
           onCheck={() => docs.check(activeDoc.key)}
           onKeep={() => docs.keep(activeDoc.key)}
           onCloseDoc={() => docs.close(activeDoc.key)}
+          insertButton={
+            activePlan === undefined ? undefined : (
+              <PlanInsertButton plan={activePlan} className="icon-button" onInsertPath={onInsertPath} />
+            )
+          }
         />
       ) : (
         <div className="panel-scroll">
@@ -188,13 +202,31 @@ function PlanRow({
           {plan.modifiedAt > 0 ? `${formatWhen(plan.modifiedAt)} · ` : ''}{formatBytes(plan.sizeBytes)}
         </span>
       </button>
-      {plan.absolutePath.length > 0 && (
-        <InsertPathButton
-          className="tree-action plan-action"
-          title={t('files.insertPath', { name: plan.absolutePath.split(/[\\/]/).pop() ?? plan.title })}
-          onInsert={() => onInsertPath(`"${plan.absolutePath}"`)}
-        />
-      )}
+      <PlanInsertButton plan={plan} className="tree-action plan-action" onInsertPath={onInsertPath} />
     </li>
+  );
+}
+
+/**
+ * Poner la ruta de un plan en tu mensaje, entre comillas: en su fila de la
+ * lista y, abierto, al lado de ⟳, como un archivo en Archivos. Nada si no es
+ * un archivo (un plan de Codex vive en la conversacion) o si ya no esta.
+ */
+function PlanInsertButton({
+  plan,
+  className,
+  onInsertPath,
+}: {
+  plan: SessionPlan;
+  className: string;
+  onInsertPath: (text: string) => void;
+}): JSX.Element | null {
+  if (!plan.exists || plan.absolutePath.length === 0) return null;
+  return (
+    <InsertPathButton
+      className={className}
+      title={t('files.insertPath', { name: plan.absolutePath.split(/[\\/]/).pop() ?? plan.title })}
+      onInsert={() => onInsertPath(`"${plan.absolutePath}"`)}
+    />
   );
 }

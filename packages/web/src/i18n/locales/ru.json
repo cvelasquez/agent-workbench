@@ -327,6 +327,7 @@
   "docs.fresh.olderTitle": "На диске есть новая версия: нажмите, чтобы показать её.",
   "docs.fresh.showNew": "Показать новую версию",
   "docs.media.loading": "Загрузка…",
+  "docs.media.pdfLinkHint": "{{key}}+щелчок по ссылке открывает её в новой вкладке браузера.",
   "docs.media.size": "{{width}} × {{height}} пикс. · {{size}}",
   "docs.mode.formatted": "Форматированный",
   "docs.mode.label": "Как показывать этот Markdown",

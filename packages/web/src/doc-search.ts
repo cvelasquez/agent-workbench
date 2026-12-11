@@ -74,6 +74,17 @@ export function isMarkdownPath(path: string): boolean {
 }
 
 /**
+ * La tecla que, con un clic, abre un enlace en otra pestana del navegador
+ * (Hito 65): Ctrl, y en un Mac la tecla Comando, porque ahi Ctrl+clic es el
+ * clic derecho. La usa la linea bajo un PDF: su visor es del navegador, y con
+ * un clic solo cambia la pestana entera (medido en Chrome 158 el 11-12-2026:
+ * Ctrl+clic, el clic central y Mayus+clic abren otra y el PDF sigue en la app).
+ */
+export function newTabClickKey(platform: string): string {
+  return /^(mac|iphone|ipad|ipod)/i.test(platform) ? '\u2318' : 'Ctrl';
+}
+
+/**
  * Un enlace de un Markdown del proyecto, como ruta relativa a la raiz del
  * proyecto. null si no es un archivo del proyecto: una direccion, un ancla
  * sola, una ruta absoluta o con unidad, o una que sale de la raiz. El servidor

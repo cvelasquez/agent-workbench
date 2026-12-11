@@ -300,6 +300,7 @@
   "docs.fresh.olderTitle": "디스크에 새 버전이 있습니다. 누르면 보여 줍니다.",
   "docs.fresh.showNew": "새 버전 보기",
   "docs.media.loading": "불러오는 중…",
+  "docs.media.pdfLinkHint": "링크를 {{key}}+클릭하면 브라우저의 새 탭에서 열립니다.",
   "docs.media.size": "{{width}} × {{height}} px · {{size}}",
   "docs.mode.formatted": "서식 적용",
   "docs.mode.label": "이 Markdown 표시 방식",

@@ -309,6 +309,7 @@
   "docs.fresh.olderTitle": "Une version plus récente est sur le disque : cliquez pour l'afficher.",
   "docs.fresh.showNew": "Voir la nouvelle version",
   "docs.media.loading": "Chargement…",
+  "docs.media.pdfLinkHint": "{{key}}+clic sur un lien l'ouvre dans un nouvel onglet du navigateur.",
   "docs.media.size": "{{width}} × {{height}} px · {{size}}",
   "docs.mode.formatted": "Mis en forme",
   "docs.mode.label": "Comment afficher ce Markdown",

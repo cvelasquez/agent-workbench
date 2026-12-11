@@ -300,6 +300,7 @@
   "docs.fresh.olderTitle": "磁盘上有新版本：点击即可查看。",
   "docs.fresh.showNew": "查看新版本",
   "docs.media.loading": "正在加载…",
+  "docs.media.pdfLinkHint": "按住 {{key}} 点击链接，可在浏览器的新标签页中打开。",
   "docs.media.size": "{{width}} × {{height}} 像素 · {{size}}",
   "docs.mode.formatted": "格式化",
   "docs.mode.label": "此 Markdown 的显示方式",

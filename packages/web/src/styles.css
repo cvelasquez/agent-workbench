@@ -4449,6 +4449,12 @@ kbd {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
+  flex-direction: column;
+}
+
+.doc-media-pdf-wrap > .doc-media-info {
+  margin: 0;
+  padding: 4px 10px 6px;
 }
 
 .doc-media-pdf {

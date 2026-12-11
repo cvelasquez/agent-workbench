@@ -425,6 +425,20 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
       preview.includes('<iframe ref={frameRef} className="doc-media-pdf"') && !/<iframe[^>]*sandbox/.test(preview));
   check('8.20 avisa y no recarga solo: la version nueva se pide con un boton, y el visor nunca recarga por su cuenta',
     /freshness === 'changed'[\s\S]{0,300}onClick=\{onReload\}/.test(viewer) && !/onReload\(/.test(viewer));
+  // 11-12-2026: el plan abierto pone su ruta en tu mensaje, como un archivo en Archivos.
+  const plansPanel = readFileSync(new URL('../../web/src/PlansPanel.tsx', import.meta.url), 'utf8');
+  check('8.23 el plan abierto trae el boton de poner su ruta en tu mensaje, solo con la lista de esta pestana y si es un archivo que existe',
+    /const activePlan =\s*activeDoc !== null && view\.listFor === docs\.terminalId \? plans\.find\(\(plan\) => plan\.fileName === activeDoc\.key\) : undefined;/.test(plansPanel) &&
+      /insertButton=\{\s*activePlan === undefined \? undefined : \(\s*<PlanInsertButton plan=\{activePlan\}/.test(plansPanel) &&
+      /if \(!plan\.exists \|\| plan\.absolutePath\.length === 0\) return null;/.test(plansPanel) &&
+      plansPanel.includes('onInsert={() => onInsertPath(`"${plan.absolutePath}"`)}') &&
+      plansPanel.includes('<PlanInsertButton plan={plan} className="tree-action plan-action" onInsertPath={onInsertPath} />'));
+  // 11-12-2026: el clic en un enlace del PDF cambia la pestana entera; Ctrl+clic lo abre en otra.
+  check('8.22 bajo el PDF, como abrir un enlace en otra pestana: Ctrl+clic, y en un Mac la tecla Comando',
+    search.newTabClickKey('Win32') === 'Ctrl' && search.newTabClickKey('Linux x86_64') === 'Ctrl' &&
+      search.newTabClickKey('') === 'Ctrl' && search.newTabClickKey('MacIntel') === '\u2318' &&
+      search.newTabClickKey('iPhone') === '\u2318' && search.newTabClickKey('iPad') === '\u2318' &&
+      /className="doc-media-pdf"[^\n]*\/>\s*<p className="doc-media-info">\{t\('docs\.media\.pdfLinkHint', \{ key: newTabClickKey\(navigator\.platform\) \}\)\}<\/p>/.test(preview));
 }
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);

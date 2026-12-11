@@ -300,6 +300,7 @@
   "docs.fresh.olderTitle": "ディスク上に新しい版があります。クリックすると表示します。",
   "docs.fresh.showNew": "新しい版を表示",
   "docs.media.loading": "読み込み中…",
+  "docs.media.pdfLinkHint": "リンクを {{key}}+クリックすると、ブラウザーの新しいタブで開きます。",
   "docs.media.size": "{{width}} × {{height}} px · {{size}}",
   "docs.mode.formatted": "整形表示",
   "docs.mode.label": "この Markdown の表示方法",
