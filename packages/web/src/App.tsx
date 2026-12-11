@@ -78,7 +78,7 @@ import { useRemoteAccess } from './useRemoteAccess.js';
 import { RemoteAccessDialog } from './RemoteAccessDialog.js';
 import { remoteButtonOn, remoteStateText } from './remote-access-ui.js';
 import { projectColor } from './project-color.js';
-import { noteFilesForComposer, noteImagesForComposer } from './note-to-composer.js';
+import { noteFilesForComposer, noteImagesForComposer, noteImagesReady } from './note-to-composer.js';
 import { NotesPanel } from './NotesPanel.js';
 import { NarrowShell } from './NarrowShell.js';
 import {
@@ -1005,6 +1005,13 @@ export function App(): JSX.Element {
         };
 
   /*
+    Hito 63 (§6.6.1): las pestanas con una nota en el cuadro que no salio sola a
+    su conversacion nueva. El aviso dura hasta el primer envio, como el de una
+    continuacion.
+  */
+  const [noteNotSentNotice, setNoteNotSentNotice] = useState<ReadonlySet<TerminalId>>(() => new Set());
+
+  /*
     El aviso de un mensaje que volvio al cuadro porque la CLI no llego a
     entregarlo (hito 43). El de una continuacion gana: es de una pestana recien
     abierta, donde esto no puede haber pasado todavia.
@@ -1013,7 +1020,9 @@ export function App(): JSX.Element {
   const composerNotice =
     handoffNotice ??
     (returnedReason === undefined
-      ? null
+      ? activeTerminalId !== null && noteNotSentNotice.has(activeTerminalId)
+        ? { text: t('notes.notSent.notice'), status: null }
+        : null
       : {
           text: returnedReason === 'stopped-early' ? stoppedEarlyText() : queueReturnedText(activeAgentInfo?.label ?? null),
           status: null,
@@ -1022,6 +1031,12 @@ export function App(): JSX.Element {
     (terminalId: TerminalId) => {
       dismissHandoff(terminalId);
       dismissReturned(terminalId);
+      setNoteNotSentNotice((current) => {
+        if (!current.has(terminalId)) return current;
+        const next = new Set(current);
+        next.delete(terminalId);
+        return next;
+      });
     },
     [dismissHandoff, dismissReturned],
   );
@@ -1131,6 +1146,64 @@ export function App(): JSX.Element {
   );
   /* Lo mismo para una nota entera, con sus imagenes ("Al cuadro", §6.6.2). */
   const composerNoteRef = useRef<ComposerNoteInsert | null>(null);
+
+  /*
+    Una nota al cuadro de la pestana activa, con sus imagenes y sus archivos
+    (hito 50, §6.6.2). false si no se pudo: sin cuadro, o la pestana cambio
+    mientras se leian los archivos.
+  */
+  const noteToComposer = useCallback(
+    async (noteId: string): Promise<boolean> => {
+      const note = notes.notes.find((entry) => entry.noteId === noteId);
+      if (note === undefined) return false;
+      const insert = composerNoteRef.current;
+      const files = (note.files?.length ?? 0) > 0 ? await notes.filesForComposer(note) : [];
+      // La lectura puede tardar: cambiar de pestana no debe pegar en otra conversacion.
+      if (files === null || insert === null || composerNoteRef.current !== insert) return false;
+      const images = noteImagesForComposer(note.images, notes.images, (index) => `${t('notes.imageOnly')} ${index + 1}`);
+      insert(note.text, images, !narrow, noteFilesForComposer(files));
+      // El cuadro muestra tambien el aviso si sus adjuntos ya no dejan lugar.
+      if (narrow) changeNarrowView('chat');
+      return true;
+    },
+    [notes, narrow, changeNarrowView],
+  );
+
+  /*
+    Hito 63 (§6.6.1): la nota que no salio sola a una conversacion nueva
+    (`notes.notSent`) va al cuadro de esa pestana, como "Al cuadro", cuando esta
+    a la vista y el navegador tiene sus imagenes; con el aviso encima. Si el
+    usuario ya esta en otra pestana, espera a que vuelva: no se la cambia. En el
+    telefono, el cuadro existe solo en Chat: `narrowView` vuelve a mirar al
+    cambiar de vista.
+  */
+  const placingNote = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeTerminalId === null) return;
+    const noteId = notes.notSent.get(activeTerminalId);
+    if (noteId === undefined) return;
+    const note = notes.notes.find((entry) => entry.noteId === noteId);
+    // Se cerro mientras tanto: no queda nada que poner.
+    if (note === undefined) {
+      notes.takeNotSent(activeTerminalId);
+      return;
+    }
+    // Sus imagenes, si el navegador todavia no las tiene: el efecto vuelve cuando llegan.
+    if (!noteImagesReady(note.images, notes.images)) {
+      for (const image of note.images) if (notes.images[image.imageId] === undefined) notes.requestImage(image.imageId);
+      return;
+    }
+    const key = `${activeTerminalId} ${noteId}`;
+    if (placingNote.current === key) return;
+    placingNote.current = key;
+    const terminalId = activeTerminalId;
+    void noteToComposer(noteId).then((placed) => {
+      placingNote.current = null;
+      if (!placed) return;
+      notes.takeNotSent(terminalId);
+      setNoteNotSentNotice((current) => new Set(current).add(terminalId));
+    });
+  }, [activeTerminalId, notes, noteToComposer, narrowView]);
 
   /*
     Un archivo del proyecto que el agente nombro en el hilo se abre en la solapa
@@ -1883,6 +1956,7 @@ export function App(): JSX.Element {
             }
       }
       sendTargetCwd={activeTerminal?.cwd ?? null}
+      sendWhenScreenReady={activeControls.noteSendsWhenScreenReady}
       /*
         "Al cuadro" (hito 50, §6.6.2): la nota al cuadro de la pestana activa, a
         la conversacion que ya existe. Dentro del clic, como la ruta del arbol
@@ -1893,16 +1967,7 @@ export function App(): JSX.Element {
         activeTerminal === null
           ? null
           : async (noteId) => {
-              const note = notes.notes.find((entry) => entry.noteId === noteId);
-              if (note === undefined) return;
-              const insert = composerNoteRef.current;
-              const files = (note.files?.length ?? 0) > 0 ? await notes.filesForComposer(note) : [];
-              // La lectura puede tardar: cambiar de pestana no debe pegar en otra conversacion.
-              if (files === null || insert === null || composerNoteRef.current !== insert) return;
-              const images = noteImagesForComposer(note.images, notes.images, (index) => `${t('notes.imageOnly')} ${index + 1}`);
-              insert(note.text, images, !narrow, noteFilesForComposer(files));
-              // El cuadro muestra tambien el aviso si sus adjuntos ya no dejan lugar.
-              if (narrow) changeNarrowView('chat');
+              await noteToComposer(noteId);
             }
       }
       composerTarget={activeTerminal === null ? null : tabNameFor(activeTerminal)}

@@ -76,6 +76,7 @@ import { FileWriteError, saveProjectFile } from './file-write.js';
 import { readDiff } from './git-repo.js';
 import { GlobalSearchSlot } from './global-search.js';
 import { deliverWhenReady, prefillReasonFor, type DeliverDeps } from './deliver-when-ready.js';
+import { deliverFirstMessage, FIRST_MESSAGE_READY_TIMEOUT_MS, submitFirstMessage } from './first-message-delivery.js';
 import { prepareSubmit, runSubmit, type SubmitMessageDeps } from './submit-message.js';
 import { codexPermissionComposerScreen } from './agents/codex/ready-screen.js';
 import { CliSuggestions } from './cli-suggestions.js';
@@ -158,6 +159,17 @@ import { authorizeRequest, type Credential } from './security.js';
  * quede mirando un boton que no dice nada.
  */
 const NOTE_SEND_TIMEOUT_MS = 15_000;
+
+/**
+ * Lo que hace falta para mandarle una nota a la conversacion nueva de una CLI
+ * que no avisa cuando esta lista (hito 63, §6.6.1): su pantalla lista y el plazo
+ * para ver llegar la conversacion, los de sus mensajes programados.
+ */
+interface FirstMessageSupport {
+  label: string;
+  readyScreen(lines: readonly string[]): boolean;
+  confirmTimeoutMs: number;
+}
 
 /**
  * Pasos de mas por la lista del menu de rewind, sobre los mensajes que ve el
@@ -1163,6 +1175,134 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     now: Date.now,
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
+
+  /**
+   * Si la nota de esta pestana va por el camino del hito 63: una CLI sin
+   * `readySignal` que declara `firstMessageSend` y cuya pantalla se sabe leer.
+   * null para las demas, que siguen por el camino de siempre.
+   */
+  const firstMessageSupport = (terminalId: TerminalId): FirstMessageSupport | null => {
+    const adapter = adapterOf(terminalId);
+    if (adapter === null || adapter.capabilities.readySignal || adapter.capabilities.firstMessageSend !== true) return null;
+    const scheduled = adapter.scheduled;
+    if (scheduled?.kind !== 'screen') return null;
+    return {
+      label: adapter.label,
+      readyScreen: (lines) => scheduled.readyScreen(lines),
+      confirmTimeoutMs: scheduled.confirmTimeoutMs,
+    };
+  };
+
+  /*
+    Hito 63 (§6.6.1): la nota a la conversacion nueva de una CLI que no avisa
+    cuando esta lista (Codex, Antigravity). `deliverFirstMessage` espera su
+    pantalla lista, la escribe por el camino del cuadro (sus guardas,
+    `noteSubmitted` antes de la primera pieza y la burbuja "enviado") y la da
+    por llegada cuando la pestana recibe su conversacion. Si no se escribio
+    nada, `notes.notSent`: la web la pone en el cuadro de esa pestana. Lo que
+    se escribio sin confirmarse no se vuelve a mandar.
+  */
+  const sendNoteToNewConversation = async (
+    socket: WebSocket,
+    noteId: string,
+    terminalId: TerminalId,
+    support: FirstMessageSupport,
+  ): Promise<void> => {
+    const note = await notes.readForSubmit(noteId);
+    if (note === null) {
+      sendError(socket, 'submit-failed', serverText('noteGone'));
+      return;
+    }
+    if (note.text.trim().length === 0 && note.images.length === 0 && note.files.length === 0) {
+      sendError(socket, 'submit-failed', serverText('noteEmpty'));
+      return;
+    }
+    if (note.images.length > 0 && (adapterOf(terminalId)?.input.imageReference ?? null) === null) {
+      sendError(socket, 'agent-unsupported', serverText('noteImagesUnsupported'));
+      return;
+    }
+    let prepared: { fullText: string; imagePaths: string[] } | null = null;
+    const outcome = await deliverFirstMessage(
+      {
+        tab: (id) => {
+          const tab = registry.get(id);
+          return tab === null ? null : { alive: tab.alive, sessionId: tab.sessionId };
+        },
+        screen: (id) => registry.watchScreen(id),
+        /*
+          El camino del cuadro, con sus guardas, sus imagenes y sus adjuntos.
+          Puede correr mas de una vez: una guarda que lo frena antes de la
+          primera pieza deja volver a esperar (`wrote` en false). Lo guardado
+          en el primer intento sirve para los siguientes.
+        */
+        submit: (id) =>
+          submitFirstMessage(submitDeps, id, {
+            text: note.text,
+            imageCount: note.images.length,
+            write: pieceWriter(socket, id),
+            prepare: async (input) => {
+              if (prepared !== null) return prepared;
+              const imagePaths: string[] = [];
+              try {
+                for (const image of note.images) imagePaths.push((await pasteStore.save(id, image.mediaType, image.data)).path);
+              } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                sendError(socket, 'submit-failed', error instanceof PasteImageError ? error.text : serverText('noteImageFailed'), detail);
+                return null;
+              }
+              const attachmentLines: string[] = [];
+              try {
+                for (const file of note.files) {
+                  const stored = await pasteStore.saveAttachment(id, file.name, file.data);
+                  attachmentLines.push(
+                    attachmentLine(file.name, stored.bytes, attachmentReference(stored.path, input.transcriptReference)),
+                  );
+                }
+              } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                sendError(socket, 'submit-failed', error instanceof PasteFileError ? error.text : serverText('attachmentSaveFailed'), detail);
+                return null;
+              }
+              prepared = { fullText: textWithAttachments(note.text, attachmentLines), imagePaths };
+              return prepared;
+            },
+          }),
+        now: Date.now,
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      },
+      {
+        terminalId,
+        readyScreen: support.readyScreen,
+        readyTimeoutMs: FIRST_MESSAGE_READY_TIMEOUT_MS,
+        confirmTimeoutMs: support.confirmTimeoutMs,
+      },
+    );
+    switch (outcome.kind) {
+      case 'sent':
+      case 'nothing':
+      // Ya lo dijo quien no pudo: la terminal al rechazar una pieza, o `prepare` al no poder guardar.
+      case 'refused':
+      case 'prepare-failed':
+        return;
+      case 'gone':
+        sendError(socket, 'unknown-terminal', serverText('terminalGone'));
+        return;
+      // No se escribio nada: la nota va al cuadro de esa pestana.
+      case 'not-ready':
+      case 'has-conversation':
+        send(socket, { type: 'notes.notSent', noteId, terminalId });
+        return;
+      case 'cli-draft':
+        sendError(socket, 'submit-failed', serverText('noteCliDraft', { label: support.label }));
+        return;
+      case 'interrupted':
+        sendError(socket, 'submit-failed', serverText('noteInterrupted'));
+        return;
+      case 'unconfirmed':
+        sendError(socket, 'submit-failed', serverText('noteUnconfirmed', { label: support.label }));
+        return;
+    }
+  };
 
   /*
     El pedido de una pestana recien abierta: la revision de una rama (§6.38) y
@@ -3544,6 +3684,17 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
               sendError(socket, 'unknown-terminal', serverText('terminalGone'));
               return;
             }
+            /*
+              Hito 63 (§6.6.1): Codex y Antigravity no avisan cuando estan
+              listas, pero su pantalla se sabe leer (hito 52), y la nota va a la
+              conversacion nueva por ese camino. Con `readySignal`, por el de
+              siempre, sin cambiar un byte.
+            */
+            const firstMessage = descriptor.kind === 'agent' ? firstMessageSupport(message.terminalId) : null;
+            if (firstMessage !== null) {
+              await sendNoteToNewConversation(socket, message.noteId, message.terminalId, firstMessage);
+              return;
+            }
             if (descriptor.kind !== 'agent' || descriptor.sessionId.length === 0) {
               sendError(socket, 'submit-failed', serverText('noteNoAgent'));
               return;
@@ -3563,8 +3714,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
               Una pty recien abierta puede estar todavia arrancando, y ahi el
               pegado se perderia o —peor— contestaria un menu. Se espera a que
               la CLI se declare lista; si no llega, no se escribe nada. Una CLI
-              que no avisa cuando esta lista no recibe notas: pegar a ciegas es
-              justo lo que esta espera evita.
+              que no avisa cuando esta lista, ni deja leer su pantalla (arriba),
+              no recibe notas: pegar a ciegas es justo lo que esta espera evita.
 
               Desde el hito 29 la espera y la escritura estan en
               `deliverWhenReady`, que tambien usa la continuacion en otra CLI

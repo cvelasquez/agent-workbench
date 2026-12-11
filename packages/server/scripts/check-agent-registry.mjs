@@ -185,6 +185,13 @@ check('51.1 scheduledSend que no es true cae a false; true se lee',
   parseAgentCapabilities({ scheduledSend: 'true' }).scheduledSend === false &&
   parseAgentCapabilities({ scheduledSend: 1 }).scheduledSend === false &&
   parseAgentCapabilities({ scheduledSend: true }).scheduledSend === true);
+// Hito 63: un servidor anterior no la manda, y ahi la nota sale solo con `readySignal`.
+check('63 firstMessageSend ausente no se inventa, y NO_CAPABILITIES no la declara',
+  parseAgentCapabilities({ readySignal: true }).firstMessageSend === undefined && NO_CAPABILITIES.firstMessageSend === undefined);
+check('63 firstMessageSend que no es true no se lee; true se lee',
+  parseAgentCapabilities({ firstMessageSend: 'true' }).firstMessageSend === undefined &&
+  parseAgentCapabilities({ firstMessageSend: 1 }).firstMessageSend === undefined &&
+  parseAgentCapabilities({ firstMessageSend: true }).firstMessageSend === true);
 // Hito 54: un servidor anterior no la manda, y ahi ninguna conversacion se pasa a una rama.
 check('54.1 moveToWorktree ausente es false, y NO_CAPABILITIES la declara en false',
   parseAgentCapabilities({ resume: true }).moveToWorktree === false && NO_CAPABILITIES.moveToWorktree === false);
@@ -945,6 +952,18 @@ await adapter.locate();
   check('52.1 Codex, Pi y Antigravity por su pantalla; OpenCode por su API',
     appRegistry.adapter('codex').scheduled?.kind === 'screen' && appRegistry.adapter('pi').scheduled?.kind === 'screen' &&
     appRegistry.adapter('antigravity').scheduled?.kind === 'screen' && appRegistry.adapter('opencode').scheduled?.kind === 'api');
+  /*
+    Hito 63 (§6.6.1): la nota a una conversacion nueva sin senal de "lista", por
+    la pantalla. La declara quien no tiene esa senal y sabe leer su pantalla: si
+    no, el socket la mandaria por el camino de siempre, que no la escribe.
+  */
+  const firstSenders = AGENT_IDS.filter((id) => appRegistry.adapter(id).capabilities.firstMessageSend === true);
+  check('63 firstMessageSend: codex y antigravity (sin status line tambien)', sameShape(firstSenders, ['codex', 'antigravity']), firstSenders.join(','));
+  check('63 quien la declara no tiene readySignal y su pantalla se sabe leer',
+    firstSenders.every((id) => {
+      const registered = appRegistry.adapter(id);
+      return !registered.capabilities.readySignal && registered.scheduled?.kind === 'screen' && typeof registered.scheduled.readyScreen === 'function';
+    }));
   check('52.1 la que no publica su estado (Codex) dice el turno abierto de su historial',
     AGENT_IDS.every((id) => {
       const registered = appRegistry.adapter(id);
@@ -1696,6 +1715,26 @@ await adapter.locate();
     ui.noteSendTitle(true, 'D:\\p', false) === 'Mandar la nota al agente en una conversación nueva de D:\\p');
   check('nota con una CLI que no avisa cuando esta lista: lo dice, no pide abrir una pestana',
     ui.noteSendTitle(false, 'D:\\p', false).includes('no avisa') && !ui.noteSendTitle(false, 'D:\\p', false).startsWith('Abre'));
+  // Hito 63: con Codex y Antigravity el titulo dice que lo que pregunte la CLI al arrancar se contesta en la solapa CLI.
+  check('63 nota lista con una CLI que se mira por su pantalla: el titulo nuevo',
+    ui.noteSendTitle(true, 'D:\\p', false, true) ===
+      'Mandar la nota al agente en una conversación nueva de D:\\p. Si la CLI pregunta algo al arrancar, contéstalo en la solapa CLI y la nota sale sola');
+  check('63 vacia o sin la capacidad, los titulos de antes',
+    ui.noteSendTitle(true, 'D:\\p', true, true) === 'La nota está vacía' && ui.noteSendTitle(false, 'D:\\p', false, true).includes('no avisa'));
+  check('63 firstMessageSend en una CLI sin readySignal prende la nota y su titulo, y nada mas',
+    (() => {
+      const base = { ...claude.capabilities, readySignal: false };
+      const off = ui.controlsFor(base);
+      const on = ui.controlsFor({ ...base, firstMessageSend: true });
+      const changed = Object.keys(on).filter((key) => JSON.stringify(on[key]) !== JSON.stringify(off[key]));
+      return sameShape(changed, ['noteSendable', 'noteSendsWhenScreenReady']) && on.noteSendable && on.noteSendsWhenScreenReady;
+    })());
+  check('63 con readySignal, firstMessageSend no cambia nada: la nota sigue por la senal',
+    (() => {
+      const off = ui.controlsFor(claude.capabilities);
+      const on = ui.controlsFor({ ...claude.capabilities, firstMessageSend: true });
+      return JSON.stringify(on) === JSON.stringify(off) && on.noteSendable && !on.noteSendsWhenScreenReady;
+    })());
 
 
   // --- La pestana provisional (hito 31) ---

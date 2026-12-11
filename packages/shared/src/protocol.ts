@@ -2510,6 +2510,19 @@ export interface ServerNotesImportedMessage {
 }
 
 /**
+ * Hito 63 (§6.6.1). La nota que se iba a mandar a una conversacion nueva no se
+ * escribio: la CLI no se vio lista a tiempo, o la pestana ya tenia conversacion
+ * cuando le tocaba. La web la pone en el cuadro de esa pestana, como "Al
+ * cuadro" (§6.6.2), para que la mande el usuario. Va solo a la ventana que la
+ * mando. Aditivo: un cliente anterior no tiene el boton que lo pide.
+ */
+export interface ServerNotesNotSentMessage {
+  type: 'notes.notSent';
+  noteId: string;
+  terminalId: TerminalId;
+}
+
+/**
  * Lo que Ajustes muestra del servidor (Hito 41, §6.32). Al conectar, y a todos
  * en cada cambio.
  */
@@ -3022,6 +3035,7 @@ export type ServerMessage =
   | ServerVaultStatusMessage
   | ServerVaultExportedMessage
   | ServerNotesImportedMessage
+  | ServerNotesNotSentMessage
   | ServerLocationPreviewedMessage
   | ServerLocationAppliedMessage
   | ServerLocationRemovedMessage
@@ -4492,6 +4506,11 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return sourceId === null || imported === null || overLimit === null || incomplete === null
         ? null
         : { type: 'notes.imported', sourceId, imported, overLimit, incomplete };
+    }
+    case 'notes.notSent': {
+      const noteId = asNonEmptyString(record['noteId']);
+      const terminalId = asNonEmptyString(record['terminalId']);
+      return noteId === null || terminalId === null ? null : { type: 'notes.notSent', noteId, terminalId };
     }
     case 'location.previewed': {
       const requestId = asNonEmptyString(record['requestId']);

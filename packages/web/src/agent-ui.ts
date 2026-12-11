@@ -516,6 +516,12 @@ export interface AgentControlsView {
   contextWindowSource: ContextWindowSource | null;
   /** El boton de mandar una nota al agente. */
   noteSendable: boolean;
+  /**
+   * Hito 63 (§6.6.1): la nota sale cuando la pantalla de la CLI se ve lista, y
+   * lo que pregunte al arrancar lo contesta el usuario en la solapa CLI. El
+   * titulo del boton lo dice.
+   */
+  noteSendsWhenScreenReady: boolean;
   /** "Forzar envio ahora" en los mensajes en cola (hito 45). */
   forceSend: boolean;
   /** "Editar" en los mensajes en cola, y la flecha arriba en el cuadro vacio (§6.35.1). */
@@ -547,8 +553,10 @@ export function controlsFor(capabilities: AgentCapabilities, review = false): Ag
     plansAvailable: capabilities.plans,
     contextWindowSource: capabilities.contextWindowSource,
     // Mandar una nota abre una pestana y espera a que la CLI este lista antes
-    // de pegar: sin esa senal, la pestana se abriria para nada.
-    noteSendable: capabilities.readySignal,
+    // de pegar: sin esa senal, la pestana se abriria para nada. Desde el hito
+    // 63, tambien con una pantalla que se sabe leer (`firstMessageSend`).
+    noteSendable: capabilities.readySignal || capabilities.firstMessageSend === true,
+    noteSendsWhenScreenReady: !capabilities.readySignal && capabilities.firstMessageSend === true,
     forceSend: capabilities.forceSend,
     editQueue: capabilities.editQueue,
     scheduledSend: capabilities.scheduledSend,
@@ -919,9 +927,12 @@ export function noteSendTitle(
   sendable: boolean,
   targetCwd: string | null,
   empty: boolean,
+  whenScreenReady = false,
 ): string {
   if (!sendable) return targetCwd === null ? t('agent.note.needsTab') : t('agent.note.noReadySignal');
-  return empty ? t('agent.note.empty') : t('agent.note.send', { cwd: targetCwd ?? '' });
+  if (empty) return t('agent.note.empty');
+  // Hito 63: lo que la CLI pregunte al arrancar lo contesta el usuario, y la nota sale despues.
+  return whenScreenReady ? t('agent.note.sendWhenReady', { cwd: targetCwd ?? '' }) : t('agent.note.send', { cwd: targetCwd ?? '' });
 }
 
 /**

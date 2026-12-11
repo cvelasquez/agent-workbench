@@ -33,6 +33,13 @@
  *    fuera de Windows, permisos `0o700` y `0o600` (R29-4).
  *  - H10: la web: `continueTargets`, `noteSendable`, `waitingBarText` (B6), el
  *    aviso, el prellenado y el `↪` apagado sin mensajes (R29-5).
+ *  - H63: la nota a la conversacion nueva de una CLI sin senal de "lista"
+ *    (`deliverFirstMessage`, hito 63): la caja vacia estable 1,5 s, nada escrito
+ *    con un dialogo o un menu a la vista ni en una pestana con conversacion,
+ *    otra espera si una guarda frena antes de la primera pieza, enviada cuando
+ *    la pestana recibe su conversacion y sin reintentar lo escrito; y el intento
+ *    (`submitFirstMessage`): las piezas del cuadro de esa CLI, con
+ *    `noteSubmitted` antes de la primera.
  *
  * Trabaja con `HOME`, `USERPROFILE`, `APPDATA` y las carpetas XDG apuntando a
  * una carpeta temporal propia, fijadas **antes** de importar nada. No importa
@@ -1179,6 +1186,282 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
 }
 
 // ---------------------------------------------------------------------------
+// H63. La nota a la conversacion nueva de una CLI sin senal de "lista"
+// ---------------------------------------------------------------------------
+
+{
+  const { deliverFirstMessage, submitFirstMessage, FIRST_MESSAGE_POLL_MS, FIRST_MESSAGE_READY_TIMEOUT_MS, FIRST_MESSAGE_STABLE_MS } =
+    await import('../src/first-message-delivery.ts');
+  const { codexReadyScreen } = await import('../src/agents/codex/ready-screen.ts');
+  const { antigravityReadyScreen } = await import('../src/agents/antigravity/ready-screen.ts');
+  const { ANTIGRAVITY_INPUT } = await import('../src/agents/antigravity/index.ts');
+  const S = await import('./fixtures/first-message-screens.mjs');
+
+  // Cada pantalla dice lo que el caso supone de ella.
+  check('H63 fixture: la caja de cada CLI se lee lista, y sus dialogos y menus no',
+    codexReadyScreen(S.CODEX_READY) && codexReadyScreen(S.CODEX_READY_AFTER_UPDATE) &&
+      !codexReadyScreen(S.CODEX_UPDATE_MENU) && !codexReadyScreen(S.CODEX_TRUST_DIALOG) && !codexReadyScreen(S.CODEX_SANDBOX_MENU) &&
+      antigravityReadyScreen(S.ANTIGRAVITY_READY) && !antigravityReadyScreen(S.ANTIGRAVITY_TRUST_DIALOG));
+  check('H63 la ventana de 1,5 s es mas que dos lecturas seguidas, y mas que el peor menu medido (0,75 s)',
+    FIRST_MESSAGE_STABLE_MS >= 2 * 750 && FIRST_MESSAGE_STABLE_MS > FIRST_MESSAGE_POLL_MS && FIRST_MESSAGE_READY_TIMEOUT_MS === 60_000);
+
+  /**
+   * Una pestana nueva con un reloj de mentira: `screens` y `sessions` son
+   * [desde ms, valor], y `wait` adelanta el reloj. Cada intento de escribir toma
+   * el siguiente de `attempts` (por omision, escrito, y la conversacion llega
+   * 3 s despues).
+   */
+  function firstWorld({ screens, sessions = [], alive = true, attempts = [], goneAt = null, screenNull = false } = {}) {
+    let clock = 0;
+    let reads = 0;
+    let disposed = 0;
+    const submits = [];
+    const timeline = [...sessions];
+    const at = (entries, fallback) => {
+      let value = fallback;
+      for (const [from, entry] of entries) if (clock >= from) value = entry;
+      return value;
+    };
+    const deps = {
+      tab: () => (goneAt !== null && clock >= goneAt ? null : { alive, sessionId: at(timeline, '') }),
+      screen: () =>
+        screenNull
+          ? null
+          : {
+              lines: () => {
+                reads += 1;
+                return at(screens, []);
+              },
+              dispose: () => {
+                disposed += 1;
+              },
+            },
+      submit: async () => {
+        const attempt = attempts[submits.length] ?? { result: { kind: 'written' }, wrote: true, sessionAfterMs: 3_000 };
+        submits.push(clock);
+        if (attempt.sessionAfterMs !== undefined) {
+          timeline.push([clock + attempt.sessionAfterMs, 'ses-nueva']);
+          timeline.sort((a, b) => a[0] - b[0]);
+        }
+        return { result: attempt.result, wrote: attempt.wrote };
+      },
+      now: () => clock,
+      wait: async (ms) => {
+        clock += ms;
+      },
+    };
+    return { deps, submits, clock: () => clock, reads: () => reads, disposed: () => disposed };
+  }
+  const codexRequest = { terminalId: 't63', readyScreen: codexReadyScreen, readyTimeoutMs: FIRST_MESSAGE_READY_TIMEOUT_MS, confirmTimeoutMs: 120_000 };
+  const agyRequest = { ...codexRequest, readyScreen: antigravityReadyScreen, confirmTimeoutMs: 60_000 };
+  const first = (world, request = codexRequest) => deliverFirstMessage(world.deps, request);
+  const blocked = (over = {}) => ({ kind: 'blocked', byDialog: false, waitingNow: false, unknownActivity: false, starting: false, ...over });
+
+  // Lista: la caja vacia, la misma durante 1,5 s.
+  const cold = firstWorld({ screens: [[0, []], [2_000, S.CODEX_READY]] });
+  const coldOutcome = await first(cold);
+  check('H63 Codex: la caja vacia la misma 1,5 s, un intento, y enviada cuando la pestana recibe su conversacion',
+    coldOutcome.kind === 'sent' && cold.submits.length === 1 &&
+      cold.submits[0] >= 2_000 + FIRST_MESSAGE_STABLE_MS && cold.submits[0] <= 2_000 + FIRST_MESSAGE_STABLE_MS + 2 * FIRST_MESSAGE_POLL_MS &&
+      cold.clock() >= cold.submits[0] + 3_000,
+    show({ coldOutcome, submits: cold.submits, clock: cold.clock() }));
+  check('H63 la pantalla se suelta una vez', cold.disposed() === 1);
+
+  // El aviso de version nueva tapa la caja a los 0,75 s (medido con la 0.172, §10.25).
+  const update = firstWorld({ screens: [[0, []], [2_000, S.CODEX_READY], [2_750, S.CODEX_UPDATE_MENU], [4_270, S.CODEX_READY_AFTER_UPDATE]] });
+  const updateOutcome = await first(update);
+  check('H63 Codex: con el aviso de version nueva a los 0,75 s de la caja, nada se escribe hasta que se cierra, y despues 1,5 s de caja',
+    updateOutcome.kind === 'sent' && update.submits.length === 1 && update.submits[0] >= 4_270 + FIRST_MESSAGE_STABLE_MS,
+    show({ updateOutcome, submits: update.submits }));
+
+  // Un destello de la caja entre la confianza y el menu de su sandbox, que nadie contesta.
+  const sandbox = firstWorld({ screens: [[0, S.CODEX_TRUST_DIALOG], [8_000, S.CODEX_READY], [8_375, S.CODEX_SANDBOX_MENU]] });
+  const sandboxOutcome = await first(sandbox);
+  check('H63 Codex: la confianza, un destello de la caja y su sandbox sin contestar: not-ready a los 60 s, nada escrito',
+    sandboxOutcome.kind === 'not-ready' && sandbox.submits.length === 0 &&
+      sandbox.clock() >= FIRST_MESSAGE_READY_TIMEOUT_MS && sandbox.clock() <= FIRST_MESSAGE_READY_TIMEOUT_MS + FIRST_MESSAGE_POLL_MS &&
+      sandbox.disposed() === 1,
+    show({ sandboxOutcome, clock: sandbox.clock() }));
+
+  for (const [name, screen, request] of [['Codex', S.CODEX_TRUST_DIALOG, codexRequest], ['Antigravity', S.ANTIGRAVITY_TRUST_DIALOG, agyRequest]]) {
+    const trust = firstWorld({ screens: [[0, screen]] });
+    const outcome = await first(trust, request);
+    check(`H63 ${name}: con su dialogo de confianza a la vista no se escribe nada, se sigue mirando, y a los 60 s la nota va al cuadro`,
+      outcome.kind === 'not-ready' && trust.submits.length === 0 && trust.reads() > 100, show({ outcome, reads: trust.reads() }));
+  }
+
+  // El usuario contesta el dialogo en la solapa CLI: la nota sale sola.
+  const answered = firstWorld({ screens: [[0, S.ANTIGRAVITY_TRUST_DIALOG], [9_000, S.ANTIGRAVITY_READY]] });
+  const answeredOutcome = await first(answered, agyRequest);
+  check('H63 Antigravity: contestada la confianza, la nota sale 1,5 s despues de verse la caja',
+    answeredOutcome.kind === 'sent' && answered.submits.length === 1 && answered.submits[0] >= 9_000 + FIRST_MESSAGE_STABLE_MS,
+    show({ answeredOutcome, submits: answered.submits }));
+
+  // Una conversacion que ya existe no es nueva.
+  const existing = firstWorld({ screens: [[0, S.CODEX_READY]], sessions: [[0, 'ses-vieja']] });
+  const existingOutcome = await first(existing);
+  check('H63 una pestana con conversacion: has-conversation, sin mirar la pantalla ni escribir',
+    existingOutcome.kind === 'has-conversation' && existing.submits.length === 0 && existing.reads() === 0, show(existingOutcome));
+  const typedMeanwhile = firstWorld({ screens: [[0, S.CODEX_TRUST_DIALOG]], sessions: [[20_000, 'ses-del-usuario']] });
+  const typedOutcome = await first(typedMeanwhile);
+  check('H63 el usuario le escribe a la CLI mientras tanto: has-conversation en cuanto aparece, nada escrito',
+    typedOutcome.kind === 'has-conversation' && typedMeanwhile.submits.length === 0 && typedMeanwhile.clock() <= 20_000 + FIRST_MESSAGE_POLL_MS,
+    show({ typedOutcome, clock: typedMeanwhile.clock() }));
+
+  // Cerrada, sin la CLI o sin pantalla.
+  const gone = firstWorld({ screens: [[0, S.CODEX_TRUST_DIALOG]], goneAt: 5_000 });
+  check('H63 la pestana se cierra esperando: gone, nada escrito y la pantalla suelta',
+    (await first(gone)).kind === 'gone' && gone.submits.length === 0 && gone.disposed() === 1);
+  const dead = firstWorld({ screens: [[0, S.CODEX_READY]], alive: false });
+  check('H63 sin la CLI viva: not-ready, nada escrito', (await first(dead)).kind === 'not-ready' && dead.submits.length === 0);
+  const noScreen = firstWorld({ screens: [[0, S.CODEX_READY]], screenNull: true });
+  check('H63 sin pantalla: not-ready, nada escrito', (await first(noScreen)).kind === 'not-ready' && noScreen.submits.length === 0);
+
+  // Una guarda que frena antes de la primera pieza: se vuelve a esperar, dentro del mismo plazo.
+  const blockedFirst = firstWorld({ screens: [[0, S.CODEX_READY]], attempts: [{ result: blocked({ starting: true }), wrote: false }] });
+  const blockedFirstOutcome = await first(blockedFirst);
+  check('H63 frenada antes de escribir: otra vez 1,5 s de caja, y el segundo intento sale',
+    blockedFirstOutcome.kind === 'sent' && blockedFirst.submits.length === 2 &&
+      blockedFirst.submits[1] - blockedFirst.submits[0] >= FIRST_MESSAGE_STABLE_MS,
+    show({ blockedFirstOutcome, submits: blockedFirst.submits }));
+  const refusedFirst = firstWorld({ screens: [[0, S.CODEX_READY]], attempts: [{ result: { kind: 'refusal' }, wrote: false }] });
+  check('H63 rechazada antes de encolar: lo mismo', (await first(refusedFirst)).kind === 'sent' && refusedFirst.submits.length === 2);
+  const alwaysBlocked = firstWorld({
+    screens: [[0, S.CODEX_READY]],
+    attempts: Array.from({ length: 200 }, () => ({ result: blocked({ unknownActivity: true }), wrote: false })),
+  });
+  const alwaysBlockedOutcome = await first(alwaysBlocked);
+  check('H63 frenada siempre: not-ready al vencer el plazo, y ningun intento despues',
+    alwaysBlockedOutcome.kind === 'not-ready' && alwaysBlocked.submits.length > 1 &&
+      alwaysBlocked.submits.every((at) => at < FIRST_MESSAGE_READY_TIMEOUT_MS),
+    show({ alwaysBlockedOutcome, submits: alwaysBlocked.submits.length, last: alwaysBlocked.submits.at(-1) }));
+
+  // Lo que se escribio no se vuelve a mandar.
+  const blockedAfter = firstWorld({ screens: [[0, S.CODEX_READY]], attempts: [{ result: blocked({ waitingNow: true }), wrote: true }] });
+  check('H63 frenada despues de escribir algo: interrupted, sin otro intento',
+    (await first(blockedAfter)).kind === 'interrupted' && blockedAfter.submits.length === 1);
+  const unconfirmed = firstWorld({ screens: [[0, S.CODEX_READY]], attempts: [{ result: { kind: 'written' }, wrote: true }] });
+  const unconfirmedOutcome = await first(unconfirmed);
+  const waited = unconfirmed.clock() - (unconfirmed.submits[0] ?? 0);
+  check('H63 escrita y sin conversacion en el plazo de Codex (120 s): unconfirmed, sin otro intento',
+    unconfirmedOutcome.kind === 'unconfirmed' && unconfirmed.submits.length === 1 && waited >= 120_000 && waited <= 120_000 + FIRST_MESSAGE_POLL_MS,
+    show({ unconfirmedOutcome, waited }));
+  const agyUnconfirmed = firstWorld({ screens: [[0, S.ANTIGRAVITY_READY]], attempts: [{ result: { kind: 'written' }, wrote: true }] });
+  const agyUnconfirmedOutcome = await first(agyUnconfirmed, agyRequest);
+  const agyWaited = agyUnconfirmed.clock() - (agyUnconfirmed.submits[0] ?? 0);
+  check('H63 con Antigravity, su plazo (60 s)',
+    agyUnconfirmedOutcome.kind === 'unconfirmed' && agyWaited >= 60_000 && agyWaited <= 60_000 + FIRST_MESSAGE_POLL_MS, show({ agyWaited }));
+  const goneAfter = firstWorld({ screens: [[0, S.CODEX_READY]], attempts: [{ result: { kind: 'written' }, wrote: true }], goneAt: 10_000 });
+  check('H63 escrita y la pestana se cierra antes de su conversacion: gone',
+    (await first(goneAfter)).kind === 'gone' && goneAfter.submits.length === 1);
+
+  // Los demas resultados del camino del cuadro, como los cuenta el socket.
+  const mapped = {};
+  for (const [kind, wrote] of [['prepare-failed', false], ['nothing', false], ['cli-draft', false], ['refused', true], ['dropped', false], ['failed', true], ['interrupted', true]]) {
+    const world = firstWorld({ screens: [[0, S.CODEX_READY]], attempts: [{ result: { kind }, wrote }] });
+    mapped[kind] = (await first(world)).kind;
+  }
+  check('H63 prepare-failed, nothing, cli-draft y refused tal cual; dropped no escribio nada (la nota va al cuadro); failed e interrupted, interrupted',
+    JSON.stringify(mapped) ===
+      JSON.stringify({ 'prepare-failed': 'prepare-failed', nothing: 'nothing', 'cli-draft': 'cli-draft', refused: 'refused', dropped: 'not-ready', failed: 'interrupted', interrupted: 'interrupted' }),
+    show(mapped));
+
+  /*
+    El intento: el camino del cuadro de esa CLI, con sus guardas. Una pestana de
+    mentira sin conversacion, lanzada hace un minuto, con su pantalla.
+  */
+  function attemptWorld({ adapter, input, screen, activity = null }) {
+    const log = [];
+    const pieces = [];
+    const queue = new TerminalWriteQueue({ wait: async () => undefined });
+    const deps = {
+      adapterOf: () => adapter,
+      inputOf: () => input,
+      launchedAtOf: () => 1_000,
+      activityOf: () => activity,
+      sessionIdOf: () => '',
+      watchScreen: () => ({ lines: () => screen, dispose: () => undefined }),
+      noteSubmitted: (_t, submitted) => log.push(`noteSubmitted:${submitted}`),
+      conversations: {
+        isBlindToApprovals: () => false,
+        getWaitingFor: () => null,
+        hasOpenToolCall: () => false,
+        checkOpenToolCall: async () => false,
+        checkWaitingFor: async () => null,
+        noteQueued: () => log.push('noteQueued'),
+        noteSent: (_t, sent) => log.push(`noteSent:${sent.images}`),
+      },
+      queuedSubmits: { note: () => log.push('queuedSubmit') },
+      enqueue: (terminalId, job, options) => queue.enqueue(terminalId, job, options),
+      now: () => 61_000,
+      wait: async () => undefined,
+    };
+    const write = (piece) => {
+      pieces.push(piece);
+      log.push('piece');
+      return true;
+    };
+    return { deps, log, pieces, write };
+  }
+  const attempt = (world, fullText, imagePaths) =>
+    submitFirstMessage(world.deps, 't63', {
+      text: 'la nota',
+      imageCount: imagePaths.length,
+      write: world.write,
+      prepare: async () => ({ fullText, imagePaths }),
+    });
+  const noteText = '¿Cuántas imágenes ves? ¡Responde solo el número!\nñandú, segunda línea';
+  const imagePaths = ['C:\\tmp\\uno.png', 'C:\\tmp\\dos.png'];
+  const cliCases = [
+    ['Codex', { label: 'Codex', capabilities: CODEX_CAPABILITIES, input: CODEX_INPUT }, CODEX_INPUT, S.CODEX_READY, S.CODEX_TRUST_DIALOG],
+    ['Antigravity', { label: 'Antigravity CLI', capabilities: ANTIGRAVITY_BASE_CAPABILITIES, input: ANTIGRAVITY_INPUT }, ANTIGRAVITY_INPUT, S.ANTIGRAVITY_READY, S.ANTIGRAVITY_TRUST_DIALOG],
+  ];
+  for (const [name, adapter, input, readyScreen, trustScreen] of cliCases) {
+    const ok = attemptWorld({ adapter, input, screen: readyScreen });
+    const okAttempt = await attempt(ok, noteText, imagePaths);
+    const expected = buildSubmissionWrites(noteText, imagePaths, input);
+    check(`H63 ${name}: el intento escribe las piezas del cuadro de esa CLI, con sus imagenes`,
+      okAttempt.result.kind === 'written' && okAttempt.wrote === true && expected !== null && JSON.stringify(ok.pieces) === JSON.stringify(expected),
+      show({ okAttempt, pieces: ok.pieces }));
+    check(`H63 ${name}: noteSubmitted con el texto entero antes de la primera pieza, y la burbuja "enviado" con sus 2 imagenes`,
+      ok.log[0] === `noteSubmitted:${noteText}` && ok.log[1] === 'piece' && ok.log.includes('noteSent:2'), show(ok.log));
+
+    const trust = attemptWorld({ adapter, input, screen: trustScreen });
+    const trustAttempt = await attempt(trust, noteText, imagePaths);
+    check(`H63 ${name}: con su dialogo de confianza la guarda frena antes de la primera pieza (wrote false), sin burbuja`,
+      trustAttempt.result.kind === 'blocked' && trustAttempt.result.byDialog === true && trustAttempt.wrote === false &&
+        trust.pieces.length === 0 && !trust.log.some((entry) => entry.startsWith('noteSent')),
+      show({ trustAttempt, log: trust.log }));
+  }
+  const codexAdapter = cliCases[0][1];
+  const updateAttempt = await attempt(attemptWorld({ adapter: codexAdapter, input: CODEX_INPUT, screen: S.CODEX_UPDATE_MENU }), noteText, []);
+  check('H63 Codex: con el aviso de version nueva la guarda frena antes de la primera pieza (lo medido de N2b)',
+    updateAttempt.result.kind === 'blocked' && updateAttempt.wrote === false, show(updateAttempt));
+  const refusal = await attempt(attemptWorld({ adapter: codexAdapter, input: CODEX_INPUT, screen: S.CODEX_READY, activity: 'waiting' }), noteText, []);
+  check('H63 Codex esperando una respuesta (actividad waiting): rechazada antes de encolar, sin escribir', refusal.result.kind === 'refusal' && refusal.wrote === false, show(refusal));
+
+  // La respuesta de lo que no se escribio: la web pone la nota en el cuadro de esa pestana.
+  const notSent = { type: 'notes.notSent', noteId: 'nota-1', terminalId: 't63' };
+  check('H63 notes.notSent viaja entero, y sin nota o sin pestana no se lee',
+    JSON.stringify(shared.parseServerMessage(shared.encodeServerMessage(notSent))) === JSON.stringify(notSent) &&
+      shared.parseServerMessage(JSON.stringify({ type: 'notes.notSent', terminalId: 't63' })) === null &&
+      shared.parseServerMessage(JSON.stringify({ type: 'notes.notSent', noteId: 'nota-1', terminalId: '' })) === null);
+
+  /*
+    El cableado del socket, contra el fuente: lo de arriba prueba la entrega, y
+    esto que `notes.send` la use con la capacidad y que lo no escrito vuelva
+    como `notes.notSent`. La prueba de punta a punta esta en
+    docs/herramientas/notas-nuevas.
+  */
+  const socketSource = (await readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  check('H63 el socket: notes.send toma el camino nuevo por la capacidad, escribe con submitFirstMessage y lo no escrito vuelve como notes.notSent',
+    socketSource.includes("const firstMessage = descriptor.kind === 'agent' ? firstMessageSupport(message.terminalId) : null;") &&
+      socketSource.includes("adapter.capabilities.readySignal || adapter.capabilities.firstMessageSend !== true) return null;") &&
+      socketSource.includes('submitFirstMessage(submitDeps, id, {') &&
+      /case 'not-ready':\n\s*case 'has-conversation':\n\s*send\(socket, \{ type: 'notes\.notSent', noteId, terminalId \}\);/.test(socketSource));
+}
+
+// ---------------------------------------------------------------------------
 // H9. PasteStore.saveText
 // ---------------------------------------------------------------------------
 
@@ -1302,14 +1585,30 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
     sidebarSource.includes('noteOf={continueNoteOf(session, agents)}') &&
       (await readFile(new URL('../../web/src/AgentMenu.tsx', import.meta.url), 'utf8')).includes('{noteOf !== null && <span className="agent-menu-note">{noteOf(agent.id)}</span>}'));
 
+  /*
+    Hito 63 (§6.6.1): la nota sale tambien con una CLI que no avisa cuando esta
+    lista pero cuya pantalla se sabe leer (`firstMessageSend`): Codex y
+    Antigravity, con su status line o sin ella. OpenCode y Pi, todavia no.
+  */
   const sendable = {
     'claude-code': ui.controlsFor(CLAUDE_CODE_CAPABILITIES).noteSendable,
     codex: ui.controlsFor(CODEX_CAPABILITIES).noteSendable,
     opencode: ui.controlsFor(OPENCODE_CAPABILITIES).noteSendable,
     antigravity: ui.controlsFor(ANTIGRAVITY_STATUS_LINE_CAPABILITIES).noteSendable,
+    'antigravity sin status line': ui.controlsFor(ANTIGRAVITY_BASE_CAPABILITIES).noteSendable,
+    pi: ui.controlsFor(PI_BASE_CAPABILITIES).noteSendable,
   };
-  check('H10 noteSendable sigue siendo readySignal (sin promptApi, A4): solo Claude Code',
-    JSON.stringify(sendable) === JSON.stringify({ 'claude-code': true, codex: false, opencode: false, antigravity: false }), JSON.stringify(sendable));
+  check('H10 (63) noteSendable: Claude Code por su senal; Codex y Antigravity por su pantalla; OpenCode y Pi no',
+    JSON.stringify(sendable) ===
+      JSON.stringify({ 'claude-code': true, codex: true, opencode: false, antigravity: true, 'antigravity sin status line': true, pi: false }),
+    JSON.stringify(sendable));
+  const whenScreenReady = {
+    'claude-code': ui.controlsFor(CLAUDE_CODE_CAPABILITIES).noteSendsWhenScreenReady,
+    codex: ui.controlsFor(CODEX_CAPABILITIES).noteSendsWhenScreenReady,
+    antigravity: ui.controlsFor(ANTIGRAVITY_BASE_CAPABILITIES).noteSendsWhenScreenReady,
+  };
+  check('H10 (63) el titulo que pide contestar en la solapa CLI: Codex y Antigravity, no Claude Code',
+    JSON.stringify(whenScreenReady) === JSON.stringify({ 'claude-code': false, codex: true, antigravity: true }), JSON.stringify(whenScreenReady));
 
   check('H10 (B6) waitingBarText con permission prompt: el texto de hoy, palabra por palabra, con tarjetas o sin',
     ui.waitingBarText('permission prompt') === 'La CLI está esperando que autorices una herramienta.' &&

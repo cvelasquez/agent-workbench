@@ -71,6 +71,8 @@ interface NotesPanelProps {
    * es lo que distingue "no hay pestana" de "esta CLI no puede".
    */
   sendTargetCwd: string | null;
+  /** Hito 63: la nota sale cuando la pantalla de la CLI se ve lista (Codex, Antigravity). Para el titulo. */
+  sendWhenScreenReady?: boolean;
   /**
    * "Al cuadro" (hito 50, §6.6.2): la nota al cuadro de la pestana activa, a la
    * conversacion que ya existe. null sin pestana.
@@ -116,6 +118,7 @@ export function NotesPanel({
   notes,
   onSendNote,
   sendTargetCwd,
+  sendWhenScreenReady = false,
   onNoteToComposer,
   composerTarget,
   onHide,
@@ -292,6 +295,7 @@ export function NotesPanel({
             onOpenImage={setLightbox}
             onSend={onSendNote === null ? null : () => onSendNote(active.noteId)}
             sendTargetCwd={sendTargetCwd}
+            sendWhenScreenReady={sendWhenScreenReady}
             onToComposer={onNoteToComposer === null ? null : () => onNoteToComposer(active.noteId)}
             composerTarget={composerTarget}
           />
@@ -325,6 +329,7 @@ interface NoteEditorProps {
   onSend: (() => void) | null;
   /** Donde se abriria esa conversacion. Para el titulo del boton. */
   sendTargetCwd: string | null;
+  sendWhenScreenReady: boolean;
   /** La pone en el cuadro de la pestana activa (hito 50), o null sin pestana. */
   onToComposer: (() => void | Promise<void>) | null;
   composerTarget: string | null;
@@ -393,6 +398,7 @@ function NoteEditor({
   onOpenImage,
   onSend,
   sendTargetCwd,
+  sendWhenScreenReady,
   onToComposer,
   composerTarget,
 }: NoteEditorProps): JSX.Element {
@@ -608,7 +614,7 @@ function NoteEditor({
           className="icon-button"
           onClick={() => onSend?.()}
           disabled={onSend === null || empty}
-          title={noteSendTitle(onSend !== null, sendTargetCwd, empty)}
+          title={noteSendTitle(onSend !== null, sendTargetCwd, empty, sendWhenScreenReady)}
         >
           <SendIcon />
         </button>

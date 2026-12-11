@@ -3612,6 +3612,8 @@ const rejectsOn = async (run) => {
     moveToWorktree: true,
     // Hito 49: la sandbox de solo lectura, medida con la 0.162.1 (§10.15).
     readOnlyLaunch: { mode: null, guard: 'cli' },
+    // Hito 63: la nota a una conversacion nueva, mirando la pantalla (§10.25).
+    firstMessageSend: true,
   }), show(adapter.capabilities));
   const onWindows = process.platform === 'win32';
   check('E1 envio: imagenes por ruta sola, 400 ms entre piezas, con marcadores, transcript entre comillas; en Windows, Fin antes del Enter y 3 s de arranque',
@@ -4259,6 +4261,30 @@ const tab = (agent, cwd, kind = 'agent') => ({ kind, agent, cwd });
     id,
   );
   check('R52 el segundo turno abierto despues de uno cerrado: si', twice.sink.hasOpenTurn(BASE - 1000) === true);
+}
+
+// R63. Hito 63 (§10.25): lo que Codex 0.172 abre al arrancar, sobre la caja o en su lugar.
+{
+  const { codexReadyScreen } = await import('../src/agents/codex/ready-screen.ts');
+  const { codexScreenStatus } = await import('../src/agents/codex/screen-status.ts');
+  const { CODEX_INPUT, CODEX_CAPABILITIES } = await import('../src/agents/codex/index.ts');
+  const { screenShowsDialog } = await import('../src/pty-input.ts');
+  // Medidas con la 0.172 (medir-63.mjs).
+  const {
+    CODEX_READY: ready,
+    CODEX_UPDATE_MENU: update,
+    CODEX_TRUST_DIALOG: trust,
+    CODEX_SANDBOX_MENU: sandbox,
+    CODEX_READY_AFTER_UPDATE: afterUpdate,
+  } = await import('./fixtures/first-message-screens.mjs');
+  check('R63 la caja vacia de la 0.172, con "loading" arriba: lista y libre', codexReadyScreen(ready) === true && codexScreenStatus(ready).activity === 'idle');
+  check('R63 el aviso de version nueva no es la caja lista', codexReadyScreen(update) === false);
+  check('R63 y la guarda de cada pieza no lo toma por libre', codexScreenStatus(update).activity !== 'idle');
+  check('R63 la confianza en la carpeta no es la caja lista, aunque la caja asome abajo', codexReadyScreen(trust) === false);
+  check('R63 y la guarda del arranque la reconoce', CODEX_INPUT.startupDialog !== undefined && screenShowsDialog(trust, CODEX_INPUT.startupDialog));
+  check('R63 el menu de su sandbox no es la caja lista', codexReadyScreen(sandbox) === false && codexScreenStatus(sandbox).activity !== 'idle');
+  check('R63 la caja con el recuadro de version nueva encima: lista', codexReadyScreen(afterUpdate) === true && codexScreenStatus(afterUpdate).activity === 'idle');
+  check('R63 Codex declara mandar el primer mensaje sin readySignal', CODEX_CAPABILITIES.firstMessageSend === true && CODEX_CAPABILITIES.readySignal === false);
 }
 
 await rm(root, { recursive: true, force: true });

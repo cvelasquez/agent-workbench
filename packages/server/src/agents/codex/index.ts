@@ -131,6 +131,13 @@ export const CODEX_CAPABILITIES: AgentCapabilities = {
     permiso para cada comando. Nunca escribe sin el permiso del usuario (§10.15).
   */
   readOnlyLaunch: { mode: null, guard: 'cli' },
+  /*
+    Hito 63 (§10.25): la nota con ✈ a una conversacion nueva, por el camino de
+    los mensajes programados: la caja vacia en la pantalla, y llegada cuando el
+    descubrimiento le da a la pestana su sesion (§10.4). Al final, como los
+    opcionales: el cliente la lee en ese orden.
+  */
+  firstMessageSend: true,
 };
 
 /** El argumento de la sandbox de solo lectura, que no lleva espacios: pasa entero por `cmd /c` (§3.1). */

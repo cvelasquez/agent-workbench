@@ -63,12 +63,21 @@ export interface NotesApi {
    */
   sendToAgent: (noteId: string, terminalId: string) => void;
   dismissProblem: () => void;
+  /**
+   * Hito 63 (§6.6.1): por pestana, la nota que se iba a mandar sola a su
+   * conversacion nueva y no se escribio (`notes.notSent`). La app la pone en el
+   * cuadro de esa pestana cuando esta a la vista.
+   */
+  notSent: ReadonlyMap<string, string>;
+  /** Ya quedo en el cuadro: deja de estar pendiente. */
+  takeNotSent: (terminalId: string) => void;
 }
 
 export function useNotes(connection: AgentConnection): NotesApi {
   const [notes, setNotes] = useState<Note[]>([]);
   const [images, setImages] = useState<Record<string, string | null>>({});
   const [problem, setProblem] = useState<string | null>(null);
+  const [notSent, setNotSent] = useState<ReadonlyMap<string, string>>(() => new Map());
   const requested = useRef(new Set<string>());
   const pendingFiles = useRef(new Map<string, (file: SubmitFile | null) => void>());
   /** Lo ultimo tecleado en esta ventana, por nota. */
@@ -97,6 +106,10 @@ export function useNotes(connection: AgentConnection): NotesApi {
           pendingFiles.current.get(message.fileId)?.(
             message.data === null ? null : { name: message.name, data: message.data },
           );
+          break;
+
+        case 'notes.notSent':
+          setNotSent((current) => new Map(current).set(message.terminalId, message.noteId));
           break;
 
         case 'error':
@@ -299,6 +312,15 @@ export function useNotes(connection: AgentConnection): NotesApi {
 
   const dismissProblem = useCallback(() => setProblem(null), []);
 
+  const takeNotSent = useCallback((terminalId: string) => {
+    setNotSent((current) => {
+      if (!current.has(terminalId)) return current;
+      const next = new Map(current);
+      next.delete(terminalId);
+      return next;
+    });
+  }, []);
+
   return {
     notes,
     images,
@@ -317,5 +339,7 @@ export function useNotes(connection: AgentConnection): NotesApi {
     filesForComposer,
     sendToAgent,
     dismissProblem,
+    notSent,
+    takeNotSent,
   };
 }

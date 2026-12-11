@@ -141,6 +141,7 @@ export const SERVER_TEXTS = {
   noteNoReadySignal: [],
   noteSaveFailed: [],
   noteTooLong: ['max'],
+  noteUnconfirmed: ['label'],
   notesMax: ['max'],
   openToolSubmit: ['label'],
   submitUnknownActivity: ['label'],

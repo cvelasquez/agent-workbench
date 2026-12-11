@@ -75,8 +75,10 @@ export const ADD_DIR = false;
 /**
  * Si "lista para recibir" se promete con la status line. No: una pestana nueva
  * no tiene conversacion hasta el primer mensaje, asi que no hay registro que
- * diga que esta libre, y "mandar una nota" esperaria a algo que no llega. La
- * alternativa anotada es lanzar con `-i <texto>`; no se decide en este hito.
+ * diga que esta libre, y "mandar una nota" esperaria a algo que no llega. Desde
+ * el hito 63 la nota sale igual, por otro camino: mirando la pantalla
+ * (`firstMessageSend`, §12.20). Lanzar con `-i <texto>` quedo descartado: el
+ * texto quedaria a la vista en la lista de procesos.
  */
 export const READY_SIGNAL_SAFE = false;
 
@@ -133,6 +135,12 @@ export const ANTIGRAVITY_BASE_CAPABILITIES: AgentCapabilities = {
   editQueue: true,
   // Hito 52: sin status line no se sabe si trabaja, y no se le programa nada.
   scheduledSend: false,
+  /*
+    Hito 63 (§12.20): la nota con ✈ a una conversacion nueva, con status line o
+    sin ella: en una conversacion nueva el agente todavia no trabaja, la caja
+    vacia se ve en la pantalla y lo que dice que llego es su log (§12.5).
+  */
+  firstMessageSend: true,
   codexNativeQueue: false,
   // Hito 54: retomar desde otra carpeta no esta medido (pide la confianza en cada carpeta nueva).
   moveToWorktree: false,

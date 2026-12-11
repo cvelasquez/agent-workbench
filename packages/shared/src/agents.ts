@@ -291,6 +291,14 @@ export interface AgentCapabilities {
    * de su configuracion, como siempre.
    */
   launchModels?: readonly string[];
+  /**
+   * Hito 63 (§6.6.1). La app sabe mandarle el primer mensaje a una conversacion
+   * nueva aunque la CLI no avise que esta lista (`readySignal`): mira su
+   * pantalla (`ScheduledSendSupport.readyScreen`) y lo da por llegado cuando la
+   * pestana recibe su conversacion. Es lo que prende ✈ en una nota con Codex y
+   * con Antigravity. Ausente: la nota sale solo con `readySignal`, como siempre.
+   */
+  firstMessageSend?: boolean;
   /** Las preguntas de eleccion se contestan desde la tarjeta. */
   questionCards: boolean;
   /** Dictado o voz en vivo que la CLI ya implementa. Ausente: no se ofrece. */
@@ -692,6 +700,8 @@ export function parseAgentCapabilities(value: unknown): AgentCapabilities {
   // Hito 61. Igual con los modelos: ausente en un servidor anterior, o con un alias sin forma de alias, no se ofrece.
   const launchModels = parseOptions(record['launchModels'], (item) => (isModelAlias(item) ? item : null));
   if (launchModels !== null) parsed.launchModels = [...new Set(launchModels)];
+  // Hito 63. Ausente en un servidor anterior: la nota sale solo con `readySignal`, como siempre.
+  if (record['firstMessageSend'] === true) parsed.firstMessageSend = true;
   return parsed;
 }
 

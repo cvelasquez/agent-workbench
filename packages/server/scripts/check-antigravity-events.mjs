@@ -1986,6 +1986,8 @@ const statusRecord = (id, over = {}) => ({
     editQueue: true,
     // Hito 52: sin status line no se sabe si trabaja, y no se le programa nada.
     scheduledSend: false,
+    // Hito 63: la nota a una conversacion nueva, con status line o sin ella (§12.20).
+    firstMessageSend: true,
     codexNativeQueue: false,
     // Hito 54: retomar desde otra carpeta no esta medido.
     moveToWorktree: false,
@@ -2588,6 +2590,22 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
   check('A52 generando: no', antigravityReadyScreen(generating) === false);
   check('A52 algo en cola: no', antigravityReadyScreen(queued) === false);
   check('A52 sin caja: no', antigravityReadyScreen(banner) === false);
+}
+
+// A63. Hito 63 (§12.20): el dialogo de confianza no es la caja lista, y la capacidad va en todas las variantes.
+{
+  const { antigravityReadyScreen } = await import('../src/agents/antigravity/ready-screen.ts');
+  const agy = await import('../src/agents/antigravity/index.ts');
+  const { screenShowsDialog } = await import('../src/pty-input.ts');
+  // Medidas con la 1.5.28 (medir-63.mjs), en una carpeta nueva.
+  const { ANTIGRAVITY_READY: ready, ANTIGRAVITY_TRUST_DIALOG: trust } = await import('./fixtures/first-message-screens.mjs');
+  check('A63 la caja vacia de la 1.5.28: lista', antigravityReadyScreen(ready) === true);
+  check('A63 el dialogo de confianza no es la caja lista', antigravityReadyScreen(trust) === false);
+  check('A63 y la guarda del arranque lo reconoce', agy.ANTIGRAVITY_INPUT.startupDialog !== undefined && screenShowsDialog(trust, agy.ANTIGRAVITY_INPUT.startupDialog));
+  const variants = [
+    ['1.4.10', false], ['1.4.10', true], ['1.5.28', false], ['1.5.28', true], [null, false],
+  ].map(([version, statusLine]) => agy.antigravityCapabilitiesForVersion(version, statusLine));
+  check('A63 la nota a una conversacion nueva, con status line y sin ella, con voz y sin ella', variants.every((caps) => caps.firstMessageSend === true && caps.readySignal === false));
 }
 
 // Paridad Antigravity: Imagenes, Planes, Preguntas y Subagentes
