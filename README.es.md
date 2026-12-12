@@ -201,6 +201,16 @@ que haga ahí depende de la CLI. Solo en la consola de abajo, en Windows,
 
 ## Extras opcionales
 
+### Ayuda dentro de la app
+
+¿Dudas sobre la app? Al pie de la barra de proyectos, **Crear proyecto de
+ayuda** abre una conversación con tu CLI en una carpeta con la documentación de
+esta versión: la [guía](help/GUIDE.md) (en inglés), el README, el registro de
+cambios y los textos de la interfaz. El agente te responde en tu idioma, con los
+nombres de los botones como los ves, y arranca en solo lectura. Cada pregunta
+usa tu CLI y su cuota. Después, ⚙ Ajustes › Más › **Abrir la ayuda** la vuelve
+a abrir.
+
 ### Memoria compartida entre CLIs
 
 Cada CLI guarda lo que aprende de un proyecto en su propio lugar, y las demás no
@@ -625,7 +635,7 @@ entorno `PI_TELEMETRY=0`.
   corre, un archivo con su número de proceso, para que dos copias abiertas no
   manden uno dos veces), los scripts de las status lines de Claude Code y
   Antigravity con lo que guardan, las ramas aparte que creó, con una copia de
-  cada nota de texto que copió en ellas (para juntar las notas después) y, si lo
+  cada nota de texto que copió en ellas (para juntar las notas después), el proyecto de ayuda si lo creas y, si lo
   enciendes, el respaldo (o en la carpeta que elijas). Con el acceso remoto
   encendido, también la lista de
   equipos emparejados: un nombre, dos fechas y un hash de la credencial de cada
@@ -654,6 +664,8 @@ entorno `PI_TELEMETRY=0`.
 ---
 
 ## Solución de problemas
+
+La [guía](help/GUIDE.md#troubleshooting) (en inglés) tiene más respuestas y explica cada parte de la app.
 
 **«No se encontró el comando "claude" en el PATH», seguido de «También funciona
 con: …»** — la app no encontró ninguna de las CLIs. Compruébalo con

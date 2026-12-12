@@ -199,6 +199,15 @@ as in Windows Terminal.
 
 ## Optional extras
 
+### Help inside the app
+
+Questions about the app? At the bottom of the projects sidebar, **Create help
+project** opens a conversation with your CLI in a folder that holds this
+version's documentation: the [guide](help/GUIDE.md), the README, the changelog
+and the interface's texts. The agent answers in your language, naming buttons
+as you see them, and it starts read-only. Each question uses your CLI and its
+quota. Later, ⚙ Settings › More › **Open help** opens it again.
+
 ### Shared memory between CLIs
 
 Each CLI keeps what it learns about a project in its own place, and the others
@@ -604,7 +613,8 @@ Pi's settings, or the `PI_TELEMETRY=0` environment variable.
   number, so two open copies don't send one twice), the status line scripts of
   Claude Code and Antigravity with what they save, the separate branches it
   created with a copy of each text note it copied into them (to merge the
-  notes later) and, if you turn it on, the backup (or in the folder you
+  notes later), the help project once you create it, and, if you turn it on,
+  the backup (or in the folder you
   choose). With
   remote access on, also the list of paired devices: a name, two dates and a
   hash of each one's credential — never the credential itself.
@@ -632,6 +642,8 @@ Pi's settings, or the `PI_TELEMETRY=0` environment variable.
 ---
 
 ## Troubleshooting
+
+The [guide](help/GUIDE.md#troubleshooting) has more answers, and explains every part of the app.
 
 **"The "claude" command wasn't found in the PATH", followed by "Also works
 with: …"** — the app didn't find any of the CLIs. Check with

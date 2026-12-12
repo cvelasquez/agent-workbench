@@ -125,6 +125,7 @@ import { ProjectLocationDialog } from './ProjectLocationDialog.js';
 import { VaultDialog } from './VaultDialog.js';
 import { RewindDialog } from './RewindDialog.js';
 import { changedFilesAfter, rewindPreview } from './rewind-ui.js';
+import { folderLabel, helpOfferVisible } from './help-ui.js';
 import { useRewind } from './useRewind.js';
 import { useTabAttention } from './tab-attention.js';
 import type { ConnectionStatus } from './connection.js';
@@ -133,6 +134,7 @@ import {
   launchEffortFor,
   launchModelFor,
   normalizeCwdKey,
+  tabStartsReadOnly,
   worktreeMoveBlock,
   type AgentId,
   type GlobalSearchHit,
@@ -264,6 +266,7 @@ export function App(): JSX.Element {
     remoteClient,
     fileCheck,
     fileWrite,
+    helpProject,
   } = workspace;
 
   const theme = useTheme();
@@ -323,8 +326,16 @@ export function App(): JSX.Element {
   const activeAgent = activeTerminal?.agent ?? null;
   const activeCapabilities = capabilitiesFor(activeAgent);
   // Una pestana de revision (hito 49) arranco en el modo de solo lectura de su CLI.
-  const activeReview = activeTerminal?.review === true;
-  const activeControls = useMemo(() => controlsFor(activeCapabilities, activeReview), [activeCapabilities, activeReview]);
+  /*
+    La de revision (hito 49) y, desde el 66, la de la ayuda arrancan en el modo
+    de solo lectura de su CLI: el combo cuenta desde ahi, y los permisos de
+    Codex no se cambian desde la app.
+  */
+  const activeReadOnlyStart = tabStartsReadOnly(activeTerminal);
+  const activeControls = useMemo(
+    () => controlsFor(activeCapabilities, activeReadOnlyStart),
+    [activeCapabilities, activeReadOnlyStart],
+  );
   /*
     Lo que anuncia la CLI de la pestana activa ademas de sus capacidades: el
     nombre y, si tiene, su status line opcional (hito 27). Cambia sin recargar
@@ -1071,6 +1082,17 @@ export function App(): JSX.Element {
     writeStored(SIDEBAR_VISIBLE_KEY, 'false');
   }, [narrow]);
 
+  /*
+    Hito 66 (§6.41): una conversacion en el proyecto de ayuda, desde la oferta
+    de la barra o desde Ajustes. Como el `+` de un proyecto: la barra se
+    esconde cuando la pestana se abre.
+  */
+  const openHelp = useCallback(() => {
+    if (helpProject === null) return;
+    leaveDrawer();
+    openTerminal({ cwd: helpProject.cwd, help: true, onOpened: hideSidebarAfterOpen });
+  }, [helpProject, leaveDrawer, openTerminal, hideSidebarAfterOpen]);
+
   /**
    * Muestra u oculta la consola.
    *
@@ -1576,8 +1598,7 @@ export function App(): JSX.Element {
       ? t('app.panel.name')
       : activeTerminal.label.length > 0
         ? activeTerminal.label
-        : (activeTerminal.cwd.split(/[\\/]/).filter((part) => part.length > 0).pop() ??
-          activeTerminal.cwd);
+        : folderLabel(activeTerminal.cwd);
 
   /*
     Las piezas del cuerpo, armadas una sola vez (hito 38). El cuerpo de tres
@@ -1659,6 +1680,19 @@ export function App(): JSX.Element {
       }
       onRemoveLocation={remoteClient ? null : locations.remove}
       removingLocation={locations.removing}
+      helpOffer={
+        helpProject !== null &&
+        helpOfferVisible({
+          help: helpProject,
+          dismissed: appSettings.status?.helpOfferDismissed ?? null,
+          projects,
+          terminals,
+          cliAvailable,
+          platform,
+        })
+          ? { onCreate: openHelp, onDismiss: appSettings.dismissHelpOffer }
+          : null
+      }
       moveToBranchOf={moveToBranchOf}
       onContinueSession={(session, target) => {
         leaveDrawer();
@@ -1870,7 +1904,7 @@ export function App(): JSX.Element {
                 {activeControls.codexPermissions && (
                   <CodexPermissionControl
                     disabled={
-                      !activeTerminal.alive || activeActivity === 'waiting' || conversation.waitingFor !== null || activeReview
+                      !activeTerminal.alive || activeActivity === 'waiting' || conversation.waitingFor !== null || activeReadOnlyStart
                     }
                     state={conversation.codexPermissions}
                     request={conversation.codexPermissionRequest}
@@ -2329,6 +2363,14 @@ export function App(): JSX.Element {
               ? () => {
                   setSettingsVisible(false);
                   setRemoteDialogVisible(true);
+                }
+              : null
+          }
+          onOpenHelp={
+            helpProject !== null && cliAvailable
+              ? () => {
+                  setSettingsVisible(false);
+                  openHelp();
                 }
               : null
           }

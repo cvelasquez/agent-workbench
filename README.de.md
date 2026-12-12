@@ -205,6 +205,16 @@ Konsole unten fügt `Ctrl+V` unter Windows Text ein, wie im Windows Terminal.
 
 ## Optionale Extras
 
+### Hilfe in der App
+
+Fragen zur App? Unten in der Projektliste öffnet **Hilfeprojekt anlegen** eine
+Unterhaltung mit Ihrer CLI in einem Ordner mit der Dokumentation dieser
+Version: dem [Leitfaden](help/GUIDE.md) (auf Englisch), der README, dem
+Änderungsprotokoll und den Texten der Oberfläche. Der Agent antwortet in Ihrer
+Sprache, nennt die Schaltflächen so, wie Sie sie sehen, und startet im
+Nur-Lese-Modus. Jede Frage nutzt Ihre CLI und deren Kontingent. Später öffnet
+⚙ Einstellungen › Mehr › **Hilfe öffnen** sie erneut.
+
 ### Gemeinsames Gedächtnis für alle CLIs
 
 Jede CLI legt das, was sie über ein Projekt lernt, an ihrem eigenen Ort ab, und
@@ -662,7 +672,8 @@ Umgebungsvariable `PI_TELEMETRY=0`.
   Statuszeilen-Skripte für Claude Code und Antigravity mit dem, was sie
   speichern, die eigenen Branches, die die App erstellt hat, mit einer Kopie
   jeder Textnotiz, die sie hineinkopiert hat (um die Notizen später
-  zusammenzuführen), und, wenn Sie sie einschalten, die
+  zusammenzuführen), das Hilfeprojekt, sobald Sie es anlegen, und, wenn Sie sie
+  einschalten, die
   Sicherung (oder in den Ordner, den Sie wählen). Bei eingeschaltetem
   Fernzugriff außerdem die Liste der gekoppelten Geräte: einen Namen, zwei
   Datumsangaben und einen Hash der Anmeldedaten jedes Geräts – nie die
@@ -694,6 +705,8 @@ Umgebungsvariable `PI_TELEMETRY=0`.
 ---
 
 ## Fehlerbehebung
+
+Der [Leitfaden](help/GUIDE.md#troubleshooting) (auf Englisch) hat weitere Antworten und erklärt jeden Teil der App.
 
 **„Der Befehl ‚claude‘ wurde im PATH nicht gefunden“, gefolgt von „Funktioniert
 auch mit: …“** – die App hat keine der CLIs gefunden. Prüfen Sie das mit

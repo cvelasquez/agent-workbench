@@ -25,6 +25,7 @@ import {
   askedBeforeLaunch,
   blindToApprovals,
   launchModeFor,
+  tabStartsReadOnly,
   sameQuestionItem,
   type AgentId,
   type CodexPermissionState,
@@ -642,8 +643,8 @@ export class ConversationHub extends EventEmitter {
       // Abierto mientras alguien la mire: abrirlo en cada lectura le costaba a una sesion larga la revision del antivirus (§4.11.1).
       follower: adapter.history.follow({ cwd, sessionId }, { keepOpen: true }),
       announcedMode: null,
-      // Una pestana de revision (hito 49) arranca en el modo de solo lectura de su CLI.
-      assumedMode: launchModeFor(adapter.capabilities, this.registry.get(terminalId)?.review === true),
+      // Una pestana de revision (hito 49), o de la ayuda (hito 66), arranca en el modo de solo lectura de su CLI.
+      assumedMode: launchModeFor(adapter.capabilities, tabStartsReadOnly(this.registry.get(terminalId))),
       observedMode: null,
       modeLaunchedAt: this.registry.launchedAtOf(terminalId),
       refs: 0,

@@ -129,6 +129,8 @@ interface SettingsDialogProps {
   onOpenVault: (() => void) | null;
   /** null en una ventana remota, o con un servidor anterior al Hito 37. */
   onOpenRemote: (() => void) | null;
+  /** Hito 66 (§6.41): una conversacion en el proyecto de ayuda; null con un servidor sin ayuda o sin CLI. */
+  onOpenHelp: (() => void) | null;
   /** Abre el dialogo de la status line de esa CLI (27-10-2026). */
   onConfigureStatusLine: (agent: AgentId) => void;
   /** El narrador (hito 57, §6.40): su voz y su velocidad, de este navegador. */
@@ -146,6 +148,7 @@ export function SettingsDialog({
   remoteClient,
   onOpenVault,
   onOpenRemote,
+  onOpenHelp,
   onConfigureStatusLine,
   narrator,
 }: SettingsDialogProps): JSX.Element {
@@ -542,9 +545,9 @@ export function SettingsDialog({
             </SettingsGroupSection>
           )}
 
-          {(onOpenVault !== null || onOpenRemote !== null) && (
+          {(onOpenVault !== null || onOpenRemote !== null || onOpenHelp !== null) && (
             <>
-              {/* "Mas" no se pliega: son dos botones, y plegados no ahorran nada. */}
+              {/* "Mas" no se pliega: son tres botones, y plegados no ahorran nada. */}
               <h3 className="modal-section settings-more-title">{t('settings.section.more')}</h3>
               {/*
                 Con el formato de botones del resto de la app —el de "Abrir con la
@@ -560,6 +563,11 @@ export function SettingsDialog({
                 {onOpenRemote !== null && (
                   <button className="primary-button primary-button-small" onClick={onOpenRemote}>
                     {t('settings.more.open', { name: t('app.header.remoteAccess') })}
+                  </button>
+                )}
+                {onOpenHelp !== null && (
+                  <button className="primary-button primary-button-small" onClick={onOpenHelp} title={t('help.offer.cost')}>
+                    {t('settings.more.help')}
                   </button>
                 )}
               </div>

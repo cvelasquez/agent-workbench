@@ -135,6 +135,14 @@ export interface ScheduledMessagesSettings {
   enabled: boolean;
 }
 
+/**
+ * El proyecto de ayuda (hito 66, §6.41). `offerDismissed`: la oferta de la barra
+ * no se muestra mas, en ninguna ventana (E10); false por defecto.
+ */
+export interface HelpSettings {
+  offerDismissed: boolean;
+}
+
 export interface AppSettings {
   version: typeof SETTINGS_VERSION;
   vault: VaultSettings;
@@ -142,6 +150,7 @@ export interface AppSettings {
   console: ConsoleSettings;
   agents: AgentsSettings;
   scheduledMessages: ScheduledMessagesSettings;
+  help: HelpSettings;
 }
 
 export interface SettingsPatch {
@@ -153,6 +162,7 @@ export interface SettingsPatch {
     launchModel?: LaunchModelPatch;
   };
   scheduledMessages?: Partial<ScheduledMessagesSettings>;
+  help?: Partial<HelpSettings>;
 }
 
 export function defaultAppSettings(): AppSettings {
@@ -163,6 +173,7 @@ export function defaultAppSettings(): AppSettings {
     console: { shell: 'auto' },
     agents: { disabled: [], launchEffort: {}, launchModel: {} },
     scheduledMessages: { enabled: false },
+    help: { offerDismissed: false },
   };
 }
 
@@ -232,6 +243,9 @@ export function parseAppSettings(
   // Hito 51, tambien antes de la copia.
   const scheduledRecord = asRecord(record['scheduledMessages']);
   settings.scheduledMessages.enabled = (scheduledRecord === null ? null : asBoolean(scheduledRecord['enabled'])) ?? false;
+  // Hito 66, tambien antes de la copia.
+  const helpRecord = asRecord(record['help']);
+  settings.help.offerDismissed = (helpRecord === null ? null : asBoolean(helpRecord['offerDismissed'])) ?? false;
 
   const remote = asRecord(record['remote']);
   if (remote !== null) {
@@ -267,6 +281,7 @@ function frozen(settings: AppSettings): AppSettings {
       launchModel: Object.freeze({ ...settings.agents.launchModel }),
     }),
     scheduledMessages: Object.freeze({ ...settings.scheduledMessages }),
+    help: Object.freeze({ ...settings.help }),
   });
 }
 
@@ -389,6 +404,7 @@ export class SettingsStore {
           launchModel: { ...this.current.agents.launchModel },
         },
         scheduledMessages: { ...this.current.scheduledMessages },
+        help: { ...this.current.help },
       };
       const vault = patch.vault ?? {};
       if (vault.enabled !== undefined) next.vault.enabled = vault.enabled;
@@ -421,6 +437,7 @@ export class SettingsStore {
         else next.agents.launchModel[model.agent] = model.model;
       }
       if (patch.scheduledMessages?.enabled !== undefined) next.scheduledMessages.enabled = patch.scheduledMessages.enabled;
+      if (patch.help?.offerDismissed !== undefined) next.help.offerDismissed = patch.help.offerDismissed;
       const remote = patch.remote ?? {};
       if (remote.enabled !== undefined) next.remote.enabled = remote.enabled;
       if (remote.port !== undefined) {

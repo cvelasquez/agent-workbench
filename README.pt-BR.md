@@ -201,6 +201,15 @@ Windows Terminal.
 
 ## Extras opcionais
 
+### Ajuda dentro do app
+
+Dúvidas sobre o app? No rodapé da barra lateral de projetos, **Criar projeto de
+ajuda** abre uma conversa com a sua CLI em uma pasta com a documentação desta
+versão: o [guia](help/GUIDE.md) (em inglês), o README, o registro de mudanças e
+os textos da interface. O agente responde no seu idioma, com os nomes dos botões
+como você os vê, e começa em modo somente leitura. Cada pergunta usa a sua CLI e
+a cota dela. Depois, ⚙ Configurações › Mais › **Abrir a ajuda** abre de novo.
+
 ### Memória compartilhada entre CLIs
 
 Cada CLI guarda o que aprende sobre um projeto no seu próprio canto, e as outras
@@ -621,7 +630,7 @@ ambiente `PI_TELEMETRY=0`.
   duas vezes), os scripts da status
   line do Claude Code e do Antigravity com o que eles salvam, os branches
   separados que o app criou com uma cópia de cada nota de texto copiada para
-  eles (para juntar as notas depois) e, se você o ativar, o backup (ou na pasta
+  eles (para juntar as notas depois), o projeto de ajuda se você o criar e, se você o ativar, o backup (ou na pasta
   que você escolher). Com o acesso remoto ativado, também a lista de dispositivos
   pareados: um nome, duas datas e um hash da credencial de cada um — nunca a
   credencial em si.
@@ -649,6 +658,8 @@ ambiente `PI_TELEMETRY=0`.
 ---
 
 ## Solução de problemas
+
+O [guia](help/GUIDE.md#troubleshooting) (em inglês) tem mais respostas e explica cada parte do app.
 
 **"O comando "claude" não foi encontrado no PATH", seguido de "Também funciona
 com: …"** — o app não encontrou nenhuma das CLIs. Confira com

@@ -72,6 +72,7 @@ import {
   type SidebarSearchMode,
 } from './global-search-ui.js';
 import { projectColor } from './project-color.js';
+import { helpProjectName, isHelpProject } from './help-ui.js';
 import type { GlobalSearchApi } from './useGlobalSearch.js';
 import type { VaultExported } from './useVault.js';
 import {
@@ -203,6 +204,11 @@ interface SidebarProps {
   onRemoveLocation: ((project: ProjectSummary) => void) | null;
   /** Proyectos cuyas ubicaciones se estan quitando (el pedido salio y la respuesta no llego). */
   removingLocation: ReadonlySet<string>;
+  /**
+   * Hito 66 (§6.41): la oferta del proyecto de ayuda al pie de la barra, o null
+   * si no se muestra (`helpOfferVisible`).
+   */
+  helpOffer: { onCreate: () => void; onDismiss: () => void } | null;
 }
 
 /** El fragmento de un acierto con lo encontrado resaltado. */
@@ -296,8 +302,9 @@ function ProjectRelocationLine({
   );
 }
 
-/** Nombre corto para el encabezado del proyecto. */
+/** Nombre corto para el encabezado del proyecto. El de la ayuda, en el idioma de la ventana (hito 66, E8). */
 function projectName(project: ProjectSummary): string {
+  if (isHelpProject(project)) return helpProjectName();
   if (project.cwd.length === 0) return project.fallbackName;
   const parts = project.cwd.split(/[\\/]/).filter((part) => part.length > 0);
   return parts[parts.length - 1] ?? project.cwd;
@@ -518,6 +525,7 @@ export function Sidebar({
   onLocateProject,
   onRemoveLocation,
   removingLocation,
+  helpOffer,
 }: SidebarProps): JSX.Element {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -1000,6 +1008,11 @@ export function Sidebar({
                     style={{ background: projectColor(project.cwd) }}
                     aria-hidden="true"
                   />
+                  {isHelpProject(project) && (
+                    <span className="project-help-mark" aria-hidden="true">
+                      ?
+                    </span>
+                  )}
                   <span className="project-name">{projectName(project)}</span>
                   <span className="project-count">{project.sessions.length}</span>
                 </button>
@@ -1302,6 +1315,30 @@ export function Sidebar({
           );
         })}
       </div>
+
+      {/*
+        Hito 66 (§6.41): la ayuda, ofrecida una vez. Al pie y fuera de la lista,
+        para que se vea con muchos proyectos; la x la descarta en todas las
+        ventanas (E10). Al pasar el mouse dice que gasta la cuota de la CLI.
+      */}
+      {helpOffer !== null && (
+        <div className="sidebar-help-offer" title={t('help.offer.cost')}>
+          <p className="sidebar-help-offer-text">{t('help.offer.text')}</p>
+          <div className="sidebar-help-offer-actions">
+            <button className="primary-button primary-button-small" onClick={helpOffer.onCreate}>
+              {t('help.offer.create')}
+            </button>
+            <button
+              className="link-button sidebar-help-offer-dismiss"
+              onClick={helpOffer.onDismiss}
+              title={t('help.offer.dismiss')}
+              aria-label={t('help.offer.dismiss')}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
       {/*
         Al pie y flotando, no arriba: una barra que aparece encima de la lista

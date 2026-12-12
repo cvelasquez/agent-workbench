@@ -24,6 +24,7 @@
  */
 
 import { t } from './i18n/index.js';
+import { folderLabel } from './help-ui.js';
 import type { Chime } from './notification-sound.js';
 
 export const NOTIFY_STORAGE_KEY = 'agent-workbench.notify';
@@ -56,7 +57,8 @@ export function notificationBody(chime: Chime, tabName: string): string {
 export function tabNameFor(tab: { label: string; cwd: string } | undefined): string {
   if (tab === undefined) return '';
   if (tab.label.length > 0) return tab.label;
-  return tab.cwd.split(/[\\/]/).filter((part) => part.length > 0).pop() ?? tab.cwd;
+  // Hito 66: la de la ayuda se nombra en el idioma de la ventana (E8).
+  return folderLabel(tab.cwd);
 }
 
 // ---- Lo que toca el navegador --------------------------------------------------

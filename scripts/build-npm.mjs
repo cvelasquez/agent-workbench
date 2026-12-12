@@ -10,6 +10,7 @@
  *     package.json      generado aca; la version y las dependencias salen del repo
  *     dist/server.js    servidor y tipos compartidos, en un bundle con shebang
  *     dist/web/         la interfaz compilada por Vite
+ *     dist/help/        la documentacion del proyecto de ayuda (hito 66, §6.41)
  *     README.md         con las capturas apuntando a GitHub (ver abajo)
  *     LICENSE
  *
@@ -63,7 +64,8 @@ await build({
   // carga vive en la rama de desarrollo, que con `__PACKAGED__` en true es
   // inalcanzable. Sin marcarlo, esbuild intentaria meter Vite entero adentro.
   external: [...Object.keys(dependencies), 'vite'],
-  define: { __PACKAGED__: 'true' },
+  // Hito 66: la version va en las instrucciones de la ayuda, y el paquete no lleva el `package.json` de la raiz.
+  define: { __PACKAGED__: 'true', __APP_VERSION__: JSON.stringify(rootPkg.version) },
   banner: { js: '#!/usr/bin/env node' },
   legalComments: 'none',
 });
@@ -73,6 +75,14 @@ cpSync(path.join(repoRoot, 'packages', 'web', 'dist'), path.join(outDir, 'dist',
   recursive: true,
 });
 cpSync(path.join(repoRoot, 'LICENSE'), path.join(outDir, 'LICENSE'));
+
+// Hito 66 (§6.41): la documentacion de la ayuda, con la misma lista que usa el
+// servidor desde el repositorio (`repoHelpSources`); la copia el servidor mismo.
+execFileSync(
+  process.execPath,
+  ['--import', 'tsx', path.join('scripts', 'stage-help.mjs'), path.join(outDir, 'dist', 'help')],
+  { cwd: path.join(repoRoot, 'packages', 'server'), stdio: 'inherit' },
+);
 
 // npm renderiza el README en la pagina del paquete, y ahi una ruta relativa a
 // `assets/` no existe: las capturas saldrian rotas. Apuntan a GitHub solo en la

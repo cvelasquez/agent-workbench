@@ -17,6 +17,7 @@ import {
   type ComposerPrefillReason,
   type EnvironmentNoticeId,
   type HandoffDelivery,
+  type HelpProjectInfo,
   type SessionAgentId,
   type IndexStatus,
   type ProjectSummary,
@@ -42,6 +43,7 @@ import { isMemoryPanelRequest } from './useMemory.js';
 import { isWorktreeDialogRequest } from './useWorktrees.js';
 import { takeEditStop } from './sent-edit.js';
 import { withSuggestion } from './composer-suggestion.js';
+import { rememberHelpProject } from './help-ui.js';
 import { requestedTab } from './session-token.js';
 import {
   previousTab,
@@ -100,6 +102,11 @@ export interface OpenTerminalRequest {
   prompt?: string;
   /** Se llama cuando el servidor confirma la pestana, con su descriptor. */
   onOpened?: (terminal: TerminalDescriptor) => void;
+  /**
+   * Hito 66 (§6.41): una conversacion en el proyecto de ayuda. Se pide con
+   * `help.open`, sin ruta: `cwd` es la del `hello`, solo para la provisional.
+   */
+  help?: true;
 }
 
 /**
@@ -176,6 +183,8 @@ export interface Workspace {
   fileCheck: boolean;
   /** El servidor guarda un archivo editado en el visor (Hito 46, §6.36): sin esto, no se ofrece Editar. */
   fileWrite: boolean;
+  /** Hito 66 (§6.41): la carpeta de ayuda del servidor; null en uno anterior, que no la tiene. */
+  helpProject: HelpProjectInfo | null;
   /** Pestanas de la CLI. Son las unicas que aparecen en la barra de pestanas. */
   terminals: TerminalDescriptor[];
   /** Consolas del sistema. Viven en la columna derecha, no en la barra. */
@@ -316,6 +325,7 @@ export function useWorkspace(): Workspace {
   const [remoteClient, setRemoteClient] = useState(false);
   const [fileCheck, setFileCheck] = useState(false);
   const [fileWrite, setFileWrite] = useState(false);
+  const [helpProject, setHelpProject] = useState<HelpProjectInfo | null>(null);
   const [allTerminals, setAllTerminals] = useState<TerminalDescriptor[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [indexStatus, setIndexStatus] = useState<IndexStatus>(EMPTY_INDEX_STATUS);
@@ -482,6 +492,9 @@ export function useWorkspace(): Workspace {
           setRemoteClient(message.remoteClient);
           setFileCheck(message.fileCheck);
           setFileWrite(message.fileWrite);
+          // Antes de que llegue la lista: las pestanas y la barra ya la nombran en su idioma.
+          rememberHelpProject(message.helpProject, message.platform);
+          setHelpProject(message.helpProject);
           break;
 
         case 'terminal.list': {
@@ -832,6 +845,11 @@ export function useWorkspace(): Workspace {
       ]);
       const timer = setTimeout(() => dropPending(requestId), PENDING_OPEN_TIMEOUT_MS);
       pendingTimers.current.set(requestId, timer);
+      // Hito 66: la ayuda la abre el servidor en su carpeta; contesta igual que `terminal.open`.
+      if (options.help === true) {
+        connection.send({ type: 'help.open', requestId, ...(options.agent !== undefined ? { agent: options.agent } : {}) });
+        return;
+      }
       connection.send({
         type: 'terminal.open',
         requestId,
@@ -1013,6 +1031,7 @@ export function useWorkspace(): Workspace {
     remoteClient,
     fileCheck,
     fileWrite,
+    helpProject,
     terminals,
     shells,
     /** Hito 31: las pedidas que el servidor todavia no confirmo. */

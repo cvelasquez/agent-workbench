@@ -20,6 +20,7 @@ import {
   codexPermissionCommand,
   isEmptyComposerDraft,
   launchModeFor,
+  tabStartsReadOnly,
   parseClientMessage,
   sameComposerDraft,
   serverText,
@@ -116,6 +117,7 @@ import { revealPath } from './reveal.js';
 import type { SessionIndex } from './session-index.js';
 import { AppSettingsChangeError, type AppSettingsService } from './app-settings-service.js';
 import { TerminalOpenError, type OutputListener, type TerminalRegistry } from './terminal-registry.js';
+import { chooseHelpAgent, type HelpProject } from './help-project.js';
 import { TerminalWriteQueue, type PieceWriter } from './terminal-write-queue.js';
 import { NativeVoiceController } from './native-voice.js';
 import {
@@ -264,6 +266,8 @@ export interface TerminalSocketOptions {
   instances?: Pick<RunningInstances, 'othersRunning'>;
   /** Hito 65: los pases de las imagenes y los PDF del visor, que sirve la ruta HTTP. */
   mediaPasses: MediaPasses;
+  /** Hito 66 (§6.41): la carpeta de ayuda, que se anuncia en `hello` y se abre con `help.open`. */
+  helpProject: HelpProject;
 }
 
 export function attachTerminalSocket(options: TerminalSocketOptions): () => void {
@@ -288,6 +292,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     locations,
     scheduled,
     mediaPasses,
+    helpProject,
   } = options;
 
   const pasteStore = options.pasteStore ?? new PasteStore();
@@ -1896,6 +1901,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       remoteClient: deviceId !== null,
       fileCheck: true,
       fileWrite: true,
+      helpProject: helpProject.info(),
     });
     send(socket, terminalListMessage());
     /*
@@ -2538,7 +2544,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
             conversations.getPermissionMode(message.terminalId) ??
             (capabilities === null
               ? cycle.launchMode
-              : (launchModeFor(capabilities, registry.get(message.terminalId)?.review === true) ?? cycle.launchMode));
+              : (launchModeFor(capabilities, tabStartsReadOnly(registry.get(message.terminalId))) ?? cycle.launchMode));
           /*
             Las pulsaciones se cuentan sobre el ciclo de la CLI de la pestana,
             y con una CLI cuya tecla aprueba lo pendiente no se escribe nada
@@ -4392,6 +4398,50 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           });
           break;
         }
+
+        /*
+          Hito 66 (§6.41): una conversacion en el proyecto de ayuda. La carpeta
+          la elige el servidor y la deja al dia antes de abrir; la pestana
+          arranca en solo lectura por su carpeta (E6), y la oferta de la barra
+          no vuelve a salir (E10). Contesta como `terminal.open`.
+        */
+        case 'help.open':
+          void (async () => {
+            try {
+              await helpProject.prepare();
+            } catch (error) {
+              const detail = error instanceof Error ? error.message : String(error);
+              console.warn('[help] the help folder could not be prepared:', detail);
+              sendError(socket, 'help-failed', serverText('helpFailed', { detail }), detail, message.requestId);
+              return;
+            }
+            try {
+              const agent = chooseHelpAgent(agents.list(), message.agent ?? null, agents.defaultAgent());
+              const descriptor = await registry.open({ cwd: helpProject.dir, ...(agent !== null ? { agent } : {}) });
+              send(socket, { type: 'terminal.opened', requestId: message.requestId, terminal: descriptor });
+            } catch (error) {
+              if (error instanceof TerminalOpenError) {
+                sendError(socket, error.code, error.text, error.detail, message.requestId);
+              } else {
+                const detail = error instanceof Error ? error.message : String(error);
+                sendError(socket, 'internal', serverText('tabOpenFailed'), detail, message.requestId);
+              }
+              return;
+            }
+            await appSettings.dismissHelpOffer().catch((error: unknown) => {
+              console.warn('[help] could not save that the offer was used:', error instanceof Error ? error.message : String(error));
+            });
+          })();
+          break;
+
+        // Hito 66: no volver a ofrecer la ayuda. Tambien desde un equipo remoto (E10).
+        case 'help.dismiss':
+          void appSettings.dismissHelpOffer().catch((error: unknown) => {
+            const detail = error instanceof Error ? error.message : String(error);
+            console.warn('[help] could not save the dismissed offer:', detail);
+            sendError(socket, 'settings-failed', serverText('settingsFailed'), detail);
+          });
+          break;
 
         /*
           El acceso remoto (hito 37). Hasta aca solo llega una ventana del

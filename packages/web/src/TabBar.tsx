@@ -43,6 +43,7 @@ import {
   type PendingTabPlacement,
 } from './agent-ui.js';
 import { t } from './i18n/index.js';
+import { folderLabel } from './help-ui.js';
 import { projectColor } from './project-color.js';
 import { tabBranch, tabBranchTooltip, tabColorCwd, type NewSessionChoice } from './worktree-ui.js';
 
@@ -215,8 +216,8 @@ export function defaultTabLabel(terminal: TerminalDescriptor): string {
   if (terminal.label.length > 0) return terminal.label;
   // En una rama aparte, el nombre del proyecto: la rama ya va en su etiqueta (hito 48).
   const base = terminal.worktree?.linked === true ? terminal.worktree.mainCwd : terminal.cwd;
-  const parts = base.split(/[\\/]/).filter((part) => part.length > 0);
-  const folder = parts[parts.length - 1] ?? base;
+  // Hito 66: la carpeta de ayuda, con su nombre en el idioma de la ventana (E8).
+  const folder = folderLabel(base);
   return terminal.resumed ? `${folder} ↩` : folder;
 }
 

@@ -17,6 +17,7 @@ import { stat } from 'node:fs/promises';
 import {
   insertionIndex,
   launchEffortFor,
+  tabStartsReadOnly,
   launchModelFor,
   serverText,
   type AgentId,
@@ -233,8 +234,19 @@ export class TerminalRegistry extends EventEmitter {
      * validar. Sin quien conteste, toda CLI se lanza como siempre.
      */
     private readonly launchModelOf: (agent: AgentId) => string | null = () => null,
+    /**
+     * Hito 66 (§6.41, E6). true en la carpeta de ayuda y las de adentro: toda
+     * pestana de agente que se lanza ahi arranca en solo lectura, como la de
+     * revision, sin marca de revision. Sin quien conteste, ninguna.
+     */
+    private readonly readOnlyFolder: (cwd: string) => boolean = () => false,
   ) {
     super();
+  }
+
+  /** Hito 66: el campo `help` de una pestana de agente en `cwd`; ausente fuera de la carpeta de ayuda. */
+  private helpFieldFor(kind: TerminalKind, cwd: string): { help?: true } {
+    return kind === 'agent' && this.readOnlyFolder(cwd) ? { help: true } : {};
   }
 
   /** La rama de una carpeta, sin que un fallo al leer `.git` frene una pestana. */
@@ -402,6 +414,7 @@ export class TerminalRegistry extends EventEmitter {
       launchedAt: null,
       worktree,
       review: kind === 'agent' && options.review === true,
+      ...this.helpFieldFor(kind, options.cwd),
     };
 
     const entry: TerminalEntry = {
@@ -545,7 +558,9 @@ export class TerminalRegistry extends EventEmitter {
         await this.assertDirectory(cwd);
         const worktree = await this.worktreeFor('agent', cwd);
         if (this.terminals.get(terminalId) === entry) {
-          entry.descriptor = { ...entry.descriptor, cwd, worktree, resumed: true };
+          // Hito 66: `help` sale de la carpeta nueva, no de la anterior.
+          const { help: _help, ...before } = entry.descriptor;
+          entry.descriptor = { ...before, cwd, worktree, resumed: true, ...this.helpFieldFor('agent', cwd) };
           moved = true;
         }
       }
@@ -633,7 +648,7 @@ export class TerminalRegistry extends EventEmitter {
    * como detalle (M1a); antes llegaba al cliente como un error interno.
    */
   private async spawn(entry: TerminalEntry, options: { resume: boolean }): Promise<boolean> {
-    const { terminalId, kind, cwd, sessionId, agent, review } = entry.descriptor;
+    const { terminalId, kind, cwd, sessionId, agent } = entry.descriptor;
     const launcher = this.launcherFor(kind, agent);
     const { buffer } = entry;
 
@@ -678,8 +693,8 @@ export class TerminalRegistry extends EventEmitter {
           resumeSessionId: options.resume ? sessionId : null,
           proposedSessionId: sessionId,
           launchToken,
-          // Hito 49: la de revision, en su modo de solo lectura. Solo va si es de revision: el resto lanza igual que antes.
-          ...(review ? { readOnly: true } : {}),
+          // Hito 49: la de revision, en su modo de solo lectura; desde el 66, tambien la de la ayuda. El resto lanza igual que antes.
+          ...(tabStartsReadOnly(entry.descriptor) ? { readOnly: true } : {}),
           // Hito 60: lo mismo con el esfuerzo. Sin el ajuste, la CLI se lanza como antes.
           ...(launchEffort !== null ? { effort: launchEffort } : {}),
           // Hito 61: y el modelo, solo si la conversacion empieza.
@@ -1007,6 +1022,8 @@ export class TerminalRegistry extends EventEmitter {
         worktree,
         // Hito 49: la de revision vuelve como de revision, y despierta en su modo.
         review: tab.review === true,
+        // Hito 66: la de la ayuda, por su carpeta.
+        ...this.helpFieldFor('agent', tab.cwd),
       };
 
       this.terminals.set(terminalId, {

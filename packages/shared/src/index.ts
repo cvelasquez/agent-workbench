@@ -23,3 +23,4 @@ export * from './settings.js';
 export * from './plan-limits.js';
 export * from './worktrees.js';
 export * from './scheduled-messages.js';
+export * from './help.js';

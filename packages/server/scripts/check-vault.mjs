@@ -1738,6 +1738,8 @@ const agentsWith = (agent, history) => ({
   const NONE_DISABLED = { disabled: [], launchEffort: {}, launchModel: {} };
   // Y desde el hito 51 los mensajes programados, apagados: tambien en `check-settings.mjs`.
   const SCHEDULED_OFF = { enabled: false };
+  // Y desde el hito 66 la oferta de la ayuda, sin descartar: tambien en `check-settings.mjs` y `check-help-project.mjs`.
+  const HELP_OFFERED = { offerDismissed: false };
   const folder = path.join(root, 'ajustes');
   const file = path.join(folder, 'settings.json');
   const warnings = [];
@@ -1745,7 +1747,7 @@ const agentsWith = (agent, history) => ({
   const store = new SettingsStore(file, { platform: 'win32', log });
   await store.load();
   check('10 ajustes sin archivo: apagada, carpeta por defecto, 64 000; y leer no crea nada',
-    same(store.get(), { version: 1, vault: { enabled: false, dir: null, toolResultMaxChars: 64_000, notes: true }, remote: REMOTE_OFF, console: CONSOLE_AUTO, agents: NONE_DISABLED, scheduledMessages: SCHEDULED_OFF }) &&
+    same(store.get(), { version: 1, vault: { enabled: false, dir: null, toolResultMaxChars: 64_000, notes: true }, remote: REMOTE_OFF, console: CONSOLE_AUTO, agents: NONE_DISABLED, scheduledMessages: SCHEDULED_OFF, help: HELP_OFFERED }) &&
     !(await fileExists(folder)), show(store.get()));
   check('10 ajustes: no hay everEnabled (C18)', !('everEnabled' in store.get().vault) && !('everEnabled' in defaultAppSettings().vault));
 
@@ -1773,7 +1775,7 @@ const agentsWith = (agent, history) => ({
 
   await store.update({ vault: { enabled: true, dir: 'D:\\Copias' } });
   check('10 ajustes: update escribe enseguida, sin temporales, y get lo refleja',
-    same(JSON.parse(await readFile(file, 'utf8')), { version: 1, vault: { enabled: true, dir: 'D:\\Copias', toolResultMaxChars: 64_000, notes: true }, remote: REMOTE_OFF, console: CONSOLE_AUTO, agents: NONE_DISABLED, scheduledMessages: SCHEDULED_OFF }) &&
+    same(JSON.parse(await readFile(file, 'utf8')), { version: 1, vault: { enabled: true, dir: 'D:\\Copias', toolResultMaxChars: 64_000, notes: true }, remote: REMOTE_OFF, console: CONSOLE_AUTO, agents: NONE_DISABLED, scheduledMessages: SCHEDULED_OFF, help: HELP_OFFERED }) &&
     store.get().vault.dir === 'D:\\Copias' && (await namesIn(folder)).every((name) => !name.endsWith('.tmp')), show(store.get()));
   const rejected = await store.update({ vault: { dir: 'relativa' } }).then(() => false, () => true);
   check('10 ajustes: una carpeta relativa en update se rechaza y no cambia nada',

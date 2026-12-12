@@ -211,3 +211,12 @@ export function integrationsDir(): string {
 export function agentStatusDir(agent: string): string {
   return path.join(appConfigDir(), 'agent-status', agent);
 }
+
+/**
+ * Hito 66 (§6.41): el proyecto de ayuda, con la documentacion de esta version.
+ * Es de la app, como el resto de esta carpeta (E1), y sus pestanas arrancan en
+ * solo lectura (E6): `help-project.ts`.
+ */
+export function helpProjectDir(): string {
+  return path.join(appConfigDir(), 'help');
+}

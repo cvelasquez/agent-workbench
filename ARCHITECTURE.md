@@ -158,6 +158,7 @@ packages/
       project-locations.ts    where a project whose folder moved is now, on this PC
       native-voice.ts         a CLI's own voice, started from the message box
       narrator-state.ts       the one tab read aloud, and the window that reads it
+      help-project.ts         the help project: a folder with this version's documentation
       handoff/                continue a conversation with another CLI
       global-search.ts        search across the text of every conversation
       vault/                  the app's own copy of the history, of this PC's notes and of its list of separate branches
@@ -166,6 +167,7 @@ packages/
     src/i18n/   the interface texts, nine languages
   shared/     the protocol types, shared by both sides
 android/        the Android app: Kotlin and Gradle, outside the workspace (section 7)
+help/           the guide and the help agent's instructions, public and in English
 scripts/
   build-npm.mjs   builds the npm package into dist-npm/
   demo/           made-up data and five simulated CLIs, for screenshots
@@ -346,7 +348,10 @@ touch credentials.
   went back to the main folder (`worktrees.json`)
   with a copy of each text note copied into them (`worktree-notes/`, to merge it
   later), the status line scripts of Claude Code and Antigravity CLI
-  (`integrations/`) and what they publish (`agent-status/`), and the history
+  (`integrations/`) and what they publish (`agent-status/`), the help project
+  (`help/`, only once the user creates it: this version's documentation and the
+  agent's instructions, rewritten only when they change, never following a link
+  and never deleting a file the app didn't write), and the history
   copy (or the folder the user picks). The user pastes each status line into the
   CLI's settings, or asks an agent to; the app never edits them.
 - In the history copy, besides the conversations and each project's memory, this

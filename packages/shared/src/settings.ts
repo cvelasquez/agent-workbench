@@ -70,6 +70,12 @@ export interface AppSettingsStatus {
    * configuracion". Un servidor anterior no lo manda: vacio.
    */
   launchModel: LaunchModelSettings;
+  /**
+   * Hito 66 (§6.41): la oferta del proyecto de ayuda ya no se muestra, en
+   * ninguna ventana (E10): la descarto el usuario o ya abrio la ayuda. Un
+   * servidor anterior no lo manda, y tampoco ofrece la ayuda.
+   */
+  helpOfferDismissed: boolean;
 }
 
 /** El esfuerzo al abrir de cada CLI que lo tiene elegido (hito 60). */
@@ -148,6 +154,8 @@ export function parseAppSettingsStatus(value: unknown): AppSettingsStatus | null
   const launchEffort = parseLaunchEffortSettings(record['launchEffort']) ?? {};
   // Ausente en un servidor anterior al hito 61: ninguna CLI tiene modelo al abrir.
   const launchModel = parseLaunchModelSettings(record['launchModel']) ?? {};
+  // Ausente en un servidor anterior al hito 66, que tampoco anuncia la ayuda.
+  const helpOfferDismissed = record['helpOfferDismissed'] === true;
   return {
     consoleShell,
     consoleShells,
@@ -157,6 +165,7 @@ export function parseAppSettingsStatus(value: unknown): AppSettingsStatus | null
     scheduledMessages,
     launchEffort,
     launchModel,
+    helpOfferDismissed,
   };
 }
 

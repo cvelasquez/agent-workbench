@@ -74,7 +74,19 @@ export class AppSettingsService extends EventEmitter {
       scheduledMessages: settings.scheduledMessages.enabled,
       launchEffort: { ...settings.agents.launchEffort },
       launchModel: { ...settings.agents.launchModel },
+      helpOfferDismissed: settings.help.offerDismissed,
     };
+  }
+
+  /**
+   * Hito 66 (§6.41): la oferta del proyecto de ayuda no vuelve a salir, en
+   * ninguna ventana (E10). Va aparte de `update` porque la pide tambien un
+   * equipo remoto, que no cambia Ajustes. Ya descartada, no escribe nada.
+   */
+  async dismissHelpOffer(): Promise<void> {
+    if (this.options.settings.get().help.offerDismissed) return;
+    await this.options.settings.update({ help: { offerDismissed: true } });
+    this.emit('status', this.status());
   }
 
   /** "Mensajes programados" encendido, segun lo ultimo leido (hito 51). */

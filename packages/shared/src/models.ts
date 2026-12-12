@@ -291,6 +291,22 @@ export interface TerminalDescriptor {
    * Se guarda entre arranques. Siempre false en las consolas.
    */
   review: boolean;
+  /**
+   * Hito 66 (§6.41, E6). true en una pestana de agente en la carpeta de ayuda
+   * (o una de adentro): su CLI se lanza en su modo de solo lectura, como la de
+   * revision, sin la marca de revision. No se guarda: sale de la carpeta.
+   * Ausente en las demas y en un servidor anterior.
+   */
+  help?: boolean;
+}
+
+/**
+ * La pestana arranca en el modo de solo lectura de su CLI: la de revision
+ * (hito 49) y la de la ayuda (hito 66). Desde ahi cuenta el combo de modo
+ * (`launchModeFor`), en el servidor y en la ventana.
+ */
+export function tabStartsReadOnly(tab: Pick<TerminalDescriptor, 'review' | 'help'> | null | undefined): boolean {
+  return tab !== null && tab !== undefined && (tab.review || tab.help === true);
 }
 
 /**
@@ -553,5 +569,7 @@ export function parseTerminalDescriptor(value: unknown): TerminalDescriptor | nu
     worktree: parseTabWorktree(record['worktree']),
     // Ausente = un servidor anterior al hito 49: no hay pestanas de revision.
     review: kind === 'agent' && record['review'] === true,
+    // Ausente = fuera de la carpeta de ayuda, o un servidor anterior al hito 66.
+    ...(kind === 'agent' && record['help'] === true ? { help: true } : {}),
   };
 }

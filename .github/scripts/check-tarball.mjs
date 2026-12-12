@@ -11,7 +11,13 @@ const raw = execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: outDir, 
 const files = JSON.parse(raw)[0].files.map((f) => f.path);
 
 const allowed = (file) =>
-  file === 'package.json' || file === 'README.md' || file === 'LICENSE' || file === 'dist/server.js' || file.startsWith('dist/web/');
+  file === 'package.json' ||
+  file === 'README.md' ||
+  file === 'LICENSE' ||
+  file === 'dist/server.js' ||
+  file.startsWith('dist/web/') ||
+  // The documentation of the help project, copied from the repository's own files.
+  file.startsWith('dist/help/');
 const strangers = files.filter((file) => !allowed(file));
 
 if (strangers.length > 0) {
@@ -20,6 +26,12 @@ if (strangers.length > 0) {
 }
 if (!files.includes('dist/server.js') || !files.includes('dist/web/index.html')) {
   console.error('The tarball is missing the server or the interface.');
+  process.exit(1);
+}
+const helpFiles = ['dist/help/GUIDE.md', 'dist/help/AGENTS.md', 'dist/help/docs/README.md', 'dist/help/ui/en.json'];
+const missingHelp = helpFiles.filter((file) => !files.includes(file));
+if (missingHelp.length > 0) {
+  console.error('The tarball is missing the help documentation:\n  ' + missingHelp.join('\n  '));
   process.exit(1);
 }
 console.log(`Tarball clean: ${files.length} files`);

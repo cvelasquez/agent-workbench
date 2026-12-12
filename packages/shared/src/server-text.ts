@@ -81,6 +81,7 @@ export const SERVER_TEXTS = {
   gitUnexpected: ['command'],
   handoffEmpty: [],
   handoffNoTranscript: [],
+  helpFailed: ['detail'],
   imageEmpty: [],
   imageTooLarge: ['max', 'size'],
   imageTypeUnsupported: ['type'],

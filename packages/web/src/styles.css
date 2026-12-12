@@ -6326,6 +6326,47 @@ kbd {
   color: var(--text-dim);
 }
 
+/*
+  Hito 66 (§6.41): la oferta del proyecto de ayuda, al pie de la barra. Fuera de
+  la lista (flex: none), como la barra de seleccion: con muchos proyectos se ve
+  igual.
+*/
+.sidebar-help-offer {
+  flex: none;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.sidebar-help-offer-text {
+  margin: 0 0 6px;
+  line-height: 1.4;
+}
+.sidebar-help-offer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sidebar-help-offer-dismiss {
+  font-size: 14px;
+  line-height: 1;
+}
+/* El "?" del proyecto de ayuda, antes de su nombre. */
+.project-help-mark {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text-dim);
+}
 .sidebar-selection {
   display: flex;
   align-items: center;

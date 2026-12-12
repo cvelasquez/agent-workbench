@@ -149,6 +149,7 @@ import {
   type CodexPermissionState,
 } from './codex-permissions.js';
 import { parseComposerDraft, type ComposerDraft } from './composer-draft.js';
+import { parseHelpProjectInfo, type HelpProjectInfo } from './help.js';
 import {
   AGENT_IDS,
   SESSION_AGENT_IDS,
@@ -1405,6 +1406,32 @@ export interface ClientCancelGlobalSearchMessage {
  */
 export type ClientSettingsUpdateMessage = { type: 'settings.update' } & AppSettingsChange;
 
+/**
+ * Hito 66 (§6.41): abrir una conversacion en el proyecto de ayuda. El servidor
+ * deja lista la carpeta (la arma o la pone al dia) y abre ahi una pestana de
+ * agente, en solo lectura; contesta con `terminal.opened` y este `requestId`.
+ * El navegador no nombra ninguna ruta (§2.4): la carpeta la elige el servidor.
+ * Lo atiende tambien un equipo remoto: es abrir una pestana, como el `+`.
+ */
+export interface ClientHelpOpenMessage {
+  type: 'help.open';
+  requestId: string;
+  /**
+   * La CLI que se prefiere. Ausente, o una que no arranca en solo lectura (o
+   * que este lado no conoce), elige el servidor (`chooseHelpAgent`).
+   */
+  agent?: AgentId;
+}
+
+/**
+ * Hito 66: no volver a ofrecer el proyecto de ayuda, en ninguna ventana (E10).
+ * Va aparte de `settings.update` porque a un equipo remoto ese se le niega, y
+ * la oferta tambien sale en el telefono.
+ */
+export interface ClientHelpDismissMessage {
+  type: 'help.dismiss';
+}
+
 export interface ClientComposerDraftMessage {
   type: 'composer.draft';
   terminalId: TerminalId;
@@ -1747,6 +1774,8 @@ export type ClientMessage =
   | ClientScheduleCancelMessage
   | ClientScheduleSendNowMessage
   | ClientSettingsUpdateMessage
+  | ClientHelpOpenMessage
+  | ClientHelpDismissMessage
   | ClientWorktreeInspectMessage
   | ClientWorktreeCreateMessage
   | ClientWorktreeMoveMessage
@@ -1827,6 +1856,12 @@ export interface ServerHelloMessage {
    * Editar.
    */
   fileWrite: boolean;
+  /**
+   * Hito 66 (§6.41): la carpeta del proyecto de ayuda, que la ventana nombra en
+   * su idioma y pide por `help.open`. Esta aunque todavia no exista en el disco:
+   * es donde va a estar. null en un servidor anterior: no se ofrece la ayuda.
+   */
+  helpProject: HelpProjectInfo | null;
 }
 
 /**
@@ -2787,6 +2822,8 @@ export type ServerErrorCode =
   | 'remote-failed'
   /** Un cambio de Ajustes (Hito 41) que no se pudo guardar. El texto dice por que. */
   | 'settings-failed'
+  /** Un `help.open` que no abrio nada (hito 66): la carpeta de ayuda no se pudo preparar. */
+  | 'help-failed'
   /** Un `agent.rewind` que no se pudo hacer (hito 44). El menu de la CLI quedo cerrado. */
   | 'rewind-failed'
   /**
@@ -2841,6 +2878,7 @@ export const SERVER_ERROR_CODES: readonly ServerErrorCode[] = [
   'search-failed',
   'remote-failed',
   'settings-failed',
+  'help-failed',
   'rewind-failed',
   'edit-failed',
   'force-send-failed',
@@ -3784,6 +3822,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const change = parseAppSettingsChange(record);
       return change === null ? null : { type: 'settings.update', ...change };
     }
+    case 'help.open': {
+      const requestId = asNonEmptyString(record['requestId']);
+      if (requestId === null) return null;
+      // Una CLI que este lado no conoce no invalida el pedido: la ayuda elige otra igual (E6).
+      const agent = asLiteral(record['agent'], AGENT_IDS);
+      return { type: 'help.open', requestId, ...(agent !== null ? { agent } : {}) };
+    }
+    case 'help.dismiss':
+      return { type: 'help.dismiss' };
     case 'worktree.inspect': {
       const requestId = asNonEmptyString(record['requestId']);
       const source = parseWorktreeSource(record['source']);
@@ -4020,6 +4067,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         remoteClient: record['remoteClient'] === true,
         fileCheck: record['fileCheck'] === true,
         fileWrite: record['fileWrite'] === true,
+        // Ausente en un servidor anterior al hito 66: no hay ayuda que ofrecer.
+        helpProject: parseHelpProjectInfo(record['helpProject']),
       };
     }
     case 'agents': {

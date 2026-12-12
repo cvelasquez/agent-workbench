@@ -206,6 +206,16 @@ Windows, que `Ctrl+V` colle du texte, comme dans Windows Terminal.
 
 ## Fonctions optionnelles
 
+### L'aide dans l'application
+
+Des questions sur l'application ? En bas de la barre latérale des projets,
+**Créer le projet d'aide** ouvre une conversation avec votre CLI dans un dossier
+qui contient la documentation de cette version : le [guide](help/GUIDE.md) (en
+anglais), le README, le journal des modifications et les textes de l'interface.
+L'agent répond dans votre langue, en nommant les boutons comme vous les voyez,
+et démarre en lecture seule. Chaque question utilise votre CLI et son quota.
+Ensuite, ⚙ Réglages › Plus › **Ouvrir l'aide** la rouvre.
+
 ### Mémoire partagée entre les CLI
 
 Chaque CLI garde ce qu'elle apprend sur un projet dans son coin, et les autres
@@ -664,7 +674,7 @@ variable d'environnement `PI_TELEMETRY=0`.
   copies ouvertes n'en envoient pas un deux fois), les
   scripts des status lines de Claude Code et d'Antigravity avec ce qu'ils
   enregistrent, les branches à part qu'elle a créées avec une copie de chaque
-  note texte qu'elle y a copiée (pour combiner les notes plus tard) et, si vous
+  note texte qu'elle y a copiée (pour combiner les notes plus tard), le projet d'aide si vous le créez et, si vous
   l'activez, la sauvegarde
   (ou dans le dossier de votre choix). Avec l'accès à distance activé, aussi la
   liste des appareils associés : un nom, deux dates et un hash des identifiants
@@ -695,6 +705,8 @@ variable d'environnement `PI_TELEMETRY=0`.
 ---
 
 ## Dépannage
+
+Le [guide](help/GUIDE.md#troubleshooting) (en anglais) contient d'autres réponses et explique chaque partie de l'application.
 
 **« La commande “claude” est introuvable dans le PATH », suivi de
 « Fonctionne aussi avec : … »** — l'application n'a trouvé aucune des CLI.

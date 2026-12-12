@@ -7,7 +7,7 @@
  * de sacar.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type Server as HttpServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,8 @@ import {
   matchCredential,
   readPairingCode,
 } from './security.js';
-import { appConfigDir } from './paths.js';
+import { appConfigDir, helpProjectDir } from './paths.js';
+import { HelpProject, packagedHelpSources, repoHelpSources } from './help-project.js';
 import { RepoHub } from './repo-hub.js';
 import { MemoryHub } from './memory-hub.js';
 import { PasteStore } from './paste-store.js';
@@ -77,18 +78,41 @@ const serverDir = path.dirname(fileURLToPath(import.meta.url));
  * mas abajo: "si existe tal carpeta, entonces…" es justo lo que hace que un dia
  * arranque distinto sin que nadie sepa por que.
  *
- * Cambia tres cosas, las tres porque un paquete instalado no es este
+ * Cambia cuatro cosas, las cuatro porque un paquete instalado no es este
  * repositorio: la interfaz compilada viaja al lado del servidor en vez de
  * `packages/web/dist`; el directorio por defecto es desde donde el usuario
- * corrio el comando; y no hay modo desarrollo que ofrecer, porque el paquete no
- * lleva ni las fuentes de la interfaz ni Vite.
+ * corrio el comando; no hay modo desarrollo que ofrecer, porque el paquete no
+ * lleva ni las fuentes de la interfaz ni Vite; y desde el hito 66, la
+ * documentacion de la ayuda y la version salen del paquete (`dist/help/`,
+ * `__APP_VERSION__`) y no del repositorio.
  */
 declare const __PACKAGED__: boolean | undefined;
+declare const __APP_VERSION__: string | undefined;
 const isPackaged = typeof __PACKAGED__ !== 'undefined' && __PACKAGED__ === true;
 
 const webRoot = isPackaged ? serverDir : path.resolve(serverDir, '../../web');
 const webDist = isPackaged ? path.join(serverDir, 'web') : path.join(webRoot, 'dist');
 const repoRoot = path.resolve(serverDir, '../../..');
+
+/**
+ * La version de la app, para la ayuda (hito 66): la que el paquete trae
+ * escrita al compilarse, o la del `package.json` de la raiz del repositorio.
+ */
+function appVersion(): string {
+  if (isPackaged) return typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'unknown';
+  try {
+    const manifest: unknown = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+    const version = (manifest as { version?: unknown } | null)?.version;
+    return typeof version === 'string' && version.length > 0 ? version : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** Hito 66 (§6.41): de donde sale la documentacion de la carpeta de ayuda. */
+const helpSources = isPackaged
+  ? () => packagedHelpSources(path.join(serverDir, 'help'))
+  : () => repoHelpSources(repoRoot);
 
 /**
  * Modo de servido de la interfaz.
@@ -397,6 +421,8 @@ async function main(): Promise<void> {
   const index = new SessionIndex(agents, archived, catalog, worktreeLinks, projectLocations);
   const vault = new VaultService({ agents, index, archived, settings, catalog, platform: process.platform });
   vault.start();
+  // Hito 66 (§6.41): la carpeta de ayuda. Se arma al pedirla; al arrancar, solo se pone al dia si ya existe (E7).
+  const helpProject = new HelpProject({ dir: helpProjectDir(), sources: helpSources, version: appVersion() });
   const registry = new TerminalRegistry(
     agents,
     shell,
@@ -407,6 +433,8 @@ async function main(): Promise<void> {
     (agent) => settings.get().agents.launchEffort[agent] ?? null,
     // Hito 61: y el modelo al abrir; el registro lo valida y lo pide solo para una conversacion que empieza.
     (agent) => settings.get().agents.launchModel[agent] ?? null,
+    // Hito 66: en la carpeta de ayuda, toda pestana de agente arranca en solo lectura (E6).
+    (cwd) => helpProject.contains(cwd),
   );
   const worktrees = new WorktreeService({
     store: worktreeStore,
@@ -629,6 +657,7 @@ async function main(): Promise<void> {
     restored,
     instances,
     mediaPasses,
+    helpProject,
   });
 
   // El indice arranca en segundo plano: 3,2 s en frio no pueden demorar la URL.
@@ -640,6 +669,9 @@ async function main(): Promise<void> {
     plano: nada del arranque depende de esto.
   */
   void pasteStore.purgeStale();
+  void helpProject.refreshIfPresent().catch((error: unknown) => {
+    console.warn('[help] the help folder could not be updated:', error instanceof Error ? error.message : String(error));
+  });
 
   void index.start();
   const stopWatching = watchSessions(index, conversations, agents);
