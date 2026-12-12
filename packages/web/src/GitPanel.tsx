@@ -30,10 +30,12 @@ import type { GitView } from './useGit.js';
 import type { ChangesView } from './useWorktrees.js';
 import { WorktreeChanges } from './WorktreeChanges.js';
 import {
+  keptIntegratedText,
   keptStatusText,
   reviewText,
   rowActions,
   rowIntegrateBlocker,
+  rowIntegrated,
   rowStatusParts,
   rowTeamLines,
   sortedRows,
@@ -132,6 +134,7 @@ function reviewTone(row: WorktreeRow): string {
 /** Una fila de "Ramas aparte": la rama, su estado contra la base y lo que se puede hacer. */
 function WorktreeItem({ row, worktrees, waiting }: { row: WorktreeRow; worktrees: GitPanelWorktrees; waiting: Waiting }): JSX.Element {
   const status = rowStatusParts(row);
+  const integrated = rowIntegrated(row);
   const team = rowTeamLines(row);
   const id = row.id;
   const own: OwnRow | null = id !== null && !row.isMain ? { ...row, id } : null;
@@ -146,7 +149,14 @@ function WorktreeItem({ row, worktrees, waiting }: { row: WorktreeRow; worktrees
           {row.isMain && <span className="git-worktree-main">{t('worktree.rows.main')}</span>}
           {row.isCurrent && <span className="git-worktree-main">{t('worktree.rows.current')}</span>}
         </span>
-        {status.length > 0 && <span className="git-worktree-state">{status.join(' · ')}</span>}
+        {(integrated !== null || status.length > 0) && (
+          <span className="git-worktree-state">
+            {integrated !== null && <span className="git-worktree-integrated">✓ {integrated.text}</span>}
+            {integrated !== null && status.length > 0 && ' · '}
+            {status.join(' · ')}
+          </span>
+        )}
+        {integrated !== null && integrated.safe !== null && <span className="git-worktree-safe">{integrated.safe}</span>}
         {team.map((line) => (
           <span key={line} className="git-worktree-team">
             {line}
@@ -243,6 +253,7 @@ function WorktreeItem({ row, worktrees, waiting }: { row: WorktreeRow; worktrees
  */
 function KeptBranchItem({ kept, worktrees, waiting }: { kept: WorktreeKeptBranch; worktrees: GitPanelWorktrees; waiting: Waiting }): JSX.Element {
   const status = keptStatusText(kept);
+  const integrated = keptIntegratedText(kept);
   return (
     <li>
       <div className="git-worktree" title={t('worktree.rows.keptTitle')}>
@@ -250,6 +261,11 @@ function KeptBranchItem({ kept, worktrees, waiting }: { kept: WorktreeKeptBranch
           {kept.branch}
           <span className="git-worktree-main">{t('worktree.rows.kept')}</span>
         </span>
+        {integrated !== null && (
+          <span className="git-worktree-state">
+            <span className="git-worktree-integrated">✓ {integrated}</span>
+          </span>
+        )}
         {status !== null && <span className="git-worktree-state">{status}</span>}
         <span className="git-worktree-actions">
           <button

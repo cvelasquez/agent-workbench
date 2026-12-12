@@ -281,7 +281,7 @@ export function WorktreeRemoveDialog({
 function MergedLines({ merged }: { merged: WorktreeIntegrateOutcome }): JSX.Element {
   return (
     <>
-      <p className="modal-hint">{t('worktree.integrate.done', { base: merged.base, count: merged.commits })}</p>
+      <p className="modal-hint worktree-done">✓ {t('worktree.integrate.done', { base: merged.base, count: merged.commits })}</p>
       {merged.notes !== undefined && merged.notes.returned > 0 && (
         <p className="modal-hint">{t('worktree.notes.returned', { count: merged.notes.returned })}</p>
       )}

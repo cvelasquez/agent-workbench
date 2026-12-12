@@ -290,16 +290,29 @@ export function copySummaryText(summary: WorktreeCopySummary): string {
   return t('worktree.copy.summary', { count: summary.files, size: formatBytes(summary.bytes) });
 }
 
-/** Lo que dice una fila de "Ramas aparte", en partes. */
+/** Lo que dice una fila de "Ramas aparte", en partes. Que ya está integrada lo dice `rowIntegrated`, aparte. */
 export function rowStatusParts(row: WorktreeRow): string[] {
   const parts: string[] = [];
   if (row.changes !== null && row.changes > 0) parts.push(t('worktree.rows.changes', { count: row.changes }));
   if (row.ahead !== null && row.ahead > 0) parts.push(t('worktree.rows.ahead', { count: row.ahead }));
   // Ya subidos a la remota de la base, que acá quedó atrás (09-12-2026).
   if (row.ahead !== null && row.ahead > 0 && row.published !== null) parts.push(t('worktree.rows.published', { upstream: row.published }));
-  if (row.integrated === true) parts.push(t('worktree.rows.integrated'));
-  if (parts.length === 0 && row.changes === 0) parts.push(t('worktree.rows.clean'));
+  if (parts.length === 0 && row.changes === 0 && row.integrated !== true) parts.push(t('worktree.rows.clean'));
   return parts;
+}
+
+/**
+ * 12-12-2026. Que la base ya tiene todos los commits de la rama, nombrándola,
+ * para mostrarlo en verde: "integrada" en gris, con Quitar como único botón,
+ * no decía si el trabajo ya estaba a salvo. `safe` sólo en una que se puede
+ * quitar desde la fila y sin nada sin commit, que no está en la base.
+ */
+export function rowIntegrated(row: WorktreeRow): { text: string; safe: string | null } | null {
+  if (row.integrated !== true || row.base === null) return null;
+  return {
+    text: t('worktree.rows.integratedIn', { base: row.base }),
+    safe: row.id !== null && row.changes === 0 ? t('worktree.rows.integratedSafe', { base: row.base }) : null,
+  };
 }
 
 /** Las filas en el orden en que se muestran: la principal primero, después por rama. */
@@ -449,10 +462,18 @@ export function reviewCandidates(agents: readonly AgentInfo[]): { id: AgentId; g
     .map((info) => ({ id: info.id, guard: info.capabilities.readOnlyLaunch?.guard ?? null }));
 }
 
-/** Lo que dice la fila de una rama guardada de su base, o null si no se pudo leer (20-10-2026). */
+/**
+ * Lo que dice la fila de una rama guardada de su base, o null si no se pudo
+ * leer (20-10-2026). Integrada, lo dice `keptIntegratedText` (12-12-2026).
+ */
 export function keptStatusText(kept: WorktreeKeptBranch): string | null {
-  if (kept.ahead === null) return null;
-  return kept.ahead === 0 ? t('worktree.rows.integrated') : t('worktree.rows.notIntegrated', { count: kept.ahead });
+  if (kept.ahead === null || kept.ahead === 0) return null;
+  return t('worktree.rows.notIntegrated', { count: kept.ahead });
+}
+
+/** 12-12-2026. Lo mismo que `rowIntegrated` en una rama guardada: su diálogo de borrar ya dice que no se pierde nada. */
+export function keptIntegratedText(kept: WorktreeKeptBranch): string | null {
+  return kept.ahead === 0 ? t('worktree.rows.integratedIn', { base: kept.base }) : null;
 }
 
 /** Por qué no se puede borrar una rama guardada, según el plan del servidor, o null. */

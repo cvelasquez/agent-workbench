@@ -1020,8 +1020,9 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
       JSON.stringify(listedBranch('guardada')) === JSON.stringify({ id: keptRecord.id, branch: 'guardada', base: 'main', ahead: 0 }) &&
       JSON.stringify(listedBranch('sin-integrar')) === JSON.stringify({ id: unmergedRecord.id, branch: 'sin-integrar', base: 'main', ahead: 1 }),
     JSON.stringify(listed));
-  check('K6 la fila dice "integrada" o cuántos commits faltan',
-    ui.keptStatusText(listedBranch('guardada')) === 'integrada' && ui.keptStatusText(listedBranch('sin-integrar')) === '1 commit sin integrar' &&
+  check('K6 la fila dice "Integrada en main" (aparte, en verde desde el 12-12-2026) o cuántos commits faltan',
+    ui.keptIntegratedText(listedBranch('guardada')) === 'Integrada en main' && ui.keptStatusText(listedBranch('guardada')) === null &&
+      ui.keptStatusText(listedBranch('sin-integrar')) === '1 commit sin integrar' && ui.keptIntegratedText(listedBranch('sin-integrar')) === null &&
       ui.keptStatusText({ ...listedBranch('sin-integrar'), ahead: null }) === null);
 
   const deletePlan = await service.planDeleteBranch(keptRecord.id);
@@ -1616,7 +1617,7 @@ let reviewSession = '';
   const actions = row === undefined ? null : ui.rowActions(row);
   check('UP7 integrada: main queda en la punta de la remota, y la fila dice sólo eso, sin integrar ni ver cambios',
     outcome.commits === 1 && tip(up, 'main') === tip(up, 'refs/remotes/origin/main') && row?.integrated === true && row.ahead === 0 &&
-      row.published === null && JSON.stringify(ui.rowStatusParts(row)) === JSON.stringify(['integrada']) &&
+      row.published === null && JSON.stringify(ui.rowStatusParts(row)) === JSON.stringify([]) && ui.rowIntegrated(row)?.text === 'Integrada en main' &&
       actions !== null && !actions.integrate && !actions.viewChanges && !actions.review,
     JSON.stringify(row));
 
@@ -1646,6 +1647,47 @@ let reviewSession = '';
       ui.integrateIntroText(oldPlan) === 'Entra 1 commit en main, sin crear ninguno: main avanza hasta la punta de la rama.' &&
       ui.integrateIntroText({ ...oldPlan, blocker: 'behind' }) === null,
     JSON.stringify([oldRow?.published, oldPlan?.published]));
+}
+
+// ---------------------------------------------------------------------------
+// La fila de una rama integrada lo dice en verde y nombrando la base
+// (12-12-2026): "integrada" en gris, con Quitar como único botón, no decía si
+// el trabajo ya estaba a salvo.
+// ---------------------------------------------------------------------------
+{
+  const fields = { path: 'D:\\x', branch: 'b', id: 'w', base: 'main', isCurrent: false, isMain: false, changes: 0, ahead: 0, integrated: true };
+  const parse = (extra) => shared.parseWorktreeRow({ ...fields, ...extra });
+  const clean = parse({});
+  check('IN1 integrada y sin nada sin commit: "Integrada en main", que quitarla no pierde commits, y no "sin cambios"',
+    clean !== null && JSON.stringify(ui.rowStatusParts(clean)) === JSON.stringify([]) &&
+      JSON.stringify(ui.rowIntegrated(clean)) === JSON.stringify({ text: 'Integrada en main', safe: 'Quitarla no pierde ningún commit: ya están en main.' }),
+    JSON.stringify(clean === null ? null : [ui.rowStatusParts(clean), ui.rowIntegrated(clean)]));
+  const dirty = parse({ changes: 1 });
+  check('IN2 integrada con un archivo sin commit: lo dice, y no promete que quitarla no pierde nada',
+    dirty !== null && JSON.stringify(ui.rowStatusParts(dirty)) === JSON.stringify(['1 sin commit']) &&
+      ui.rowIntegrated(dirty)?.text === 'Integrada en main' && ui.rowIntegrated(dirty)?.safe === null,
+    JSON.stringify(dirty === null ? null : [ui.rowStatusParts(dirty), ui.rowIntegrated(dirty)]));
+  const unread = parse({ changes: null });
+  check('IN3 sin poder leer lo que tiene sin commit, tampoco lo promete',
+    unread !== null && unread.changes === null && ui.rowIntegrated(unread)?.text === 'Integrada en main' && ui.rowIntegrated(unread)?.safe === null,
+    JSON.stringify(unread));
+  const foreign = parse({ id: null });
+  check('IN4 una que no se quita desde la fila (de otra herramienta o de otra PC): integrada, sin hablar de quitarla',
+    foreign !== null && foreign.id === null && ui.rowIntegrated(foreign)?.text === 'Integrada en main' && ui.rowIntegrated(foreign)?.safe === null,
+    JSON.stringify(foreign));
+  const unused = parse({ integrated: false });
+  const ahead = parse({ integrated: false, ahead: 2 });
+  check('IN5 sin commits propios o con commits sin integrar no dice integrada: "sin cambios" y "2 commits adelante", como siempre',
+    unused !== null && ahead !== null && ui.rowIntegrated(unused) === null && ui.rowIntegrated(ahead) === null &&
+      JSON.stringify(ui.rowStatusParts(unused)) === JSON.stringify(['sin cambios']) &&
+      JSON.stringify(ui.rowStatusParts(ahead)) === JSON.stringify(['2 commits adelante']),
+    JSON.stringify([unused, ahead]));
+  const kept = { id: 'k', branch: 'b', base: 'main', ahead: 0 };
+  check('IN6 una rama guardada e integrada dice "Integrada en main"; con commits, cuántos faltan; sin base que leer, nada',
+    ui.keptIntegratedText(kept) === 'Integrada en main' && ui.keptStatusText(kept) === null &&
+      ui.keptIntegratedText({ ...kept, ahead: 3 }) === null && ui.keptStatusText({ ...kept, ahead: 3 }) === '3 commits sin integrar' &&
+      ui.keptIntegratedText({ ...kept, ahead: null }) === null && ui.keptStatusText({ ...kept, ahead: null }) === null,
+    JSON.stringify([ui.keptIntegratedText(kept), ui.keptStatusText({ ...kept, ahead: 3 })]));
 }
 
 // ---------------------------------------------------------------------------
