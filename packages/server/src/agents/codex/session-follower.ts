@@ -16,6 +16,12 @@
  * comprimido por el `.jsonl`. Cuando el archivo seguido desaparece, o llega un
  * aviso de la otra forma de la misma sesion, se vuelve a buscar (el `.jsonl`
  * gana) y se relee desde el principio, con un reinicio para el cliente.
+ *
+ * Desde la 0.172, volver atras abre una pagina de la misma sesion (§10.26), y
+ * lo que sigue se escribe ahi: el seguidor pasa a la pagina mas nueva, que se
+ * lee entera desde las anteriores, de la misma forma. Se entera por el aviso
+ * del watcher, por quien manejo el volver atras (`lookAgain`), y si los dos
+ * fallan, mirando cada pocos segundos la carpeta de hoy, donde nacen.
  */
 
 import path from 'node:path';
@@ -31,14 +37,23 @@ import {
 import type { EventPage, LoadedImage, PollResult, SessionFollower } from '../adapter.js';
 import { JsonlFollower } from '../jsonl-follower.js';
 import { createRolloutFiles } from './compressed-rollout.js';
-import { findReadableRollout } from './find-rollout.js';
-import { parseCompressedRolloutFileName, parseRolloutFileName } from './paths.js';
+import { compareRolloutFiles, findReadableRollout, sessionPagesIn } from './find-rollout.js';
+import { codexSessionsRoot, localDayFolder, parseAnyRolloutFileName } from './paths.js';
 import { loadRolloutImage } from './rollout-image.js';
 import { CodexRolloutSink } from './rollout-sink.js';
 import type { EventLimits } from '../transport-limits.js';
 
 /** Cada cuanto se vuelve a buscar un rollout que no aparecio. Son `readdir`, no lecturas. */
 const LOOKUP_INTERVAL_MS = 2_000;
+
+/**
+ * Cada cuanto se mira si nacio una pagina que nadie aviso (§10.26): un
+ * `readdir` de la carpeta de hoy y otro de la de ayer, por un volver atras
+ * cerca de la medianoche.
+ */
+const PAGE_CHECK_INTERVAL_MS = 5_000;
+
+const DAY_MS = 86_400_000;
 
 export interface CodexFollowerOptions {
   /** Reloj del reintento de busqueda. Solo para el chequeo. */
@@ -51,10 +66,9 @@ export interface CodexFollowerOptions {
   onPlanLimits?: (windows: PlanLimitWindow[]) => void;
 }
 
-/** El id de sesion del nombre de un rollout, comprimido o no. */
+/** El id de sesion del nombre de un archivo de una sesion: el suyo o una pagina, comprimido o no. */
 function sessionIdOf(filePath: string): string | null {
-  const name = path.basename(filePath);
-  return (parseRolloutFileName(name) ?? parseCompressedRolloutFileName(name))?.sessionId ?? null;
+  return parseAnyRolloutFileName(path.basename(filePath))?.sessionId ?? null;
 }
 
 function samePath(a: string, b: string): boolean {
@@ -69,6 +83,7 @@ export class CodexSessionFollower implements SessionFollower {
   private lastLookupAt: number | null = null;
   /** Llego un aviso de la otra forma de su sesion: buscar otra vez en el proximo `poll`. */
   private relookupPending = false;
+  private lastPageCheckAt: number | null = null;
 
   constructor(
     /** No decide la ruta: la carpeta de Codex es por dia, no por proyecto. */
@@ -110,6 +125,7 @@ export class CodexSessionFollower implements SessionFollower {
     ) {
       await this.lookup();
     }
+    await this.checkForPage();
     // Lo que haya quedado de una lectura que lanzo a mitad ya no es de nadie.
     this.sink.takeTurns(new Set());
     let { reset, added } = await this.jsonl.poll();
@@ -154,6 +170,39 @@ export class CodexSessionFollower implements SessionFollower {
     return true;
   }
 
+  /**
+   * Quien manejo el volver atras avisa que la sesion paso a una pagina nueva
+   * (§10.26): se busca otra vez en el proximo `poll`, sin esperar al watcher.
+   */
+  lookAgain(): void {
+    if (this.sessionId.length > 0) this.relookupPending = true;
+  }
+
+  /**
+   * Mira si en la carpeta de hoy (o de ayer) hay una pagina de su sesion mas
+   * nueva que la que lee; si la hay, la busca en el proximo cambio de archivo.
+   * Es el respaldo del aviso del watcher, cada `PAGE_CHECK_INTERVAL_MS`.
+   */
+  private async checkForPage(): Promise<void> {
+    const own = this.jsonl.filePath;
+    if (own === null || this.sessionId.length === 0 || this.relookupPending) return;
+    if (this.lastPageCheckAt !== null && this.now() - this.lastPageCheckAt < PAGE_CHECK_INTERVAL_MS) return;
+    this.lastPageCheckAt = this.now();
+    const root = codexSessionsRoot();
+    if (root === null) return;
+    // La fecha de verdad, no la del reloj del chequeo: la carpeta es la del dia en que se volvio atras.
+    const today = Date.now();
+    const folders = new Set([localDayFolder(root, today), localDayFolder(root, today - DAY_MS)]);
+    for (const folder of folders) {
+      for (const page of await sessionPagesIn(folder, this.sessionId)) {
+        if (compareRolloutFiles(page, own) > 0) {
+          this.relookupPending = true;
+          return;
+        }
+      }
+    }
+  }
+
   private async lookup(): Promise<void> {
     if (this.sessionId.length === 0 || this.jsonl.filePath !== null) return;
     this.lastLookupAt = this.now();
@@ -165,8 +214,9 @@ export class CodexSessionFollower implements SessionFollower {
   /**
    * true si el aviso es de su archivo. Si todavia no tiene uno y el aviso es un
    * rollout con su id, se queda con ese: es el watcher llegando antes que el
-   * reintento de busqueda. Si tiene uno y el aviso es la otra forma de su
-   * sesion, la busca otra vez en el proximo `poll` (§10.12).
+   * reintento de busqueda (si es una pagina, se lee entera igual). Si tiene uno
+   * y el aviso es otro archivo de su sesion (la otra forma, §10.12, o una
+   * pagina, §10.26), la busca otra vez en el proximo `poll`.
    */
   noticeChange(filePath: string): boolean {
     const own = this.jsonl.filePath;

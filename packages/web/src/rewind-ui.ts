@@ -18,6 +18,35 @@ export function isPromptEvent(event: ConversationEvent): boolean {
 /** Las herramientas de la CLI que cambian archivos y que su menu deshace. */
 const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
+/** La de Codex (hito 64): un parche con sus rutas adentro. Su menu no lo deshace, y el dialogo lo dice. */
+const PATCH_TOOL = 'apply_patch';
+
+const PATCH_FILE_LINE = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/;
+
+/**
+ * Las rutas de un `apply_patch` de Codex, en orden. Llega como el parche o
+ * como un JSON con el parche en `input` o `patch` (§10.6); recortado por el
+ * tope de transporte, el JSON no se lee, y se buscan las lineas en su texto.
+ */
+function patchFilePaths(input: string): string[] {
+  let patch = input;
+  try {
+    const parsed = JSON.parse(input) as Record<string, unknown>;
+    const inner = parsed['input'] ?? parsed['patch'];
+    if (typeof inner === 'string') patch = inner;
+  } catch {
+    // Un JSON recortado trae los saltos escritos como `\n`.
+    if (input.trimStart().startsWith('{')) patch = input.replace(/\\r\\n|\\n/g, '\n').replace(/\\\\/g, '\\');
+  }
+  const paths: string[] = [];
+  for (const line of patch.split(/\r?\n/)) {
+    const match = PATCH_FILE_LINE.exec(line.trim());
+    const file = match?.[1]?.trim().replace(/"\s*}?\s*$/, '');
+    if (file !== undefined && file.length > 0) paths.push(file);
+  }
+  return paths;
+}
+
 /** La ruta de una llamada a herramienta, aunque la entrada haya llegado recortada. */
 function toolFilePath(input: string): string | null {
   try {
@@ -55,11 +84,16 @@ export function changedFilesAfter(events: readonly ConversationEvent[], eventId:
   const files: string[] = [];
   for (const event of events.slice(index)) {
     for (const part of event.parts) {
-      if (part.kind !== 'tool-call' || !FILE_TOOLS.has(part.name)) continue;
-      const file = toolFilePath(part.input);
-      if (file === null) continue;
-      const shown = relativeTo(cwd, file);
-      if (!files.includes(shown)) files.push(shown);
+      if (part.kind !== 'tool-call') continue;
+      const touched = FILE_TOOLS.has(part.name)
+        ? [toolFilePath(part.input)].filter((file): file is string => file !== null)
+        : part.name === PATCH_TOOL
+          ? patchFilePaths(part.input)
+          : [];
+      for (const file of touched) {
+        const shown = relativeTo(cwd, file);
+        if (!files.includes(shown)) files.push(shown);
+      }
     }
   }
   return files;

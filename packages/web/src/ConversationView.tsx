@@ -452,6 +452,11 @@ interface ConversationViewProps {
    * abierta (§6.35.1). Sin eso, las burbujas en cola no ofrecen Editar.
    */
   queueEditAvailable?: boolean;
+  /**
+   * true si "Editar" en la burbuja "enviado" vuelve atras con el menu de la CLI
+   * (hito 64, Codex, §10.26), y no solo la detiene.
+   */
+  editSentByRewind?: boolean;
   /** Los limites del plan de la cuenta de la CLI de la pestana (hito 47, §6.37); [] si nada. */
   planWindows?: readonly PlanLimitWindow[];
   /** Como esta la status line que publica esos limites, o null si la CLI no tiene una aparte. */
@@ -514,6 +519,7 @@ export function ConversationView({
   fileLinks = null,
   forceSendAvailable = false,
   queueEditAvailable = false,
+  editSentByRewind = false,
   planWindows = [],
   planSetupState = null,
   onConfigurePlanLimits,
@@ -1521,7 +1527,7 @@ export function ConversationView({
               editing={editingQueue}
               onEdit={editQueue}
               editingSent={editingSent}
-              onEditSent={editSent}
+              onEditSent={(prompt) => editSent(editSentByRewind ? (prompt.eventId ?? null) : null)}
               images={images}
               onRequestImage={requestImage}
             />
@@ -1977,7 +1983,7 @@ function QueuedPrompts({
   onEdit: () => void;
   /** Editar en una burbuja "enviado" (§6.35.2): Detener, que la devuelve al cuadro. */
   editingSent: boolean;
-  onEditSent: () => void;
+  onEditSent: (prompt: QueuedPrompt) => void;
   /** La cache de imagenes del hilo: las de la burbuja se piden por el id del mensaje (`queued`). */
   images: Record<string, string | null>;
   onRequestImage: (eventId: string, index: number, source: ConversationImageRequestSource) => void;
@@ -2017,7 +2023,7 @@ function QueuedPrompts({
             {prompt.sent === true && prompt.editable === true && (
               <button
                 className="queued-edit"
-                onClick={onEditSent}
+                onClick={() => onEditSent(prompt)}
                 disabled={editingSent || forceBlocked}
                 aria-busy={editingSent}
                 title={forceBlocked ? t('thread.queue.forceBlocked') : t('thread.queue.editSentTitle')}

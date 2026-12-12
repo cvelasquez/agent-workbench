@@ -17,6 +17,13 @@ export interface RewindTarget {
   firstLine: string;
   /** Cuantos mensajes con esa misma primera linea hay desde este hasta el final, contandolo. */
   occurrence: number;
+  /**
+   * Hito 64: cuantos con el mismo texto entero (`promptKey`), para la CLI que
+   * muestra el mensaje elegido entero (Codex, §10.26).
+   */
+  textOccurrence: number;
+  /** Hito 64: el `promptKey` de cada mensaje desde este hasta el final, este primero. */
+  promptKeysFromHere: string[];
   /** Cuantos mensajes del usuario hay desde este hasta el final, contandolo. */
   promptsFromHere: number;
 }
@@ -40,6 +47,15 @@ export function firstLineOf(text: string): string {
 
 const comparable = (line: string): string => line.replace(/\s+/g, ' ').trim();
 
+/**
+ * Lo que se compara del texto de un mensaje con lo que dibuja la CLI (hito 64):
+ * sin las marcas de imagen y sin ningun espacio. La CLI parte las lineas largas
+ * donde cabe y antepone su marca a la primera: sin espacios, eso no importa.
+ */
+export function promptKey(text: string): string {
+  return text.replace(/\[Image #\d+\]/g, '').replace(/\s+/g, '');
+}
+
 /** El mensaje `eventId` de la lista, o null si no esta o no lo escribio el usuario. */
 export function rewindTargetFrom(events: readonly ConversationEvent[], eventId: string): RewindTarget | null {
   const index = events.findIndex((event) => event.eventId === eventId);
@@ -48,13 +64,19 @@ export function rewindTargetFrom(events: readonly ConversationEvent[], eventId: 
   const prompt = event === undefined ? null : promptTextOf(event);
   if (prompt === null) return null;
   const firstLine = firstLineOf(prompt.text);
+  const key = promptKey(prompt.text);
   let occurrence = 0;
+  let textOccurrence = 0;
   let promptsFromHere = 0;
+  const promptKeysFromHere: string[] = [];
   for (const later of events.slice(index)) {
     const text = promptTextOf(later);
     if (text === null) continue;
     promptsFromHere += 1;
     if (comparable(firstLineOf(text.text)) === comparable(firstLine)) occurrence += 1;
+    const laterKey = promptKey(text.text);
+    if (laterKey === key) textOccurrence += 1;
+    promptKeysFromHere.push(laterKey);
   }
-  return { text: prompt.text, truncated: prompt.truncated, firstLine, occurrence, promptsFromHere };
+  return { text: prompt.text, truncated: prompt.truncated, firstLine, occurrence, textOccurrence, promptKeysFromHere, promptsFromHere };
 }

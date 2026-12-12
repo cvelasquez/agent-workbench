@@ -40,7 +40,20 @@ export interface PtyScreen {
    * lo unico que dice si lo que se escribio entro en la caja (§5.3.3).
    */
   snapshot(): Promise<ScreenSnapshot>;
+  /**
+   * De la misma lectura, las lineas y solo lo que esta en video inverso, cada
+   * caracter en su columna. Codex marca asi el mensaje elegido al volver atras
+   * (hito 64, §10.26): ni un `❯` ni otro color, solo el inverso.
+   */
+  splitByInverse?(): Promise<InverseSplit>;
   dispose(): void;
+}
+
+export interface InverseSplit {
+  /** Las lineas, como `lines`. */
+  lines: string[];
+  /** Solo lo que esta en inverso; lo demas, en blanco. */
+  inverse: string[];
 }
 
 /** El cursor de la terminal: su fila, de las visibles, y lo que hay en ella hasta el, sin recortar nada. */
@@ -91,6 +104,19 @@ function splitLine(line: BufferLine, cols: number, cell: BufferCell): SplitLine 
     faint += dim ? chars : ' ';
   }
   return [clean.trimEnd(), faint.trimEnd()];
+}
+
+/** Una linea y lo que tiene en inverso, cada caracter en su columna, sin los espacios del final. */
+function inverseLine(line: BufferLine, cols: number, cell: BufferCell): [text: string, inverse: string] {
+  let inverse = '';
+  for (let x = 0; x < cols; x += 1) {
+    const current = line.getCell(x, cell);
+    if (current === undefined) break;
+    if (current.getWidth() === 0) continue;
+    const chars = current.getChars() === '' ? ' ' : current.getChars();
+    inverse += current.isInverse() !== 0 ? chars : ' ';
+  }
+  return [line.translateToString(true, 0, cols), inverse.trimEnd()];
 }
 
 export function createPtyScreen(cols: number, rows: number, replay: string): PtyScreen {
@@ -155,6 +181,10 @@ export function createPtyScreen(cols: number, rows: number, replay: string): Pty
         if (line !== undefined) cursor = { row: buffer.cursorY, before: line.translateToString(false, 0, buffer.cursorX) };
       });
       return { clean: split.map(([clean]) => clean), faint: split.map(([, faint]) => faint), cursor };
+    },
+    async splitByInverse() {
+      const split = await read<[string, string]>((line, cell) => inverseLine(line, term.cols, cell), ['', '']);
+      return { lines: split.map(([text]) => text), inverse: split.map(([, inverse]) => inverse) };
     },
     dispose() {
       if (disposed) return;

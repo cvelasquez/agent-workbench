@@ -1509,6 +1509,60 @@ const event = (eventId, role, text, at, parts = [{ kind: 'text', text, truncated
   }
 }
 
+// Hito 64: con Codex, "Editar" vuelve atras con su menu, y solo cuando el
+// mensaje ya esta en el hilo: antes no esta en la conversacion de la CLI.
+{
+  let added = [];
+  let tail = [];
+  const follower = {
+    label: 'enviado codex', start: async () => undefined,
+    poll: async () => ({ reset: false, added: added.splice(0), turns: [], plans: [], parts: [] }),
+    getState: () => 'live', getUsage: () => ({ ...shared.EMPTY_CONTEXT_USAGE }), getPermissionMode: () => null,
+    getTail: () => ({ events: tail, hasMore: false }), getPageBefore: () => ({ events: [], hasMore: false }),
+    getPlanFiles: () => [], readImage: async () => null, noticeChange: () => true, hasOpenToolCall: () => false,
+  };
+  const make = (capabilities) => ({
+    id: 'codex', capabilities: { ...shared.NO_CAPABILITIES, ...capabilities }, status: null,
+    history: { follow: () => follower, plans: null },
+  });
+  let adapter = make({ rewind: true, editSentByRewind: true });
+  const agents = { get: (id) => (id === 'codex' ? { adapter, location: null } : null) };
+  const registry = new EventEmitter();
+  registry.get = (terminalId) => (terminalId === 't-cx'
+    ? { terminalId, kind: 'agent', agent: 'codex', cwd: root, sessionId: 's', label: '', resumed: false, createdAt: 0, alive: true, exitCode: null, sleeping: false }
+    : null);
+  registry.launchedAtOf = () => LAUNCHED_AT;
+  const hub = new ConversationHub(registry, agents, { sentUntakenMs: 60_000 });
+  try {
+    await hub.subscribe('t-cx');
+    registry.emit('activity', 't-cx', 'idle', null);
+    const shown = nextEvent(hub, 'queue');
+    const sentAt = Date.now();
+    hub.noteSent('t-cx', { text: 'Corrige el titulo', images: 0, at: sentAt });
+    const shownArgs = await shown;
+    check('13.31 Codex recien mandado: "enviado" sin Editar, todavia no esta en su conversacion',
+      shownArgs?.[1].length === 1 && shownArgs[1][0].sent === true && shownArgs[1][0].editable === undefined, json(shownArgs?.[1]));
+    registry.emit('activity', 't-cx', 'busy', null);
+    const mine = event('line-7', 'user', 'Corrige el titulo', sentAt + 300);
+    added = [mine];
+    tail = [mine];
+    const written = nextEvent(hub, 'append');
+    hub.onHistoryChanged('codex', 'x');
+    const writtenArgs = await written;
+    check('13.32 Codex con el mensaje ya en el hilo: Editar, con su evento para volver a antes de el',
+      writtenArgs?.[4]?.[0]?.eventId === 'line-7' && writtenArgs[4][0].editable === true, json(writtenArgs?.[4]));
+    adapter = make({ rewind: true });
+    const withoutEdit = hub.getQueue('t-cx');
+    adapter = make({ editSentByRewind: true });
+    const withoutRewind = hub.getQueue('t-cx');
+    check('13.33 sin editSentByRewind, o sin rewind, no hay Editar',
+      withoutEdit[0]?.sent === true && withoutEdit[0].editable === undefined && withoutRewind[0]?.editable === undefined,
+      json({ withoutEdit, withoutRewind }));
+  } finally {
+    hub.disposeAll();
+  }
+}
+
 // El protocolo: un cliente de antes ve una burbuja mas; editable solo con enviado.
 {
   const read = shared.parseQueuedPrompt({ id: 'sent-1', text: 'hola', truncated: false, images: 0, at: 5, sent: true, editable: true, eventId: 'u1' });

@@ -1127,6 +1127,10 @@ export class TerminalRegistry extends EventEmitter {
       linesWithoutFaint: () => { syncSize(); return screen.linesWithoutFaint(); },
       splitByFaint: () => { syncSize(); return screen.splitByFaint(); },
       snapshot: () => { syncSize(); return screen.snapshot(); },
+      splitByInverse: () => {
+        syncSize();
+        return screen.splitByInverse?.() ?? Promise.resolve({ lines: [], inverse: [] });
+      },
       dispose: () => {
         entry.listeners.delete(listener);
         screen.dispose();

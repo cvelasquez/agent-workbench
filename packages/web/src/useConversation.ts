@@ -137,9 +137,11 @@ export interface ConversationFeed {
   editingQueue: boolean;
   /**
    * "Editar" en la burbuja "enviado" (§6.35.2): lo mismo que Detener, y la CLI
-   * devuelve el mensaje al cuadro porque el agente no empezo (§4.16).
+   * devuelve el mensaje al cuadro porque el agente no empezo (§4.16). Con
+   * `rewindEventId` (hito 64, Codex): la CLI no lo devuelve, y el servidor
+   * detiene y vuelve a antes de ese mensaje con su menu (`agent.editSent`).
    */
-  editSent: () => void;
+  editSent: (rewindEventId?: string | null) => void;
   /** true desde el clic hasta que la burbuja se va, o hasta que pasa un rato. */
   editingSent: boolean;
   /**
@@ -241,10 +243,13 @@ export function useConversation(
   const editTimer = useRef<number | null>(null);
   const [editingSent, setEditingSent] = useState(false);
   const editSentTimer = useRef<number | null>(null);
+  /** El `requestId` de un `agent.editSent` (hito 64), hasta su respuesta. */
+  const editSentRequest = useRef<string | null>(null);
 
   const stopEditingSent = useCallback(() => {
     if (editSentTimer.current !== null) window.clearTimeout(editSentTimer.current);
     editSentTimer.current = null;
+    editSentRequest.current = null;
     setEditingSent(false);
   }, []);
 
@@ -692,6 +697,11 @@ export function useConversation(
           if (message.requestId === editRequest.current) stopEditing();
           break;
 
+        // "Editar" con Codex termino (hito 64): el mensaje ya llego al cuadro.
+        case 'agent.rewound':
+          if (message.requestId === editSentRequest.current) stopEditingSent();
+          break;
+
         /*
           El servidor rechazo una respuesta.
 
@@ -708,6 +718,11 @@ export function useConversation(
           }
           if (message.requestId !== undefined && message.requestId === editRequest.current) {
             stopEditing();
+            break;
+          }
+          // El motivo de un "Editar" que no se pudo (hito 64) lo dice el aviso de arriba.
+          if (message.requestId !== undefined && message.requestId === editSentRequest.current) {
+            stopEditingSent();
             break;
           }
           if (message.code !== 'answer-failed') break;
@@ -796,15 +811,24 @@ export function useConversation(
     connection.send({ type: 'agent.editQueue', terminalId, requestId });
   }, [connection, terminalId, stopEditing]);
 
-  const editSent = useCallback(() => {
-    if (terminalId === null || editingSent) return;
-    setEditingSent(true);
-    if (editSentTimer.current !== null) window.clearTimeout(editSentTimer.current);
-    editSentTimer.current = window.setTimeout(stopEditingSent, EDIT_STOP_HOLD_MS);
-    // El texto vuelve con el motivo de Detener: sin aviso y con el foco, porque lo pidio el usuario.
-    markEditStop(terminalId);
-    connection.send({ type: 'agent.interrupt', terminalId });
-  }, [connection, terminalId, editingSent, stopEditingSent]);
+  const editSent = useCallback(
+    (rewindEventId: string | null = null) => {
+      if (terminalId === null || editingSent) return;
+      setEditingSent(true);
+      if (editSentTimer.current !== null) window.clearTimeout(editSentTimer.current);
+      editSentTimer.current = window.setTimeout(stopEditingSent, EDIT_STOP_HOLD_MS);
+      // El texto vuelve con el motivo de Detener: sin aviso y con el foco, porque lo pidio el usuario.
+      markEditStop(terminalId);
+      if (rewindEventId === null) {
+        connection.send({ type: 'agent.interrupt', terminalId });
+        return;
+      }
+      const requestId = crypto.randomUUID();
+      editSentRequest.current = requestId;
+      connection.send({ type: 'agent.editSent', terminalId, eventId: rewindEventId, requestId });
+    },
+    [connection, terminalId, editingSent, stopEditingSent],
+  );
 
   const loadMore = useCallback(() => {
     const before = oldestEventId.current;

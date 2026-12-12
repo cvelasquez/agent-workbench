@@ -29,13 +29,26 @@ export const LISTED_HISTORY_MODES: readonly string[] = ['legacy', 'paginated'];
 /**
  * `rollout-<AAAA-MM-DDTHH-MM-SS local>-<uuid>.jsonl`. Medido en 13 de 13.
  *
- * No acepta la forma `<uuid>_<rollout_id>` que la 0.154 usa para los hilos
- * `paginated`: no se lee, y listarla daria conversaciones vacias sin
- * explicacion. El comprimido, `.jsonl.zst`, tiene su propia funcion
- * (`parseCompressedRolloutFileName`).
+ * No acepta la forma `<uuid>_<uuid de la pagina>`: esa es una pagina, la
+ * continuacion de la misma sesion despues de volver atras (§10.26), y tiene su
+ * propia funcion (`parseRolloutPageFileName`). El descubrimiento de una sesion
+ * nueva usa solo esta: una pagina nunca es una sesion nueva. El comprimido,
+ * `.jsonl.zst`, tambien tiene la suya (`parseCompressedRolloutFileName`).
  */
 export const ROLLOUT_FILE_PATTERN =
   /^rollout-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+
+/**
+ * `rollout-<AAAA-MM-DDTHH-MM-SS local>-<uuid de la sesion>_<uuid de la pagina>.jsonl`.
+ *
+ * Medido con la 0.172 (§10.26): volver atras con `Esc Esc` no toca el archivo
+ * de la sesion y abre una pagina con este nombre, en la carpeta del dia en que
+ * se vuelve. Su linea 0 es una `session_meta` con el mismo id y un
+ * `history_base` que dice hasta donde vale lo anterior; todo lo que sigue se
+ * escribe en la pagina mas nueva.
+ */
+export const ROLLOUT_PAGE_FILE_PATTERN =
+  /^rollout-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -145,6 +158,55 @@ export function parseRolloutFileName(name: string): RolloutFileName | null {
     minute: Number(minute),
     second: Number(second),
   };
+}
+
+/** Lo que dice el nombre de una pagina: el de la sesion, y el id de la pagina. */
+export interface RolloutPageFileName extends RolloutFileName {
+  /** En minusculas. */
+  pageId: string;
+}
+
+/** Lo que dice el nombre de una pagina (`ROLLOUT_PAGE_FILE_PATTERN`), o null. */
+export function parseRolloutPageFileName(name: string): RolloutPageFileName | null {
+  const match = ROLLOUT_PAGE_FILE_PATTERN.exec(name);
+  if (match === null) return null;
+  const [, year, month, day, hour, minute, second, id, pageId] = match;
+  if (id === undefined || pageId === undefined) return null;
+  return {
+    sessionId: id.toLowerCase(),
+    pageId: pageId.toLowerCase(),
+    year: Number(year),
+    month: Number(month),
+    day: Number(day),
+    hour: Number(hour),
+    minute: Number(minute),
+    second: Number(second),
+  };
+}
+
+/** Lo que dice el nombre de una pagina comprimida, `….jsonl.zst`, o null. */
+export function parseCompressedRolloutPageFileName(name: string): RolloutPageFileName | null {
+  if (!name.toLowerCase().endsWith('.jsonl.zst')) return null;
+  return parseRolloutPageFileName(name.slice(0, -'.zst'.length));
+}
+
+/** Cualquier archivo de una sesion: el suyo o una pagina, comprimido o no. */
+export interface AnyRolloutFileName extends RolloutFileName {
+  /** null en el archivo de la sesion. */
+  pageId: string | null;
+  compressed: boolean;
+}
+
+/** Lo que dice el nombre de cualquier archivo de una sesion, o null si no es uno que se lea. */
+export function parseAnyRolloutFileName(name: string): AnyRolloutFileName | null {
+  const plain = parseRolloutFileName(name);
+  if (plain !== null) return { ...plain, pageId: null, compressed: false };
+  const compressed = parseCompressedRolloutFileName(name);
+  if (compressed !== null) return { ...compressed, pageId: null, compressed: true };
+  const page = parseRolloutPageFileName(name);
+  if (page !== null) return { ...page, compressed: false };
+  const compressedPage = parseCompressedRolloutPageFileName(name);
+  return compressedPage === null ? null : { ...compressedPage, compressed: true };
 }
 
 /**

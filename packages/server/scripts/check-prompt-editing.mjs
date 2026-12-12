@@ -41,7 +41,9 @@ const { ModelVariantRegistry } = await import('../src/agents/claude-code/model-v
 const { sessionFilePath } = await import('../src/agents/claude-code/paths.ts');
 const { findHandedBack, settledAfter } = await import('../src/agents/claude-code/handback.ts');
 const rewindMenu = await import('../src/agents/claude-code/rewind-menu.ts');
-const { rewindTargetFrom } = await import('../src/rewind-target.ts');
+const { promptKey, rewindTargetFrom } = await import('../src/rewind-target.ts');
+const codexRewind = await import('../src/agents/codex/rewind.ts');
+const { CODEX_REWIND_SCREENS } = await import('./fixtures/codex-rewind-screens.mjs');
 const { reclaimQueuedSubmits } = await import('../src/queued-submits.ts');
 const { createPtyScreen } = await import('../src/pty-screen.ts');
 const { ConversationHub } = await import('../src/conversation-hub.ts');
@@ -627,6 +629,326 @@ const request = (over = {}) => ({ firstLine: 'Crea un archivo nota.txt con el te
   check('D13 un mensaje de varias lineas se encuentra por su primera linea', outcome.kind === 'done' && cli.result.restoredIndex === 0);
 }
 
+// --- I. Volver atras con Codex, con sus pantallas medidas (hito 64) ---------
+
+/*
+  Codex 0.172 (§10.26): Esc con la caja vacia muestra un aviso, otro Esc abre
+  la conversacion con el ultimo mensaje elegido (en inverso), la flecha a la
+  izquierda elige el anterior, Enter vuelve y deja el mensaje en la caja, y
+  Ctrl+U la vacia de a una linea. Las pantallas son las medidas; las que no
+  se midieron (la caja a medio vaciar, dos mensajes iguales) se arman con las
+  medidas cambiando solo esas filas, y lo dice cada caso.
+*/
+const CX = CODEX_REWIND_SCREENS;
+const CX_ESC = '\x1b';
+const CX_LEFT = '\x1b[D';
+const CX_ENTER = '\r';
+const CX_CLEAR = '\x15';
+const cxScreen = (screen) => ({ lines: [...screen.lines], inverse: [...screen.inverse] });
+/** La misma pantalla con la caja de Codex en `rows` (la marca en la primera) y el pie de la caja con texto. */
+function cxWithBox(base, boxLines) {
+  const screen = cxScreen(base);
+  const marker = screen.lines.findLastIndex((line) => /^\s*›(?:\s|$)/.test(line));
+  const footer = screen.lines.findIndex((line, index) => index > marker && /·\s[A-Z]:\\/.test(line));
+  const rows = boxLines.length === 0 ? ['› Ask Codex to do anything'] : boxLines.map((line, index) => (index === 0 ? `› ${line}` : `  ${line}`));
+  const before = screen.lines.slice(0, marker);
+  const after = screen.lines.slice(footer);
+  const middle = [...rows, ''];
+  // La pantalla no cambia de alto: lo que sobra o falta sale de arriba, como cuando la caja crece.
+  const lines = [...before, ...middle, ...after];
+  const extra = lines.length - screen.lines.length;
+  const fitted = extra > 0 ? lines.slice(extra) : [...Array(-extra).fill(''), ...lines];
+  return { lines: fitted, inverse: fitted.map(() => '') };
+}
+/** Cambia un texto por otro en las lineas y en lo que esta en inverso, columna por columna. */
+function cxReplace(base, from, to) {
+  const screen = cxScreen(base);
+  return {
+    lines: screen.lines.map((line) => line.split(from).join(to)),
+    inverse: screen.inverse.map((line) => line.split(from).join(to)),
+  };
+}
+
+/**
+ * Un Codex de mentira: un estado por pantalla, y cada tecla lleva a otro (o
+ * deja el mismo). Cuenta lo que se le escribio. Con `torn`, la primera lectura
+ * despues de cada tecla es una pantalla en blanco, como un redibujo a medias.
+ */
+function fakeCodex({ states, start, torn = false }) {
+  let state = start;
+  let tearNext = false;
+  let clock = 0;
+  const writes = [];
+  const read = () => {
+    if (tearNext) {
+      tearNext = false;
+      const blank = states[state].screen.lines.map(() => '');
+      return { lines: blank, inverse: blank };
+    }
+    const screen = states[state].screen;
+    return { lines: [...screen.lines], inverse: [...screen.inverse] };
+  };
+  const io = {
+    write(data) {
+      writes.push(data);
+      tearNext = torn;
+      const next = states[state].keys?.[data];
+      if (next !== undefined) state = next;
+      return true;
+    },
+    async screen() {
+      return read().lines;
+    },
+    async screenWithInverse() {
+      return read();
+    },
+    async wait(ms) {
+      clock += ms;
+    },
+    now: () => (clock += 1),
+  };
+  return { io, writes, state: () => state };
+}
+
+const cxRequest = (text, over = {}) => ({
+  firstLine: text.split('\n')[0],
+  occurrence: 1,
+  maxSteps: 10,
+  restoreCode: false,
+  text,
+  textTruncated: false,
+  textOccurrence: 1,
+  promptKeysFromHere: [promptKey(text)],
+  ...over,
+});
+const LAST_74 = 'mensaje a 74 columnas para la prueba del ancho';
+const PREV_74 = 'mensaje con esc inmediato';
+/** La conversacion a 74 columnas: el ultimo y el anterior, que es el primero que se ve. */
+function codex74({ rewoundPrev = null, enterTakes = true, opens = true } = {}) {
+  return {
+    idle: { screen: CX['idle-74-74x35'], keys: { [CX_ESC]: opens ? 'hint' : 'idle' } },
+    hint: { screen: CX['esc-hint-74x35'], keys: { [CX_ESC]: 'last' } },
+    last: { screen: CX['browse-last-74x35'], keys: { [CX_LEFT]: 'prev', [CX_ENTER]: enterTakes ? 'rewound' : 'last', [CX_ESC]: 'idle' } },
+    // El anterior es el de mas arriba que se lista aca: la flecha no lo mueve mas.
+    prev: { screen: CX['browse-prev-74x35'], keys: { [CX_LEFT]: 'prev', [CX_ENTER]: 'rewoundPrev', [CX_ESC]: 'idle' } },
+    rewound: { screen: CX['rewound-74x35'], keys: { [CX_CLEAR]: 'cleared' } },
+    rewoundPrev: { screen: rewoundPrev ?? cxWithBox(CX['rewound-74x35'], [PREV_74]), keys: { [CX_CLEAR]: 'cleared' } },
+    cleared: { screen: CX['cleared-74x35'], keys: {} },
+  };
+}
+const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
+{
+  const read = (name) => codexRewind.readCodexRewindScreen(CX[name].lines, CX[name].inverse);
+  const expected = {
+    'idle-74-74x35': ['normal', '', null],
+    'idle-45-45x30': ['normal', '', null],
+    'cleared-74x35': ['normal', '', null],
+    'cleared-45x30': ['normal', '', null],
+    'esc-hint-120x32': ['hint', '', null],
+    'esc-hint-74x35': ['hint', '', null],
+    'esc-hint-45x30': ['hint', '', null],
+    'browse-last-120x32': ['browsing', '', 'segundo de la ronda dos'],
+    'browse-first-120x32': ['browsing', '', 'primero de la ronda dos'],
+    'browse-last-74x35': ['browsing', '', LAST_74],
+    'browse-prev-74x35': ['browsing', '', PREV_74],
+    'browse-last-45x30': ['browsing', '', 'mensaje a 45 columnas para la prueba del\nancho'],
+    'browse-prev-45x30': ['browsing', '', PREV_74],
+    'browse-image-120x32': ['browsing', '', '[Image #1] mensaje con imagen para la captura'],
+    'rewound-74x35': ['normal', LAST_74, null],
+    'rewound-45x30': ['normal', 'mensaje a 45 columnas para la prueba del\nancho', null],
+    'rewound-image-120x32': ['normal', '[Image #1] mensaje con imagen para la captura', null],
+  };
+  const wrong = Object.entries(expected).filter(([name, [mode, box, selected]]) => {
+    const screen = read(name);
+    return screen.mode !== mode || screen.box !== box || screen.selected !== selected || screen.cut;
+  });
+  check('I1 las pantallas medidas a 120, 74 y 45 columnas: el momento, la caja y el mensaje elegido (lo que esta en inverso)',
+    wrong.length === 0, json(wrong.map(([name]) => ({ name, ...read(name) }))));
+  const multi = read('browse-multiline-120x32');
+  check('I2 un mensaje de tres lineas: el elegido son las tres, y la caja despues de volver tambien',
+    multi.selected === 'linea uno del mensaje de tres\nlinea dos del mensaje de tres\nlinea tres del mensaje de tres' &&
+      read('rewound-multiline-120x32').box === multi.selected, json(multi));
+  const long = read('browse-long-120x32');
+  const longBox = read('rewound-long-120x32').box ?? '';
+  check('I3 un mensaje de 1500 caracteres: se ve entero, partido donde cabe, y vuelve entero a la caja',
+    long.selected !== null && !long.cut && promptKey(long.selected).length > 1200 && promptKey(longBox) === promptKey(long.selected),
+    json({ selected: long.selected?.length, box: longBox.length }));
+  check('I4 sin nada en inverso fuera de la conversacion abierta',
+    ['idle-74-74x35', 'esc-hint-74x35', 'rewound-74x35', 'cleared-74x35'].every((name) => read(name).selected === null));
+}
+{
+  const cli = fakeCodex({ states: codex74(), start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(LAST_74), CX_FAST);
+  check('I5 el ultimo mensaje a 74 columnas: Esc, Esc, Enter y Ctrl+U, y la caja queda vacia',
+    outcome.kind === 'done' && outcome.editorCleared && !outcome.codeRestored && cli.state() === 'cleared' &&
+      same(cli.writes, [CX_ESC, CX_ESC, CX_ENTER, CX_CLEAR]), json({ outcome, writes: cli.writes }));
+}
+{
+  const cli = fakeCodex({ states: codex74(), start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(PREV_74, { promptKeysFromHere: [promptKey(PREV_74), promptKey(LAST_74)] }), CX_FAST);
+  check('I6 el anterior: una flecha, comprobando que el elegido es ese antes de Enter (la caja con el mensaje, armada)',
+    outcome.kind === 'done' && cli.state() === 'cleared' && same(cli.writes, [CX_ESC, CX_ESC, CX_LEFT, CX_ENTER, CX_CLEAR]),
+    json({ outcome, writes: cli.writes }));
+}
+{
+  const states = {
+    idle: { screen: CX['idle-45-45x30'], keys: { [CX_ESC]: 'hint' } },
+    hint: { screen: CX['esc-hint-45x30'], keys: { [CX_ESC]: 'last' } },
+    last: { screen: CX['browse-last-45x30'], keys: { [CX_ENTER]: 'rewound', [CX_LEFT]: 'prev', [CX_ESC]: 'idle' } },
+    prev: { screen: CX['browse-prev-45x30'], keys: { [CX_ESC]: 'idle' } },
+    rewound: { screen: CX['rewound-45x30'], keys: { [CX_CLEAR]: 'cleared' } },
+    cleared: { screen: CX['cleared-45x30'], keys: {} },
+  };
+  const cli = fakeCodex({ states, start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest('mensaje a 45 columnas para la prueba del ancho'), CX_FAST);
+  check('I7 a 45 columnas, el telefono: el mensaje partido en dos lineas es el mismo',
+    outcome.kind === 'done' && cli.state() === 'cleared' && same(cli.writes, [CX_ESC, CX_ESC, CX_ENTER, CX_CLEAR]),
+    json({ outcome, writes: cli.writes }));
+}
+{
+  const cli = fakeCodex({ states: codex74(), start: 'rewound' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(LAST_74), CX_FAST);
+  check('I8 con algo escrito en la caja de Codex no se toca nada: ni una tecla',
+    outcome.kind === 'failed' && outcome.reason === 'menu-not-open' && cli.writes.length === 0, json({ outcome, writes: cli.writes }));
+}
+{
+  const cli = fakeCodex({ states: codex74(), start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest('un mensaje que no esta en la conversacion'), CX_FAST);
+  check('I9 la pantalla dice otro mensaje: recorre hasta el primero, sale con Esc y no confirma nada',
+    outcome.kind === 'failed' && outcome.reason === 'message-not-found' && cli.state() === 'idle' && !cli.writes.includes(CX_ENTER) &&
+      same(cli.writes, [CX_ESC, CX_ESC, CX_LEFT, CX_LEFT, CX_ESC]), json({ outcome, writes: cli.writes }));
+}
+{
+  const cli = fakeCodex({ states: codex74(), start: 'hint' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(LAST_74), CX_FAST);
+  check('I10 con el aviso de un Esc de antes (el de Detener, con "Editar"): alcanza con uno',
+    outcome.kind === 'done' && same(cli.writes, [CX_ESC, CX_ENTER, CX_CLEAR]), json({ outcome, writes: cli.writes }));
+}
+{
+  // Dos mensajes iguales: el de arriba se arma con la pantalla medida, cambiando su texto.
+  const twin = (name) => cxReplace(CX[name], PREV_74, LAST_74);
+  const states = codex74({ rewoundPrev: cxWithBox(CX['rewound-74x35'], [LAST_74]) });
+  states.idle.screen = twin('idle-74-74x35');
+  states.hint.screen = twin('esc-hint-74x35');
+  states.last.screen = twin('browse-last-74x35');
+  states.prev.screen = twin('browse-prev-74x35');
+  const fixture = codexRewind.readCodexRewindScreen(states.prev.screen.lines, states.prev.screen.inverse);
+  check('I11 (control del armado) el de arriba dice lo mismo que el ultimo, elegido', fixture.selected === LAST_74, json(fixture));
+  const keys = [promptKey(LAST_74), promptKey(LAST_74)];
+  const first = fakeCodex({ states, start: 'idle' });
+  const toFirst = await codexRewind.runCodexRewind(first.io, cxRequest(LAST_74, { textOccurrence: 2, promptKeysFromHere: keys }), CX_FAST);
+  const last = fakeCodex({ states, start: 'idle' });
+  const toLast = await codexRewind.runCodexRewind(last.io, cxRequest(LAST_74, { textOccurrence: 1, promptKeysFromHere: [keys[0]] }), CX_FAST);
+  check('I11 dos mensajes iguales: el segundo contando desde abajo es el de arriba, y el primero es el ultimo',
+    toFirst.kind === 'done' && same(first.writes, [CX_ESC, CX_ESC, CX_LEFT, CX_ENTER, CX_CLEAR]) &&
+      toLast.kind === 'done' && same(last.writes, [CX_ESC, CX_ESC, CX_ENTER, CX_CLEAR]),
+    json({ first: first.writes, last: last.writes }));
+}
+{
+  const cli = fakeCodex({ states: codex74(), start: 'idle', torn: true });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(PREV_74, { promptKeysFromHere: [promptKey(PREV_74), promptKey(LAST_74)] }), CX_FAST);
+  check('I12 con un redibujo en blanco despues de cada tecla, llega igual y al mismo mensaje',
+    outcome.kind === 'done' && same(cli.writes, [CX_ESC, CX_ESC, CX_LEFT, CX_ENTER, CX_CLEAR]), json({ outcome, writes: cli.writes }));
+}
+{
+  const cli = fakeCodex({ states: codex74({ opens: false }), start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(LAST_74), CX_FAST);
+  check('I13 Codex no abre nada: tres Esc como mucho, sin Enter',
+    outcome.kind === 'failed' && outcome.reason === 'menu-not-open' && same(cli.writes, [CX_ESC, CX_ESC, CX_ESC]), json({ outcome, writes: cli.writes }));
+}
+{
+  const cli = fakeCodex({ states: codex74({ enterTakes: false }), start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(LAST_74), CX_FAST);
+  check('I14 Enter no vuelve (la conversacion sigue abierta): se sale con Esc y se dice',
+    outcome.kind === 'failed' && outcome.reason === 'not-confirmed' && cli.state() === 'idle' && !cli.writes.includes(CX_CLEAR),
+    json({ outcome, writes: cli.writes }));
+}
+{
+  // La caja con tres lineas, vaciada de a una: 2n-1 Ctrl+U, como se midio. Las intermedias, armadas.
+  const lines = ['linea uno del mensaje de tres', 'linea dos del mensaje de tres', 'linea tres del mensaje de tres'];
+  const base = CX['rewound-multiline-120x32'];
+  const steps = [
+    cxScreen(base),
+    cxWithBox(base, [lines[0], lines[1], '']),
+    cxWithBox(base, [lines[0], lines[1]]),
+    cxWithBox(base, [lines[0], '']),
+    cxWithBox(base, [lines[0]]),
+    cxWithBox(base, []),
+  ];
+  const states = {
+    browse: { screen: CX['browse-multiline-120x32'], keys: { [CX_ENTER]: 's0', [CX_ESC]: 's5' } },
+    hint: { screen: CX['esc-hint-120x32'], keys: { [CX_ESC]: 'browse' } },
+  };
+  steps.forEach((screen, index) => {
+    states[`s${index}`] = { screen, keys: index < steps.length - 1 ? { [CX_CLEAR]: `s${index + 1}` } : {} };
+  });
+  const sameText = codexRewind.readCodexRewindScreen(steps[1].lines, steps[1].inverse).box ===
+    codexRewind.readCodexRewindScreen(steps[2].lines, steps[2].inverse).box;
+  check('I15 (control del armado) borrar el salto de linea deja el mismo texto en la caja', sameText);
+  const cli = fakeCodex({ states, start: 'hint' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(lines.join('\n')), CX_FAST);
+  check('I15 tres lineas en la caja: cinco Ctrl+U, mirando que cada uno cambie algo, tambien el que solo borra el salto',
+    outcome.kind === 'done' && outcome.editorCleared && cli.state() === 's5' &&
+      same(cli.writes.filter((key) => key === CX_CLEAR).length, 5), json({ outcome, writes: cli.writes }));
+}
+{
+  const states = codex74();
+  states.rewound.keys = {};
+  const cli = fakeCodex({ states, start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(LAST_74), CX_FAST);
+  check('I16 la caja no se vacia: una sola tecla, y vuelve hecho pero sin la caja vacia',
+    outcome.kind === 'done' && !outcome.editorCleared && same(cli.writes, [CX_ESC, CX_ESC, CX_ENTER, CX_CLEAR]), json({ outcome, writes: cli.writes }));
+}
+{
+  // El elegido mas alto que la vista: se ve solo su principio, hasta la caja. Armado con el de 1500 caracteres.
+  const long = CX['browse-long-120x32'];
+  const full = codexRewind.readCodexRewindScreen(long.lines, long.inverse).selected ?? '';
+  const longText = full.replace(/\n/g, ' ');
+  const top = long.inverse.findIndex((line) => line.trim().length > 0);
+  const boxRow = long.lines.findLastIndex((line) => /^\s*›(?:\s|$)/.test(line));
+  const hide = (rows) => rows.map((line, index) => (index >= top + 3 && index < boxRow ? '' : line));
+  const tall = { lines: hide(long.lines), inverse: hide(long.inverse) };
+  const tallRead = codexRewind.readCodexRewindScreen(tall.lines, tall.inverse);
+  check('I17 (control del armado) el elegido llega hasta la caja: se ve solo su principio',
+    tallRead.cut && tallRead.selected !== null && promptKey(tallRead.selected).length < promptKey(longText).length,
+    json({ cut: tallRead.cut, shown: tallRead.selected?.length }));
+  const alone = codexRewind.selectedMatches(tallRead.selected ?? '', true, cxRequest(longText, { promptKeysFromHere: [promptKey(longText)] }));
+  const twins = codexRewind.selectedMatches(tallRead.selected ?? '', true,
+    cxRequest(longText, { promptKeysFromHere: [promptKey(longText), promptKey(`${longText} y algo mas`)] }));
+  check('I17 se ve solo su principio: vale si ningun mensaje de ahi en adelante empieza igual, y si otro empieza igual no se elige',
+    alone && !twins, json({ alone, twins }));
+  check('I18 una imagen en el mensaje: `[Image #1]` en pantalla y no en el hilo, es el mismo',
+    codexRewind.selectedMatches('[Image #1] mensaje con imagen para la captura', false, cxRequest('mensaje con imagen para la captura')));
+  check('I18 recortado en el hilo: alcanza con que empiece igual; sin recortar, tiene que ser igual',
+    codexRewind.selectedMatches('hola mundo y mas', false, cxRequest('hola mundo', { textTruncated: true })) &&
+      !codexRewind.selectedMatches('hola mundo y mas', false, cxRequest('hola mundo')) &&
+      !codexRewind.selectedMatches('hola', false, cxRequest('hola mundo')));
+}
+
+// --- J. El cableado de volver atras con Codex (hito 64), contra el fuente -----
+// El registro y el socket cargan node-pty: lo que no se puede correr aca se mira en el codigo.
+
+{
+  const { readFile } = await import('node:fs/promises');
+  const source = (file) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const registrySource = await source('terminal-registry.ts');
+  const socketSource = await source('terminal-socket.ts');
+  const watch = registrySource.slice(registrySource.indexOf('watchScreen('));
+  check('J1 la pantalla que se le presta al conductor reenvia lo que esta en inverso',
+    /splitByInverse: \(\) => \{[^}]*screen\.splitByInverse/.test(watch));
+  const rewindJob = socketSource.slice(socketSource.indexOf('const rewindAndPrefill'), socketSource.indexOf('const waitForIdle'));
+  check('J2 el socket le pasa al conductor el inverso, el texto entero y los mensajes que vienen despues',
+    rewindJob.includes('screenWithInverse:') && rewindJob.includes('text: target.text') &&
+      rewindJob.includes('textOccurrence:') && rewindJob.includes('promptKeysFromHere: target.promptKeysFromHere'));
+  check('J3 despues de volver, el hilo mira otra vez: Codex sigue en una pagina nueva',
+    /conversations\.withdraw\(terminalId, eventId\);\s*\/\/[^\n]*\n\s*await conversations\.lookAgain\(terminalId\);/.test(rewindJob));
+  const editCase = socketSource.slice(socketSource.indexOf("case 'agent.editSent'"), socketSource.indexOf("case 'resize'"));
+  check('J4 "Editar" con Codex: con su capacidad, solo el ultimo mensaje, detiene, espera a que quede libre y vuelve con el motivo de Detener',
+    editCase.includes('capabilities.editSentByRewind === true') && editCase.includes('target.promptsFromHere !== 1') &&
+      editCase.includes('interruptAgent(') && editCase.includes('waitForIdle(') &&
+      editCase.includes("prefillReason: 'stopped-early'") && editCase.includes('restoreCode: false'));
+}
+
 // --- E. La pantalla emulada --------------------------------------------------
 
 {
@@ -637,6 +959,15 @@ const request = (over = {}) => ({ firstLine: 'Crea un archivo nota.txt con el te
   screen.dispose();
   check('E1 el cursor movido con ESC[nC se lee como espacio', lines[1] === '   \u276f hola' && lines[2] === '   Restore the code', json(lines));
   check('E2 lo que llega despues se aplica antes de leer', after[2].startsWith('   \u276f'), json(after));
+}
+{
+  // Hito 64: lo que esta en video inverso, en su columna, de la misma lectura (Codex marca asi el elegido).
+  const screen = createPtyScreen(30, 4, '\x1b[2J\x1b[1;1H\u203a \x1b[7mhola mundo\x1b[27m\x1b[2;3H\x1b[7m\u65e5\u672c\x1b[27m fin\x1b[3;1Hnada');
+  const split = await screen.splitByInverse();
+  screen.dispose();
+  check('E3 el inverso: solo lo marcado, en su columna, los anchos una vez, y las lineas como siempre',
+    split.lines[0] === '\u203a hola mundo' && split.inverse[0] === '  hola mundo' && split.inverse[1] === '  \u65e5\u672c' &&
+      split.lines[1] === '  \u65e5\u672c fin' && split.inverse[2] === '' && split.lines[2] === 'nada', json(split));
 }
 
 // --- F. Lo que se le pide al menu, del hilo ----------------------------------
@@ -669,6 +1000,21 @@ const request = (over = {}) => ({ firstLine: 'Crea un archivo nota.txt con el te
   const files = rewindUi.changedFilesAfter([...events.slice(0, 1), ...calls], 'u1', 'D:\\Mi App');
   check('F5 los archivos tocados desde ahi: relativos al proyecto, sin repetir, sin los leidos, y aunque la entrada llegue recortada',
     same(files, ['src\\a.ts', 'notas.md', 'C:\\fuera\\b.ts']), json(files));
+  check('F7 el texto entero se cuenta aparte, y lo que viene desde ahi (hito 64)',
+    target.textOccurrence === 2 && same(target.promptKeysFromHere, ['sigue', 'Hazesto:lineados', 'sigue']) &&
+      promptKey('[Image #1] hola  mundo\n') === 'holamundo', json(target));
+  const patches = [
+    event('p1', 'assistant', [{ kind: 'tool-call', toolUseId: 'p1', name: 'apply_patch', truncated: false,
+      input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-x\n+y\n*** Add File: docs/nuevo.md\n+hola\n*** Delete File: viejo.txt\n*** Update File: src/b.ts\n*** Move to: src/c.ts\n*** End Patch' }]),
+    event('p2', 'assistant', [{ kind: 'tool-call', toolUseId: 'p2', name: 'apply_patch', truncated: false,
+      input: JSON.stringify({ input: '*** Begin Patch\n*** Update File: D:\\Mi App\\src\\d.ts\n*** End Patch' }, null, 2) }]),
+    event('p3', 'assistant', [{ kind: 'tool-call', toolUseId: 'p3', name: 'apply_patch', truncated: true,
+      input: '{\n  "input": "*** Begin Patch\\n*** Add File: recortado.md\\n+muy larg' }]),
+    event('p4', 'assistant', [{ kind: 'tool-call', toolUseId: 'p4', name: 'shell_command', truncated: false, input: '{"command":"echo hola > fuera.md"}' }]),
+  ];
+  const patched = rewindUi.changedFilesAfter([events[0], ...patches], 'u1', 'D:\\Mi App');
+  check('F8 Codex (hito 64): las rutas de sus apply_patch, en crudo, en JSON y recortado; la consola no',
+    same(patched, ['src/a.ts', 'docs/nuevo.md', 'viejo.txt', 'src/b.ts', 'src/c.ts', 'src\\d.ts', 'recortado.md']), json(patched));
   check('F6 la cita del dialogo: las primeras lineas, con \u2026 si sigue',
     rewindUi.rewindPreview(event('p', 'user', [text('a\nb\nc')]), 2) === 'a\nb\u2026' && rewindUi.rewindPreview(event('p', 'user', [text('corto')])) === 'corto');
 }

@@ -7,6 +7,10 @@
  * y el mensaje vuelve al cuadro para editarlo; si algo no coincide, la CLI no
  * elige nada y el dialogo dice que hacerlo en la solapa CLI.
  *
+ * Con la CLI que no deshace archivos (hito 64, Codex): una sola opcion,
+ * "Deshacer la conversacion", y los archivos que cambio el agente se listan con
+ * el aviso de que quedan como estan.
+ *
  * `Escape` cierra sin llegar a la terminal, como los demas dialogos: si no,
  * interrumpiria a la CLI.
  */
@@ -20,13 +24,23 @@ interface RewindDialogProps {
   preview: string;
   /** Los archivos que el agente cambio desde ese mensaje. */
   files: readonly string[];
+  /** La CLI deshace solo la conversacion: los archivos quedan como estan (hito 64). */
+  keepsFiles?: boolean;
   running: boolean;
   error: string | null;
   onConfirm: (restore: RewindRestore) => void;
   onClose: () => void;
 }
 
-export function RewindDialog({ preview, files, running, error, onConfirm, onClose }: RewindDialogProps): JSX.Element {
+export function RewindDialog({
+  preview,
+  files,
+  keepsFiles = false,
+  running,
+  error,
+  onConfirm,
+  onClose,
+}: RewindDialogProps): JSX.Element {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
@@ -63,14 +77,18 @@ export function RewindDialog({ preview, files, running, error, onConfirm, onClos
                   <li key={file}>{file}</li>
                 ))}
               </ul>
-              <p className="modal-hint">{t('rewind.filesHint')}</p>
+              <p className="modal-hint">{keepsFiles ? t('rewind.filesKeptHint') : t('rewind.filesHint')}</p>
             </>
           )}
 
           {error !== null && <p className="rewind-error">{error}</p>}
 
           <div className="rewind-actions">
-            {files.length > 0 ? (
+            {keepsFiles ? (
+              <button className="primary-button" disabled={running} onClick={() => onConfirm('conversation')}>
+                {t('rewind.undoConversationOnly')}
+              </button>
+            ) : files.length > 0 ? (
               <>
                 <button className="primary-button" disabled={running} onClick={() => onConfirm('conversation-and-code')}>
                   {t('rewind.undoAll')}

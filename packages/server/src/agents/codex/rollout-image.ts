@@ -16,7 +16,8 @@ import { createInterface } from 'node:readline';
 import { asRecord, MAX_SUBMIT_IMAGE_BYTES } from '@agent-workbench/shared';
 import { parseJsonlLine } from '../../jsonl-reader.js';
 import type { LoadedImage } from '../adapter.js';
-import { isCompressedRollout, readCompressedRollout } from './compressed-rollout.js';
+import { createRolloutFiles, isCompressedRollout, readCompressedRollout } from './compressed-rollout.js';
+import { isRolloutPage } from './paged-rollout.js';
 
 /**
  * El mismo tope que acepta el cuadro de escritura: con uno mas bajo, una imagen
@@ -42,7 +43,7 @@ export async function loadRolloutImage(
     return null;
   }
 
-  const raw = await readLine(filePath, contentLine);
+  const raw = await readRolloutLine(filePath, contentLine);
   if (raw === null) return null;
 
   const record = parseJsonlLine(raw.trim());
@@ -63,8 +64,13 @@ export async function loadRolloutImage(
   return { mediaType, data };
 }
 
-/** La linea `lineNumber` (1-based) del archivo, o null si no llega o no se puede leer. */
-async function readLine(filePath: string, lineNumber: number): Promise<string | null> {
+/**
+ * La linea `lineNumber` (1-based, como el `line-<n>` de los eventos) de un
+ * rollout, o null si no llega o no se puede leer. De una pagina, contada sobre
+ * la conversacion entera (§10.26).
+ */
+export async function readRolloutLine(filePath: string, lineNumber: number): Promise<string | null> {
+  if (isRolloutPage(filePath)) return readPagedLine(filePath, lineNumber);
   if (isCompressedRollout(filePath)) return readCompressedLine(filePath, lineNumber);
   const stream = createReadStream(filePath, { encoding: 'utf8' });
   // Un archivo que no existe emite 'error' en el stream; sin esto seria una excepcion suelta.
@@ -89,6 +95,55 @@ async function readLine(filePath: string, lineNumber: number): Promise<string | 
   } finally {
     lines.close();
     stream.destroy();
+  }
+}
+
+/** Lo leido de una linea, sin el `\r` final, como las demas lecturas. */
+function lineText(pieces: readonly Buffer[]): string {
+  const line = Buffer.concat(pieces).toString('utf8');
+  return line.endsWith('\r') ? line.slice(0, -1) : line;
+}
+
+/**
+ * La misma linea de una pagina (§10.26), contada sobre la conversacion entera
+ * que se lee desde ella, igual que la cuenta el seguidor: la imagen de un
+ * mensaje de antes de volver atras esta en un archivo anterior.
+ */
+async function readPagedLine(filePath: string, lineNumber: number): Promise<string | null> {
+  let handle;
+  try {
+    handle = await createRolloutFiles().open(filePath);
+  } catch {
+    return null;
+  }
+  try {
+    const chunk = Buffer.allocUnsafe(256 * 1024);
+    const pieces: Buffer[] = [];
+    let position = 0;
+    let current = 1;
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+      if (bytesRead === 0) break;
+      position += bytesRead;
+      const data = chunk.subarray(0, bytesRead);
+      let start = 0;
+      let newline = data.indexOf(0x0a, start);
+      while (newline !== -1) {
+        if (current === lineNumber) {
+          pieces.push(Buffer.from(data.subarray(start, newline)));
+          return lineText(pieces);
+        }
+        current += 1;
+        start = newline + 1;
+        newline = data.indexOf(0x0a, start);
+      }
+      if (current === lineNumber) pieces.push(Buffer.from(data.subarray(start)));
+    }
+    return current === lineNumber && pieces.length > 0 ? lineText(pieces) : null;
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => undefined);
   }
 }
 

@@ -553,6 +553,23 @@ export interface ClientRewindMessage {
 }
 
 /**
+ * "Editar" en la burbuja "enviado" con la CLI que no devuelve el mensaje al
+ * detenerla (hito 64, Codex, §10.26): detiene al agente si esta trabajando,
+ * espera a que quede libre y vuelve a antes de ese mensaje con el menu de la
+ * CLI, como `agent.rewind`. El mensaje vuelve al cuadro con `stopped-early`.
+ * Solo con la capacidad `editSentByRewind`, y solo con el ultimo mensaje del
+ * hilo. Responde `agent.rewound`, o un `error` `edit-failed` con el mismo
+ * `requestId`.
+ */
+export interface ClientEditSentMessage {
+  type: 'agent.editSent';
+  terminalId: TerminalId;
+  /** El mensaje del hilo que es la burbuja (`QueuedPrompt.eventId`). */
+  eventId: string;
+  requestId: string;
+}
+
+/**
  * Nuevo tamano del terminal. Reenviarlo al pty no es opcional: un pty con
  * tamano desincronizado rompe el renderizado de la CLI.
  */
@@ -1652,6 +1669,7 @@ export type ClientMessage =
   | ClientForceSendMessage
   | ClientEditQueueMessage
   | ClientRewindMessage
+  | ClientEditSentMessage
   | ClientResizeMessage
   | ClientOpenTerminalMessage
   | ClientWakeTerminalMessage
@@ -2771,6 +2789,11 @@ export type ServerErrorCode =
   | 'settings-failed'
   /** Un `agent.rewind` que no se pudo hacer (hito 44). El menu de la CLI quedo cerrado. */
   | 'rewind-failed'
+  /**
+   * Un `agent.editSent` que no se pudo hacer (hito 64). El texto dice por que;
+   * el mensaje sigue en el hilo, y el agente pudo quedar detenido.
+   */
+  | 'edit-failed'
   /** Un `agent.forceSend` que no se hizo (hito 45). No se escribio nada en la pty. */
   | 'force-send-failed'
   /**
@@ -2819,6 +2842,7 @@ export const SERVER_ERROR_CODES: readonly ServerErrorCode[] = [
   'remote-failed',
   'settings-failed',
   'rewind-failed',
+  'edit-failed',
   'force-send-failed',
   'queue-edit-failed',
   'write-failed',
@@ -3240,6 +3264,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return terminalId === null || eventId === null || restore === null || requestId === null
         ? null
         : { type: 'agent.rewind', terminalId, eventId, restore, requestId };
+    }
+    case 'agent.editSent': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const eventId = asNonEmptyString(record['eventId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      return terminalId === null || eventId === null || requestId === null
+        ? null
+        : { type: 'agent.editSent', terminalId, eventId, requestId };
     }
     case 'resize': {
       const terminalId = asNonEmptyString(record['terminalId']);

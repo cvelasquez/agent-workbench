@@ -308,6 +308,20 @@ export interface AgentCapabilities {
   fileMentions: FileMentionStyle | null;
   /** "Volver aqui" manda Esc Esc. */
   rewind: boolean;
+  /**
+   * Hito 64 (§10.26). Volver atras deshace solo la conversacion: los archivos
+   * que el agente cambio quedan como estan (Codex). El dialogo ofrece una sola
+   * opcion y lo dice. Ausente: la CLI ofrece deshacer tambien el codigo, como
+   * siempre.
+   */
+  rewindKeepsFiles?: boolean;
+  /**
+   * Hito 64 (§10.26). "Editar" en la burbuja "enviado" detiene al agente y
+   * vuelve atras con el menu de rewind (`agent.editSent`): la CLI no devuelve
+   * el mensaje a su caja al detenerla. Solo con `rewind`. Ausente: "Editar" sale
+   * solo con la CLI que devuelve el mensaje al detenerla, como siempre.
+   */
+  editSentByRewind?: boolean;
   contextWindowSource: ContextWindowSource | null;
   /** Solapa Planes. */
   plans: boolean;
@@ -702,6 +716,9 @@ export function parseAgentCapabilities(value: unknown): AgentCapabilities {
   if (launchModels !== null) parsed.launchModels = [...new Set(launchModels)];
   // Hito 63. Ausente en un servidor anterior: la nota sale solo con `readySignal`, como siempre.
   if (record['firstMessageSend'] === true) parsed.firstMessageSend = true;
+  // Hito 64. Ausente en un servidor anterior: el dialogo ofrece deshacer el codigo, como siempre.
+  if (record['rewindKeepsFiles'] === true) parsed.rewindKeepsFiles = true;
+  if (record['editSentByRewind'] === true) parsed.editSentByRewind = true;
   return parsed;
 }
 

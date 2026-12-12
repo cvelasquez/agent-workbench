@@ -12,6 +12,10 @@
  * Desde la 0.162 hay ademas rollouts comprimidos (`.jsonl.zst`, §10.12), que
  * se buscan aparte: un `.jsonl` de la misma sesion gana siempre, porque es el
  * que `codex resume` escribe al descomprimirla.
+ *
+ * Y desde la 0.172, paginas (§10.26): volver atras abre otro archivo de la
+ * misma sesion, en la carpeta del dia en que se vuelve, y la sesion sigue en
+ * la pagina mas nueva. `findReadableRollout` devuelve esa.
  */
 
 import type { Dirent } from 'node:fs';
@@ -22,8 +26,11 @@ import {
   codexSessionsRoot,
   isUuid,
   localDayFolders,
+  parseAnyRolloutFileName,
   parseCompressedRolloutFileName,
+  parseCompressedRolloutPageFileName,
   parseRolloutFileName,
+  parseRolloutPageFileName,
   uuidV7Millis,
   type RolloutFileName,
 } from './paths.js';
@@ -72,10 +79,29 @@ export function rolloutFilesIn(folder: string): Promise<string[]> {
 }
 
 async function walk(root: string, limit: number, parse: NameParser): Promise<string[]> {
+  return walkSince(root, null, limit, parse);
+}
+
+/** `AAAAMMDD` del dia local de `epochMs`, para comparar con las carpetas de dia. */
+function localDayKey(epochMs: number): string {
+  const date = new Date(epochMs);
+  return `${String(date.getFullYear()).padStart(4, '0')}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Como `walk`, pero solo las carpetas de dia desde `since` (`AAAAMMDD`): las
+ * anteriores se saltan sin listarlas. Solo se listan las carpetas que existen,
+ * asi que el costo es el de los dias en que se uso Codex, no el de los del
+ * calendario.
+ */
+async function walkSince(root: string, since: string | null, limit: number, parse: NameParser): Promise<string[]> {
   const files: string[] = [];
   for (const year of await numberedFolders(root, YEAR)) {
+    if (since !== null && year < since.slice(0, 4)) continue;
     for (const month of await numberedFolders(path.join(root, year), TWO_DIGITS)) {
+      if (since !== null && `${year}${month}` < since.slice(0, 6)) continue;
       for (const day of await numberedFolders(path.join(root, year, month), TWO_DIGITS)) {
+        if (since !== null && `${year}${month}${day}` < since) continue;
         for (const file of await filesIn(path.join(root, year, month, day), parse)) {
           files.push(file);
           if (files.length >= limit) return files;
@@ -102,6 +128,82 @@ export function compressedRolloutFilesIn(folder: string): Promise<string[]> {
 /** Los rollouts comprimidos de `sessions/`, como `walkSessionFiles`. */
 export function walkCompressedSessionFiles(root: string, limit = Number.POSITIVE_INFINITY): Promise<string[]> {
   return walk(root, limit, parseCompressedRolloutFileName);
+}
+
+/** Todos los archivos de sesiones de una carpeta: los suyos y las paginas, comprimidos o no (§10.26). */
+export function allRolloutFilesIn(folder: string): Promise<string[]> {
+  return filesIn(folder, parseAnyRolloutFileName);
+}
+
+/** Todos los archivos de sesiones de `sessions/`, como `walkSessionFiles` pero con las paginas. */
+export function walkAllSessionFiles(root: string, limit = Number.POSITIVE_INFINITY): Promise<string[]> {
+  return walk(root, limit, parseAnyRolloutFileName);
+}
+
+/** Solo las paginas de esa sesion, comprimidas o no. */
+function pagesOfSession(sessionId: string): NameParser {
+  return (name) => {
+    const page = parseRolloutPageFileName(name) ?? parseCompressedRolloutPageFileName(name);
+    return page !== null && page.sessionId === sessionId ? page : null;
+  };
+}
+
+/**
+ * Las paginas de `sessionId` (§10.26), comprimidas o no, en orden de carpeta.
+ *
+ * Una pagina va a la carpeta del dia en que se volvio atras, que puede ser
+ * cualquiera desde el de la sesion. De un v7 se miran las carpetas de dia que
+ * existen desde la vispera del suyo; de un id que no es v7 (una sesion de antes
+ * de los v7, reanudada con la 0.172), todas. Y `archived_sessions/`.
+ */
+export async function findSessionPages(sessionId: string, roots: FindRolloutRoots = {}): Promise<string[]> {
+  const id = sessionId.toLowerCase();
+  if (!isUuid(id)) return [];
+  const sessionsRoot = roots.sessionsRoot !== undefined ? roots.sessionsRoot : codexSessionsRoot();
+  const archivedRoot = roots.archivedRoot !== undefined ? roots.archivedRoot : codexArchivedRoot();
+  const parse = pagesOfSession(id);
+  const ms = uuidV7Millis(id);
+  const pages: string[] = [];
+  if (sessionsRoot !== null) {
+    pages.push(...(await walkSince(sessionsRoot, ms === null ? null : localDayKey(ms - DAY_MS), FULL_WALK_MAX_FILES, parse)));
+  }
+  if (archivedRoot !== null) pages.push(...(await filesIn(archivedRoot, parse)));
+  return pages;
+}
+
+/** Las paginas de esa sesion en una sola carpeta: la del dia de hoy, para el seguidor (§10.26). */
+export function sessionPagesIn(folder: string, sessionId: string): Promise<string[]> {
+  return filesIn(folder, pagesOfSession(sessionId.toLowerCase()));
+}
+
+/**
+ * Cual de dos archivos de una sesion es el que se lee hoy: positivo si `a`
+ * gana. Una pagina gana a la sesion, la pagina mas nueva (por la hora de su
+ * id v7, y entre iguales por el id) a las otras, y el `.jsonl` a su comprimido.
+ */
+export function compareRolloutFiles(a: string, b: string): number {
+  const nameA = parseAnyRolloutFileName(path.basename(a));
+  const nameB = parseAnyRolloutFileName(path.basename(b));
+  if (nameA === null || nameB === null) return nameA === null ? (nameB === null ? 0 : -1) : 1;
+  if ((nameA.pageId === null) !== (nameB.pageId === null)) return nameA.pageId === null ? -1 : 1;
+  if (nameA.pageId !== null && nameB.pageId !== null && nameA.pageId !== nameB.pageId) {
+    const msA = uuidV7Millis(nameA.pageId) ?? -1;
+    const msB = uuidV7Millis(nameB.pageId) ?? -1;
+    if (msA !== msB) return msA - msB;
+    return nameA.pageId < nameB.pageId ? -1 : 1;
+  }
+  if (nameA.compressed !== nameB.compressed) return nameA.compressed ? -1 : 1;
+  return 0;
+}
+
+/** El que se lee de una lista de archivos de la misma sesion (`compareRolloutFiles`), o null. */
+export function currentRolloutOf(files: readonly string[]): string | null {
+  let best: string | null = null;
+  for (const file of files) {
+    if (parseAnyRolloutFileName(path.basename(file)) === null) continue;
+    if (best === null || compareRolloutFiles(file, best) > 0) best = file;
+  }
+  return best;
 }
 
 /** El primer rollout de la lista que es de esa sesion. */
@@ -142,9 +244,21 @@ export function findCompressedRollout(sessionId: string, roots: FindRolloutRoots
   return find(sessionId, roots, parseCompressedRolloutFileName);
 }
 
-/** El rollout que se lee de `sessionId`: el `.jsonl` si esta, si no el comprimido, o null. */
-export async function findReadableRollout(sessionId: string, roots: FindRolloutRoots = {}): Promise<string | null> {
+/**
+ * El archivo propio de `sessionId`, sin las paginas: el `.jsonl` si esta, si no
+ * el comprimido, o null. Es la raiz de la conversacion cuando hay paginas.
+ */
+export async function findSessionRollout(sessionId: string, roots: FindRolloutRoots = {}): Promise<string | null> {
   return (await findRollout(sessionId, roots)) ?? (await findCompressedRollout(sessionId, roots));
+}
+
+/**
+ * El rollout que se lee de `sessionId`, o null: la pagina mas nueva si volvio
+ * atras alguna vez (§10.26), si no el suyo, el `.jsonl` antes que el
+ * comprimido. Las paginas se leen enteras desde esa (`paged-rollout.ts`).
+ */
+export async function findReadableRollout(sessionId: string, roots: FindRolloutRoots = {}): Promise<string | null> {
+  return currentRolloutOf(await findSessionPages(sessionId, roots)) ?? (await findSessionRollout(sessionId, roots));
 }
 
 async function find(sessionId: string, roots: FindRolloutRoots, parse: NameParser): Promise<string | null> {

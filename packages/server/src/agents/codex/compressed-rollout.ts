@@ -19,6 +19,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Decompress } from 'fzstd';
 import { DISK_FILES, type JsonlFileAccess, type JsonlHandle } from '../../jsonl-reader.js';
+import { createPagedRolloutAccess, isRolloutPage } from './paged-rollout.js';
 
 export const COMPRESSED_ROLLOUT_SUFFIX = '.zst';
 
@@ -85,29 +86,49 @@ function memoryHandle(data: Buffer): JsonlHandle {
 }
 
 /**
- * Acceso a rollouts para un lector: un `.jsonl` va al disco tal cual, y un
- * `.jsonl.zst` se entrega descomprimido.
+ * Cuantos comprimidos se guardan descomprimidos por lector: uno por archivo de
+ * una cadena de paginas que la app de escritorio haya comprimido (§10.26).
+ */
+const DECOMPRESSED_CACHE_MAX = 4;
+
+/**
+ * Acceso a rollouts para un lector: un `.jsonl` va al disco tal cual, un
+ * `.jsonl.zst` se entrega descomprimido, y una pagina (§10.26) se entrega
+ * entera, con lo que vale de los archivos anteriores delante
+ * (`paged-rollout.ts`).
  *
- * Guarda el ultimo descomprimido mientras el archivo no cambie (misma fecha y
- * tamano): el seguidor pregunta el tamano en cada vuelta, y un comprimido no
+ * Guarda los ultimos descomprimidos mientras el archivo no cambie (misma fecha
+ * y tamano): el seguidor pregunta el tamano en cada vuelta, y un comprimido no
  * crece, asi que se descomprime una vez y despues cada vuelta es un `stat`.
  * Uno por lector: la barra lo tira al terminar cada sesion.
  */
 export function createRolloutFiles(): JsonlFileAccess {
-  let cached: { filePath: string; mtimeMs: number; size: number; data: Buffer } | null = null;
+  const cached = new Map<string, { mtimeMs: number; size: number; data: Buffer }>();
 
   const decompressed = async (filePath: string): Promise<Buffer> => {
     const info = await stat(filePath);
-    if (cached !== null && cached.filePath === filePath && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
-      return cached.data;
-    }
+    const known = cached.get(filePath);
+    if (known !== undefined && known.mtimeMs === info.mtimeMs && known.size === info.size) return known.data;
     const data = await readCompressedRollout(filePath);
-    cached = { filePath, mtimeMs: info.mtimeMs, size: info.size, data };
+    cached.delete(filePath);
+    cached.set(filePath, { mtimeMs: info.mtimeMs, size: info.size, data });
+    while (cached.size > DECOMPRESSED_CACHE_MAX) {
+      const oldest = cached.keys().next().value;
+      if (oldest === undefined) break;
+      cached.delete(oldest);
+    }
     return data;
   };
 
-  return {
+  // Cada archivo tal cual: lo que lee la cadena de paginas.
+  const single: JsonlFileAccess = {
     size: async (filePath) => (isCompressedRollout(filePath) ? (await decompressed(filePath)).length : DISK_FILES.size(filePath)),
     open: async (filePath) => (isCompressedRollout(filePath) ? memoryHandle(await decompressed(filePath)) : DISK_FILES.open(filePath)),
+  };
+  const paged = createPagedRolloutAccess(single);
+
+  return {
+    size: (filePath) => (isRolloutPage(filePath) ? paged.size(filePath) : single.size(filePath)),
+    open: (filePath) => (isRolloutPage(filePath) ? paged.open(filePath) : single.open(filePath)),
   };
 }

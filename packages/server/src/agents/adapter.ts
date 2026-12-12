@@ -395,6 +395,13 @@ export interface SessionFollower {
    */
   readonly sourcePath?: string | null;
   /**
+   * La CLI pudo haber pasado la sesion a otro archivo: buscarlo otra vez en la
+   * proxima lectura, sin esperar al watcher. Lo llama quien acaba de volver
+   * atras con el menu de la CLI (hito 64): Codex escribe lo que sigue en una
+   * pagina nueva (§10.26). Ausente: la sesion vive siempre en el mismo archivo.
+   */
+  lookAgain?(): void;
+  /**
    * Esconde desde ese mensaje del usuario en adelante, porque la CLI lo
    * deshizo y todavia no escribio nada que lo diga (hito 44, §4.16): lo
    * devolvio a su caja al detenerlo antes de que el agente hiciera algo, o se
@@ -793,6 +800,21 @@ export interface RewindRequest {
   maxSteps: number;
   /** true: deshacer tambien los cambios de archivos. */
   restoreCode: boolean;
+  /**
+   * Hito 64: el texto entero del mensaje, para la CLI que muestra el mensaje
+   * elegido entero y no solo su primera linea (Codex, §10.26). Con
+   * `textTruncated`, el hilo lo tenia recortado y es solo el principio.
+   */
+  text?: string;
+  textTruncated?: boolean;
+  /** Como `occurrence`, pero contando los mensajes con el mismo texto entero. */
+  textOccurrence?: number;
+  /**
+   * El texto de cada mensaje desde este hasta el final, este primero, sin
+   * espacios ni marcas de imagen (`promptKey`): para saber si un mensaje que se
+   * ve solo en parte es este y no otro que empieza igual.
+   */
+  promptKeysFromHere?: readonly string[];
 }
 
 /** Como el menu habla con la pty de la pestana. */
@@ -800,6 +822,12 @@ export interface RewindIo {
   write(data: string): boolean;
   /** Las lineas de la pantalla de la CLI, emulada, de arriba abajo. */
   screen(): Promise<readonly string[]>;
+  /**
+   * Hito 64: las mismas lineas y, de la misma lectura, solo lo que esta en
+   * video inverso (`PtyScreen.splitByInverse`). Para la CLI que marca asi el
+   * mensaje elegido (Codex, §10.26).
+   */
+  screenWithInverse?(): Promise<{ lines: readonly string[]; inverse: readonly string[] }>;
   wait(ms: number): Promise<void>;
   now(): number;
 }

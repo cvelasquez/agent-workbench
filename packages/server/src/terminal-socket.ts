@@ -56,11 +56,13 @@ import type {
   PartsUpdate,
   QueueEditFailure,
   QueueEditOutcome,
+  RewindDriver,
   RewindOutcome,
 } from './agents/adapter.js';
 import type { AgentRegistry } from './agents/registry.js';
 import type { ArchivedSessions } from './archived-sessions.js';
 import { DirectoryPickerError, DirectoryPickers } from './directory-picker.js';
+import type { RewindTarget } from './rewind-target.js';
 import { MemoryBridgeError } from './memory-bridge.js';
 import { UnknownTerminalError, type MemoryHub } from './memory-hub.js';
 import { NotesError, type NotesStore } from './notes-store.js';
@@ -176,6 +178,15 @@ interface FirstMessageSupport {
  * hilo: la CLI puede listar alguno que el hilo no muestra (hito 44).
  */
 const REWIND_EXTRA_STEPS = 30;
+
+/**
+ * Cuanto se espera a que Codex quede libre despues de detenerlo para "Editar"
+ * (hito 64). Esc lo detiene en el acto (§10.26); el tope es por si no.
+ */
+const EDIT_SENT_IDLE_TIMEOUT_MS = 15_000;
+
+/** Cada cuanto se mira si la CLI ya quedo libre. */
+const IDLE_POLL_MS = 100;
 
 /** Lo que se le dice al usuario cuando no se pudo sacar la cola (§6.35.1): por que, y donde quedo. */
 function queueEditFailureText(reason: QueueEditFailure): ServerText {
@@ -842,6 +853,115 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       );
     }
     return true;
+  };
+
+  /**
+   * Vuelve a antes de un mensaje con el menu de la CLI (hito 44, §4.16) y trae
+   * el mensaje al cuadro. Lo comparten ↩ (`agent.rewind`) y "Editar" en la
+   * burbuja con Codex (`agent.editSent`, hito 64). Corre en la fila de la
+   * pestana, sin dejarse cortar: una tecla de otro pedido en medio elegiria
+   * otra cosa en el menu.
+   */
+  const rewindAndPrefill = async (
+    socket: WebSocket,
+    terminalId: TerminalId,
+    request: {
+      driver: RewindDriver;
+      eventId: string;
+      target: RewindTarget;
+      session: { cwd: string; sessionId: string };
+      restoreCode: boolean;
+      requestId: string;
+      prefillReason: 'rewound' | 'stopped-early';
+      errorCode: 'rewind-failed' | 'edit-failed';
+      failedText: ServerText;
+    },
+  ): Promise<void> => {
+    const { driver, eventId, target, session, restoreCode, requestId, prefillReason, errorCode, failedText } = request;
+    const screen = registry.watchScreen(terminalId);
+    if (screen === null) {
+      sendError(socket, errorCode, serverText('rewindNoCli'), undefined, requestId);
+      return;
+    }
+    // Las ultimas pantallas distintas que se leyeron: con la traza, es lo que explica un fallo.
+    const seen: string[] = [];
+    let outcome: RewindOutcome;
+    try {
+      outcome = await driver.run(
+        {
+          write: (data) => registry.write(terminalId, data),
+          screen: async () => {
+            const lines = await screen.lines();
+            const text = lines.join('\n');
+            if (seen.at(-1) !== text) seen.push(text);
+            if (seen.length > 4) seen.shift();
+            return lines;
+          },
+          // Hito 64: Codex marca el mensaje elegido solo con video inverso.
+          screenWithInverse: async () => {
+            const read = (await screen.splitByInverse?.()) ?? { lines: await screen.lines(), inverse: [] };
+            const text = read.lines.join('\n');
+            if (seen.at(-1) !== text) seen.push(text);
+            if (seen.length > 4) seen.shift();
+            return read;
+          },
+          wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          now: Date.now,
+        },
+        {
+          firstLine: target.firstLine,
+          occurrence: Math.max(1, target.occurrence),
+          maxSteps: target.promptsFromHere + REWIND_EXTRA_STEPS,
+          restoreCode,
+          text: target.text,
+          textTruncated: target.truncated,
+          textOccurrence: Math.max(1, target.textOccurrence),
+          promptKeysFromHere: target.promptKeysFromHere,
+        },
+      );
+    } catch (error) {
+      console.warn(`[rewind] ${terminalId.slice(0, 8)}:`, error);
+      outcome = { kind: 'failed', reason: 'gone' };
+    } finally {
+      screen.dispose();
+    }
+    debugLog('write', `rewind of ${terminalId.slice(0, 8)}: ${JSON.stringify(outcome)}`);
+    if (outcome.kind === 'failed') debugLog('rewind', `last screens:\n${seen.join('\n-----\n')}`);
+    if (outcome.kind === 'failed') {
+      sendError(
+        socket,
+        errorCode,
+        outcome.reason === 'gone' ? serverText('rewindNoCli') : failedText,
+        outcome.reason,
+        requestId,
+      );
+      return;
+    }
+    // El hilo lo tiene recortado si era largo: el cuadro lo recibe entero.
+    const text = target.truncated ? ((await driver.fullText(session, eventId)) ?? target.text) : target.text;
+    if (text.trim().length > 0) {
+      send(socket, { type: 'composer.prefill', terminalId, text, reason: prefillReason });
+    }
+    conversations.withdraw(terminalId, eventId);
+    // Hito 64: Codex sigue en una pagina nueva (§10.26); el hilo pasa a ella ya, sin esperar al watcher.
+    await conversations.lookAgain(terminalId);
+    send(socket, { type: 'agent.rewound', terminalId, requestId, codeRestored: outcome.codeRestored });
+  };
+
+  /**
+   * Espera a que la CLI de la pestana quede libre (hito 64): "Editar" con Codex
+   * la detiene y despues vuelve atras, y el menu solo se abre con ella libre.
+   * false si no quedo libre a tiempo o se cerro.
+   */
+  const waitForIdle = async (terminalId: TerminalId, timeoutMs: number): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const tab = registry.get(terminalId);
+      if (tab === null || !tab.alive) return false;
+      if (registry.activityOf(terminalId) === 'idle') return true;
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, IDLE_POLL_MS));
+    }
   };
 
   /**
@@ -2696,61 +2816,78 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           const session = { cwd: tab.cwd, sessionId: tab.sessionId };
           void writeQueue.enqueue(
             terminalId,
+            () =>
+              rewindAndPrefill(socket, terminalId, {
+                driver,
+                eventId,
+                target,
+                session,
+                restoreCode,
+                requestId,
+                prefillReason: 'rewound',
+                errorCode: 'rewind-failed',
+                failedText: serverText('rewindFailed'),
+              }),
+            { interruptible: false },
+          );
+          break;
+        }
+
+        /*
+          "Editar" en la burbuja "enviado" con Codex (hito 64, §10.26): Codex no
+          devuelve el mensaje al detenerla, pero si se vuelve a antes de el con
+          su menu. Se detiene al agente si esta trabajando (la tecla de Detener,
+          ya, como el boton), se espera a que quede libre y se vuelve atras como
+          con ↩. Solo con el ultimo mensaje del hilo, que es la burbuja.
+        */
+        case 'agent.editSent': {
+          const { terminalId, eventId, requestId } = message;
+          const adapter = adapterOf(terminalId);
+          const capabilities = adapter?.capabilities;
+          const driver =
+            adapter !== null && capabilities?.rewind === true && capabilities.editSentByRewind === true
+              ? (adapter.rewind ?? null)
+              : null;
+          if (driver === null) {
+            sendError(socket, 'agent-unsupported', serverText('rewindUnsupported'), undefined, requestId);
+            break;
+          }
+          const tab = registry.get(terminalId);
+          if (tab === null || !tab.alive) {
+            sendError(socket, 'edit-failed', serverText('rewindNoCli'), undefined, requestId);
+            break;
+          }
+          // La burbuja es el ultimo mensaje: con algo suyo despues, el agente ya empezo.
+          const target = conversations.rewindTarget(terminalId, eventId);
+          // Una pregunta o un permiso esperando no se contestan con Esc.
+          if (target === null || target.promptsFromHere !== 1 || registry.activityOf(terminalId) === 'waiting') {
+            sendError(socket, 'edit-failed', serverText('editSentFailed'), undefined, requestId);
+            break;
+          }
+          if (registry.activityOf(terminalId) !== 'idle' && !interruptAgent(socket, terminalId, { resend: false })) {
+            sendError(socket, 'edit-failed', serverText('rewindNoCli'), undefined, requestId);
+            break;
+          }
+          const session = { cwd: tab.cwd, sessionId: tab.sessionId };
+          void writeQueue.enqueue(
+            terminalId,
             async () => {
-              const screen = registry.watchScreen(terminalId);
-              if (screen === null) {
-                sendError(socket, 'rewind-failed', serverText('rewindNoCli'), undefined, requestId);
+              if (!(await waitForIdle(terminalId, EDIT_SENT_IDLE_TIMEOUT_MS))) {
+                sendError(socket, 'edit-failed', serverText('editSentBusy'), undefined, requestId);
                 return;
               }
-              // Las ultimas pantallas distintas que se leyeron: con la traza, es lo que explica un fallo.
-              const seen: string[] = [];
-              let outcome: RewindOutcome;
-              try {
-                outcome = await driver.run(
-                  {
-                    write: (data) => registry.write(terminalId, data),
-                    screen: async () => {
-                      const lines = await screen.lines();
-                      const text = lines.join('\n');
-                      if (seen.at(-1) !== text) seen.push(text);
-                      if (seen.length > 4) seen.shift();
-                      return lines;
-                    },
-                    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-                    now: Date.now,
-                  },
-                  {
-                    firstLine: target.firstLine,
-                    occurrence: Math.max(1, target.occurrence),
-                    maxSteps: target.promptsFromHere + REWIND_EXTRA_STEPS,
-                    restoreCode,
-                  },
-                );
-              } catch (error) {
-                console.warn(`[rewind] ${terminalId.slice(0, 8)}:`, error);
-                outcome = { kind: 'failed', reason: 'gone' };
-              } finally {
-                screen.dispose();
-              }
-              debugLog('write', `rewind of ${terminalId.slice(0, 8)}: ${JSON.stringify(outcome)}`);
-              if (outcome.kind === 'failed') debugLog('rewind', `last screens:\n${seen.join('\n-----\n')}`);
-              if (outcome.kind === 'failed') {
-                sendError(
-                  socket,
-                  'rewind-failed',
-                  outcome.reason === 'gone' ? serverText('rewindNoCli') : serverText('rewindFailed'),
-                  outcome.reason,
-                  requestId,
-                );
-                return;
-              }
-              // El hilo lo tiene recortado si era largo: el cuadro lo recibe entero.
-              const text = target.truncated ? ((await driver.fullText(session, eventId)) ?? target.text) : target.text;
-              if (text.trim().length > 0) {
-                send(socket, { type: 'composer.prefill', terminalId, text, reason: 'rewound' });
-              }
-              conversations.withdraw(terminalId, eventId);
-              send(socket, { type: 'agent.rewound', terminalId, requestId, codeRestored: outcome.codeRestored });
+              await rewindAndPrefill(socket, terminalId, {
+                driver,
+                eventId,
+                target,
+                session,
+                restoreCode: false,
+                requestId,
+                // El motivo de Detener: el cliente lo trae al cuadro con el foco y sin aviso (§6.35.2).
+                prefillReason: 'stopped-early',
+                errorCode: 'edit-failed',
+                failedText: serverText('editSentFailed'),
+              });
             },
             { interruptible: false },
           );

@@ -2200,6 +2200,338 @@ async function waitFor(condition, timeoutMs = 5000) {
   check('Z5 la vuelta siguiente: nada', still.reset === false && still.added.length === 0);
 }
 
+// P. Las paginas de la 0.172 (§10.26): volver atras abre otro archivo de la
+// misma sesion, con un `history_base` que dice hasta donde vale lo anterior, y
+// la conversacion sigue en la pagina mas nueva. Medido: el corte es el byte
+// donde empieza el `task_started` del turno deshecho, las paginas se encadenan,
+// y una sin `history_base` es haber vuelto al primer mensaje.
+{
+  const finder = await import('../src/agents/codex/find-rollout.ts');
+  const paged = await import('../src/agents/codex/paged-rollout.ts');
+  const { createRolloutFiles } = await import('../src/agents/codex/compressed-rollout.ts');
+
+  /** Un uuid v7 con esa hora, como los ids de pagina de Codex. */
+  const v7 = (ms, n) => {
+    const hex = Math.floor(ms).toString(16).padStart(12, '0');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7000-9000-${String(n).padStart(12, '0')}`;
+  };
+  const pageName = (ms, sessionId, pageId) => rolloutName(ms, sessionId).replace(/\.jsonl$/, `_${pageId}.jsonl`);
+  const writePage = async (sessionId, pageId, content, folderMs) => {
+    const folder = paths.localDayFolder(sessionsRoot, folderMs);
+    await mkdir(folder, { recursive: true });
+    const file = path.join(folder, pageName(folderMs, sessionId, pageId));
+    await writeFile(file, content);
+    return file;
+  };
+  const pageMeta = (sessionId, base) => rec(BASE + 9000, 'session_meta', {
+    id: sessionId, timestamp: iso(BASE), cwd: CWD, originator: 'codex-tui', cli_version: '0.172.0', source: 'cli',
+    model_provider: 'openai', base_instructions: { text: 'Instrucciones de base.' }, history_mode: 'paginated',
+    ...(base === undefined ? {} : { history_base: base }),
+  });
+  const turn = (ms, text, images = []) =>
+    taskStarted(ms) + turnContext(ms + 1) + userPair(ms + 2, text, images) + assistant(ms + 4, `ok ${text}`) + turnEnd(ms + 5, 'task_complete', 900);
+  const bytes = (text) => Buffer.byteLength(text);
+  const linesIn = (text) => text.split('\n').length - 1;
+  const baseOf = (threadId, before) => ({ thread_id: threadId, end_ordinal_exclusive: linesIn(before), end_byte_offset: bytes(before) });
+  const texts = (events) => events.map((event) => event.parts.filter((part) => part.kind === 'text').map((part) => part.text).join(''));
+  const readAll = async (files, filePath) => {
+    const size = await files.size(filePath);
+    const handle = await files.open(filePath);
+    try {
+      const buffer = Buffer.alloc(size);
+      let done = 0;
+      // De a trozos que cruzan los cortes, como lee el seguidor.
+      while (done < size) {
+        const { bytesRead } = await handle.read(buffer, done, Math.min(7, size - done), done);
+        if (bytesRead === 0) break;
+        done += bytesRead;
+      }
+      return buffer.subarray(0, done).toString('utf8');
+    } finally {
+      await handle.close();
+    }
+  };
+  const followAll = async (sessionId) => {
+    const follower = new CodexSessionFollower(CWD, sessionId);
+    await follower.start();
+    const result = await follower.poll();
+    return { follower, result };
+  };
+
+  // P1. Los nombres.
+  const sid = cid(90);
+  const sessionMs = paths.uuidV7Millis(sid);
+  const p1 = v7(sessionMs + 3 * DAY, 1);
+  const sample = pageName(sessionMs, sid, p1);
+  const parsedPage = paths.parseRolloutPageFileName(sample);
+  check('P1 el nombre de una pagina: la sesion y la pagina',
+    parsedPage?.sessionId === sid && parsedPage.pageId === p1 &&
+    paths.parseCompressedRolloutPageFileName(`${sample}.zst`)?.pageId === p1, show(parsedPage));
+  check('P1 el descubrimiento sigue sin ver paginas: parseRolloutFileName da null',
+    paths.parseRolloutFileName(sample) === null && paths.parseCompressedRolloutFileName(`${sample}.zst`) === null);
+  check('P1 parseAnyRolloutFileName: las cuatro formas',
+    paths.parseAnyRolloutFileName(rolloutName(BASE, sid))?.pageId === null &&
+    paths.parseAnyRolloutFileName(`${rolloutName(BASE, sid)}.zst`)?.compressed === true &&
+    paths.parseAnyRolloutFileName(sample)?.pageId === p1 &&
+    paths.parseAnyRolloutFileName(`${sample}.zst`)?.compressed === true &&
+    paths.parseAnyRolloutFileName('rollout-otra-cosa.jsonl') === null);
+  check('P1 isRolloutPage mira solo el nombre', paged.isRolloutPage(path.join(work, sample)) && !paged.isRolloutPage(path.join(work, rolloutName(BASE, sid))));
+  const older = pageName(sessionMs, sid, v7(sessionMs + DAY, 2));
+  check('P1 cual se lee: pagina > sesion, la mas nueva > la vieja, el .jsonl > su comprimido',
+    finder.compareRolloutFiles(sample, rolloutName(BASE, sid)) > 0 && finder.compareRolloutFiles(older, sample) < 0 &&
+    finder.compareRolloutFiles(`${sample}.zst`, sample) < 0 &&
+    finder.currentRolloutOf([rolloutName(BASE, sid), `${sample}.zst`, older, sample]) === sample);
+
+  // La sesion: tres turnos en su archivo, y cuatro paginas en carpetas de dias despues.
+  const head0 = sessionMeta({ id: sid, historyMode: 'paginated' });
+  const t1 = turn(BASE + 10, 'uno');
+  const t2 = turn(BASE + 20, 'dos');
+  const t3 = turn(BASE + 30, 'tres');
+  const baseFile = await writeRollout(sessionsRoot, sid, head0 + t1 + t2 + t3, sessionMs);
+
+  // Pagina 1: volver a "dos" (deshace dos y tres).
+  const page1Meta = pageMeta(sid, baseOf(sid, head0 + t1));
+  const p1a = turn(BASE + 40, 'dos editado');
+  const p1b = turn(BASE + 50, 'cuatro');
+  const page1 = await writePage(sid, p1, page1Meta + p1a + p1b, sessionMs + 3 * DAY);
+  // Pagina 2: volver a "cuatro", dentro de la pagina 1.
+  const p2 = v7(sessionMs + 3 * DAY + 60_000, 2);
+  const page2Meta = pageMeta(sid, baseOf(p1, page1Meta + p1a));
+  const p2a = turn(BASE + 60, 'cuatro bis');
+  const page2 = await writePage(sid, p2, page2Meta + p2a, sessionMs + 3 * DAY);
+
+  // P2. Encontrarlas.
+  const found = await finder.findSessionPages(sid);
+  check('P2 findSessionPages: las dos, en la carpeta de tres dias despues', found.length === 2 && found.includes(page1) && found.includes(page2), show(found));
+  check('P2 findReadableRollout da la mas nueva, y findSessionRollout el de la sesion',
+    (await finder.findReadableRollout(sid)) === page2 && (await finder.findSessionRollout(sid)) === baseFile);
+  check('P2 una sesion sin paginas: su archivo, como antes', (await finder.findReadableRollout(cid(4))) === (await findRollout(cid(4))));
+
+  // P3. La conversacion entera desde la pagina 1, y desde la 2.
+  paged.forgetPagedRollouts();
+  const files = createRolloutFiles();
+  check('P3 desde la pagina 1: lo de antes del corte y la pagina sin su linea 0',
+    (await readAll(files, page1)) === head0 + t1 + p1a + p1b);
+  check('P3 desde la pagina 2: la sesion, la pagina 1 hasta su corte y la 2',
+    (await readAll(createRolloutFiles(), page2)) === head0 + t1 + p1a + p2a);
+  check('P3 el tamano es el de lo que se entrega', (await files.size(page2)) === bytes(head0 + t1 + p1a + p2a));
+  const { follower: chainFollower, result: chainRead } = await followAll(sid);
+  check('P3 el seguidor de la sesion lee la pagina mas nueva, entera',
+    chainFollower.sourcePath === page2 && chainFollower.getState() === 'live' &&
+    same(texts(chainRead.added), ['uno', 'ok uno', 'dos editado', 'ok dos editado', 'cuatro bis', 'ok cuatro bis']), show(texts(chainRead.added)));
+  check('P3 los ids de lo que quedo son los de la sesion: la misma linea',
+    chainRead.added[0]?.eventId === `line-${linesIn(head0 + taskStarted(BASE + 10) + turnContext(BASE + 11)) + 2}`, chainRead.added[0]?.eventId);
+  await appendFile(page2, turn(BASE + 70, 'cinco'));
+  const grown = await chainFollower.poll();
+  check('P3 lo que Codex sigue escribiendo en la pagina llega sin reinicio',
+    grown.reset === false && same(texts(grown.added), ['cinco', 'ok cinco']), show(texts(grown.added)));
+
+  // P4. La barra: una fila por sesion, la de la pagina mas nueva.
+  const history = createCodexHistory();
+  const listed = ((await history.list()) ?? []).filter((item) => item.sessionId === sid);
+  check('P4 list: una sola fila, la pagina mas nueva', listed.length === 1 && listed[0].ref === page2, show(listed.map((item) => item.ref)));
+  check('P4 item del archivo de la sesion y de la pagina vieja: null; de la nueva: el item',
+    (await history.item(baseFile)) === null && (await history.item(page1)) === null && (await history.item(page2))?.ref === page2);
+  const scanned = await history.scan(await history.item(page2));
+  check('P4 el titulo y la carpeta salen del principio de la conversacion', scanned?.summary.title === 'uno' && scanned.cwd === CWD, show(scanned?.summary));
+  check('P4 accepts las paginas', history.roots()[0].accepts(page2) && history.roots()[0].accepts(`${page2}.zst`));
+  const refs = (await history.changedRefs(page2)) ?? [];
+  check('P4 changedRefs de una pagina: la sesion y todas sus paginas, con sus comprimidos',
+    [baseFile, `${baseFile}.zst`, page1, `${page1}.zst`, page2, `${page2}.zst`].every((ref) => refs.includes(ref)), show(refs));
+  const baseRefs = (await history.changedRefs(baseFile)) ?? [];
+  check('P4 changedRefs del archivo de la sesion tambien trae las paginas', baseRefs.includes(page2) && baseRefs.includes(baseFile));
+  check('P4 exists', (await history.exists(CWD, sid)) === true);
+
+  // P5. Volver al primer mensaje: una pagina sin history_base, que empieza vacia.
+  const p3 = v7(sessionMs + 3 * DAY + 120_000, 3);
+  const page3Meta = pageMeta(sid);
+  const p3a = turn(BASE + 80, 'desde cero');
+  const p3b = turn(BASE + 90, 'otra');
+  const page3 = await writePage(sid, p3, page3Meta + p3a + p3b, sessionMs + 3 * DAY);
+  check('P5 una pagina raiz se lee entera, con su propia linea 0', (await readAll(createRolloutFiles(), page3)) === page3Meta + p3a + p3b);
+  // Pagina 4: volver a "otra", dentro de la raiz.
+  const p4 = v7(sessionMs + 3 * DAY + 180_000, 4);
+  const page4 = await writePage(sid, p4, pageMeta(sid, baseOf(p3, page3Meta + p3a)) + turn(BASE + 100, 'otra bis'), sessionMs + 3 * DAY);
+  check('P5 una pagina encadenada a la raiz', (await readAll(createRolloutFiles(), page4)) === page3Meta + p3a + turn(BASE + 100, 'otra bis'));
+  const rootScan = await history.scan(await history.item(page4));
+  check('P5 el titulo es el primer mensaje de despues de volver', rootScan?.summary.title === 'desde cero', show(rootScan?.summary));
+
+  // P6. Una cadena que no cierra: la pagina sola, con su linea 0, y un aviso en el log.
+  const brokenId = cid(91);
+  const brokenMs = paths.uuidV7Millis(brokenId);
+  const brokenHead = sessionMeta({ id: brokenId, historyMode: 'paginated' });
+  const brokenTurn = turn(BASE + 10, 'roto');
+  await writeRollout(sessionsRoot, brokenId, brokenHead + brokenTurn + turn(BASE + 20, 'despues'), brokenMs);
+  const cases = [
+    ['falta el archivo de antes', { thread_id: v7(brokenMs + 1000, 99), end_ordinal_exclusive: 1, end_byte_offset: bytes(brokenHead) }],
+    ['el corte no cae al principio de una linea', { ...baseOf(brokenId, brokenHead + brokenTurn), end_byte_offset: bytes(brokenHead + brokenTurn) + 3 }],
+    ['el corte pasa el final', { ...baseOf(brokenId, brokenHead), end_byte_offset: 10_000_000 }],
+    ['el corte cae en la linea 0', { ...baseOf(brokenId, brokenHead), end_byte_offset: 0 }],
+    ['un history_base que no se entiende', { thread_id: 7 }],
+  ];
+  let n = 10;
+  for (const [label, base] of cases) {
+    n += 1;
+    const pageContent = pageMeta(brokenId, base) + turn(BASE + 200 + n, `sola ${n}`);
+    const file = await writePage(brokenId, v7(brokenMs + n * 60_000, n), pageContent, brokenMs);
+    paged.forgetPagedRollouts();
+    let first = '';
+    let second = '';
+    const warnings = await captureWarnings(async () => {
+      first = await readAll(createRolloutFiles(), file);
+      second = await readAll(createRolloutFiles(), file);
+    });
+    check(`P6 ${label}: la pagina sola, y un solo aviso`,
+      first === pageContent && second === pageContent && warnings.length === 1 && warnings[0].includes(path.basename(file)), show(warnings));
+    await rm(file);
+  }
+  // Una vuelta: dos paginas que se nombran entre si, cada corte al final de la linea 0 de la otra.
+  const cycleA = v7(brokenMs + 50 * 60_000, 50);
+  const cycleB = v7(brokenMs + 51 * 60_000, 51);
+  const cycleMeta = (other, offset) => pageMeta(brokenId, { thread_id: other, end_ordinal_exclusive: 1, end_byte_offset: offset });
+  const lenA = bytes(cycleMeta(cycleB, 999));
+  const lenB = bytes(cycleMeta(cycleA, 999));
+  const cycleAContent = cycleMeta(cycleB, lenB) + turn(BASE + 300, 'vuelta a');
+  check('P6 control del fixture: los cortes de la vuelta caen al final de cada linea 0',
+    bytes(cycleMeta(cycleB, lenB)) === lenA && bytes(cycleMeta(cycleA, lenA)) === lenB);
+  const cycleAFile = await writePage(brokenId, cycleA, cycleAContent, brokenMs);
+  await writePage(brokenId, cycleB, cycleMeta(cycleA, lenA) + turn(BASE + 310, 'vuelta b'), brokenMs);
+  paged.forgetPagedRollouts();
+  let cycleRead = '';
+  const cycleWarnings = await captureWarnings(async () => {
+    cycleRead = await readAll(createRolloutFiles(), cycleAFile);
+  });
+  check('P6 una vuelta entre paginas: la pagina sola', cycleRead === cycleAContent && cycleWarnings.some((text) => text.includes('circle')), show(cycleWarnings));
+  // Una pagina con el nombre de esta sesion y la linea 0 de otra: no se le pega lo de esta.
+  const foreignContent = pageMeta(cid(92), baseOf(brokenId, brokenHead + brokenTurn)) + turn(BASE + 400, 'ajena');
+  const foreignFile = await writePage(brokenId, v7(brokenMs + 60 * 60_000, 60), foreignContent, brokenMs);
+  paged.forgetPagedRollouts();
+  let foreignRead = '';
+  const foreignWarnings = await captureWarnings(async () => {
+    foreignRead = await readAll(createRolloutFiles(), foreignFile);
+  });
+  check('P6 una pagina con la linea 0 de otra sesion: sola, sin lo de esta',
+    foreignRead === foreignContent && foreignWarnings.some((text) => text.includes('another session')), show(foreignWarnings));
+  await rm(foreignFile);
+
+  // P7. Una pagina con la linea 0 a medio escribir: todavia no hay nada que leer.
+  const halfId = cid(92);
+  const halfMs = paths.uuidV7Millis(halfId);
+  await writeRollout(sessionsRoot, halfId, sessionMeta({ id: halfId }) + turn(BASE + 10, 'medio'), halfMs);
+  const halfMeta = pageMeta(halfId, baseOf(halfId, sessionMeta({ id: halfId })));
+  const halfFile = await writePage(halfId, v7(halfMs + 60_000, 1), halfMeta.slice(0, 40), halfMs);
+  paged.forgetPagedRollouts();
+  let halfError = null;
+  try {
+    await createRolloutFiles().size(halfFile);
+  } catch (error) {
+    halfError = error;
+  }
+  check('P7 la linea 0 sin terminar: size lanza (el seguidor espera)', halfError instanceof paged.IncompleteLineZeroError, String(halfError));
+  await writeFile(halfFile, halfMeta + turn(BASE + 20, 'ya entera'));
+  check('P7 cuando termina de escribirse, se lee', (await readAll(createRolloutFiles(), halfFile)) === sessionMeta({ id: halfId }) + turn(BASE + 20, 'ya entera'));
+
+  // P8. El seguidor que mira la sesion cuando se vuelve atras: por el aviso, por quien lo hizo, o mirando hoy.
+  const liveId = cid(93);
+  const liveMs = paths.uuidV7Millis(liveId);
+  const liveHead = sessionMeta({ id: liveId, historyMode: 'paginated' });
+  const l1 = turn(BASE + 10, 'con imagen', [{ mediaType: 'image/png', data: PNG }]);
+  const l2 = turn(BASE + 20, 'segundo');
+  await writeRollout(sessionsRoot, liveId, liveHead + l1 + l2, liveMs);
+  let clock = 9_000_000;
+  const live = new CodexSessionFollower(CWD, liveId, { now: () => clock });
+  await live.start();
+  const before = await live.poll();
+  check('P8 antes de volver: los dos turnos', same(texts(before.added), ['con imagen', 'ok con imagen', 'segundo', 'ok segundo']), show(texts(before.added)));
+  const imageEvent = before.added[0];
+
+  const lp1 = v7(liveMs + 60_000, 1);
+  const livePage1 = await writePage(liveId, lp1, pageMeta(liveId, baseOf(liveId, liveHead + l1)), liveMs);
+  check('P8 un aviso de una pagina de su sesion: true', live.noticeChange(livePage1) === true);
+  const switched = await live.poll();
+  check('P8 pasa a la pagina: reinicio y sin lo deshecho',
+    switched.reset === true && live.sourcePath === livePage1 && same(texts(switched.added), ['con imagen', 'ok con imagen']), show(texts(switched.added)));
+  const kept = switched.added[0];
+  check('P8 el mensaje que quedo conserva su id', kept?.eventId === imageEvent?.eventId);
+  const image = kept === undefined ? null : await live.readImage(kept.eventId, 0, 'content');
+  check('P8 su imagen se lee desde la pagina: esta en el archivo de antes', image?.mediaType === 'image/png' && image.data === PNG);
+
+  await appendFile(livePage1, turn(BASE + 30, 'tercero'));
+  const lp2 = v7(liveMs + 120_000, 2);
+  const livePage1Content = await readFile(livePage1, 'utf8');
+  const livePage2 = await writePage(liveId, lp2, pageMeta(liveId, baseOf(lp1, livePage1Content.slice(0, livePage1Content.indexOf('\n') + 1))), liveMs);
+  live.lookAgain();
+  const viaApp = await live.poll();
+  check('P8 lookAgain: pasa a la pagina nueva sin aviso del watcher',
+    viaApp.reset === true && live.sourcePath === livePage2 && same(texts(viaApp.added), ['con imagen', 'ok con imagen']), show(texts(viaApp.added)));
+
+  // Sin aviso ni lookAgain: la pagina nace en la carpeta de hoy, y se mira cada 5 s.
+  const now = Date.now();
+  const livePage3 = await writePage(liveId, v7(now, 3), pageMeta(liveId), now);
+  const quiet = await live.poll();
+  check('P8 sin aviso, antes de los 5 s: sigue en la que estaba', quiet.reset === false && live.sourcePath === livePage2);
+  clock += 5_000;
+  const checked = await live.poll();
+  check('P8 a los 5 s mira la carpeta de hoy y pasa a la pagina nueva',
+    checked.reset === true && live.sourcePath === livePage3 && checked.added.length === 0, `${live.sourcePath} ${checked.added.length}`);
+  await rm(livePage3);
+
+  // P9. El indice: la fila de la sesion pasa a la pagina nueva, sin duplicarse.
+  const { SessionIndex } = await import('../src/session-index.ts');
+  const { sessionIndexCachePath } = await import('../src/paths.ts');
+  const indexAdapter = { id: 'codex', history: createCodexHistory() };
+  const index = new SessionIndex({ all: () => [{ adapter: indexAdapter, location: null }], adapter: () => indexAdapter });
+  await index.scan();
+  const rowsOf = (id) => index.nativeSessions().filter((session) => session.summary.sessionId === id);
+  check('P9 el indice: una fila de la sesion, la de su pagina mas nueva', rowsOf(liveId).length === 1 && rowsOf(liveId)[0].ref === livePage2, show(rowsOf(liveId).map((s) => s.ref)));
+  const lp4 = v7(liveMs + 180_000, 4);
+  const livePage4 = await writePage(liveId, lp4, pageMeta(liveId, baseOf(liveId, liveHead + l1)) + turn(BASE + 40, 'cuarto'), liveMs);
+  await index.refreshPath('codex', livePage4);
+  check('P9 aparece otra pagina: sigue una fila, ahora la nueva', rowsOf(liveId).length === 1 && rowsOf(liveId)[0].ref === livePage4, show(rowsOf(liveId).map((s) => s.ref)));
+  await index.refreshPath('codex', path.join(paths.localDayFolder(sessionsRoot, liveMs), rolloutName(liveMs, liveId)));
+  check('P9 un aviso del archivo de la sesion no la vuelve a poner', rowsOf(liveId).length === 1 && rowsOf(liveId)[0].ref === livePage4, show(rowsOf(liveId).map((s) => s.ref)));
+  await rm(sessionIndexCachePath(), { force: true });
+
+  // P10. El texto entero de un mensaje, para el cuadro al volver atras (hito 64): de la conversacion entera, por su id.
+  const { readCodexPromptText } = await import('../src/agents/codex/rewind.ts');
+  const { result: whole } = await followAll(liveId);
+  const idOf = (wanted) => whole.added.find((event) => event.role === 'user' && texts([event])[0] === wanted)?.eventId ?? null;
+  const fourthId = idOf('cuarto');
+  const imageId = idOf('con imagen');
+  check('P10 (control del fixture) la pagina nueva trae el mensaje de antes y el suyo', fourthId !== null && imageId !== null, show(texts(whole.added)));
+  check('P10 el texto entero de un mensaje: el de la pagina y el que quedo del archivo de antes, sin la marca de su imagen',
+    (await readCodexPromptText(liveId, fourthId ?? '')) === 'cuarto' && (await readCodexPromptText(liveId, imageId ?? '')) === 'con imagen');
+  check('P10 un id que no es de una linea, o una linea que no es un mensaje: null',
+    (await readCodexPromptText(liveId, 'u1')) === null && (await readCodexPromptText(liveId, 'line-1')) === null &&
+      (await readCodexPromptText(cid(99), fourthId ?? '')) === null);
+
+  // P11. Volver atras se ofrece desde la 0.172, la version medida, y sin deshacer archivos.
+  const codexIndex = await import('../src/agents/codex/index.ts');
+  const versions = ['codex-cli 0.171.0', 'codex-cli 0.172.0', 'codex-cli 0.180.2', 'codex-cli 1.0.0', null, 'dev'];
+  check('P11 la version: desde la 0.172', same(versions.map(codexIndex.supportsCodexRewindVersion), [false, true, true, true, false, false]));
+  const caps172 = codexIndex.codexCapabilitiesForVersion('codex-cli 0.172.0');
+  const caps171 = codexIndex.codexCapabilitiesForVersion('codex-cli 0.171.0');
+  check('P11 con la 0.172: rewind, sin deshacer archivos y Editar por el menu; con la 0.171, como antes',
+    caps172.rewind === true && caps172.rewindKeepsFiles === true && caps172.editSentByRewind === true && caps172.nativeVoice !== undefined &&
+      same(caps171, { ...codexIndex.CODEX_CAPABILITIES, nativeVoice: caps172.nativeVoice }), show({ caps172, caps171 }));
+  const probe = codexIndex.createCodexAdapter();
+  check('P11 el adaptador trae el conductor del menu', probe.rewind !== undefined);
+  probe.dispose();
+
+  // P12. El respaldo (§13) copia la conversacion de despues de volver: la pagina mas nueva, entera, sin lo deshecho.
+  const { readWholeSession } = await import('../src/vault/read-session.ts');
+  const baseOnly = await readAll(createRolloutFiles(), path.join(paths.localDayFolder(sessionsRoot, liveMs), rolloutName(liveMs, liveId)));
+  check('P12 (control del fixture) el archivo de la sesion todavia tiene lo deshecho', baseOnly.includes('segundo'));
+  const backup = await readWholeSession(createCodexHistory(), { cwd: CWD, sessionId: liveId },
+    { textMaxChars: Infinity, toolInputMaxChars: Infinity, toolResultMaxChars: 64_000 });
+  const backupTexts = texts(backup?.events ?? []).filter((text) => text.length > 0);
+  check('P12 el respaldo lee lo de la pagina mas nueva: lo de antes del corte y lo suyo, sin lo deshecho',
+    backup?.state === 'live' && same(backupTexts, ['con imagen', 'ok con imagen', 'cuarto', 'ok cuarto']), show(backupTexts));
+  const backupImageEvent = backup?.events.find((event) => texts([event])[0] === 'con imagen');
+  const backupImage = backupImageEvent === undefined ? null : await backup.readImage(backupImageEvent.eventId, 0, 'content');
+  check('P12 y la imagen del mensaje que quedo en el archivo de antes', backupImage?.mediaType === 'image/png' && backupImage.data === PNG);
+}
+
 // C13. pickPendingTab, pura.
 {
   const key = (cwd, platform = 'win32') => shared.normalizeCwdKey(cwd, platform);

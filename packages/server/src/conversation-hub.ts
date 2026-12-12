@@ -801,10 +801,21 @@ export class ConversationHub extends EventEmitter {
     const descriptor = this.registry.get(terminalId);
     if (descriptor === null || descriptor.agent === null || this.registry.launchedAtOf(terminalId) === null) return queue;
     // Detener lo devuelve al cuadro solo con la CLI que devuelve el mensaje si el agente no empezo (§4.16).
-    const editable = this.agents.get(descriptor.agent)?.adapter.queuedSubmits?.returnReason === 'stopped-early';
+    const adapter = this.agents.get(descriptor.agent)?.adapter;
+    const editable = adapter?.queuedSubmits?.returnReason === 'stopped-early';
+    /*
+      Hito 64: la CLI que no lo devuelve, si se vuelve atras con su menu (Codex,
+      §10.26). Solo el mensaje que ya esta en el hilo: antes no esta en la
+      conversacion de la CLI, y no hay a que volver.
+    */
+    const capabilities = adapter?.capabilities;
+    const byRewind = capabilities?.rewind === true && capabilities.editSentByRewind === true;
     const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
     const queued = new Set(queue.map((prompt) => flat(prompt.text)));
-    const sent = this.sentPrompts.list(terminalId, editable).filter((prompt) => !queued.has(flat(prompt.text)));
+    const sent = this.sentPrompts
+      .list(terminalId, editable)
+      .filter((prompt) => !queued.has(flat(prompt.text)))
+      .map((prompt) => (byRewind && prompt.eventId !== undefined ? { ...prompt, editable: true } : prompt));
     return sent.length === 0 ? queue : [...sent, ...queue].slice(0, MAX_QUEUED_PROMPTS);
   }
 
@@ -1206,6 +1217,24 @@ export class ConversationHub extends EventEmitter {
     // Si el seguidor todavia no leyo el mensaje, se lee ya: queda pendiente y se aplica despues de leer.
     if (!this.applyWithdrawal(terminalId, entry, true)) this.schedulePoll(terminalId, entry);
     return true;
+  }
+
+  /**
+   * La CLI acaba de volver atras con su menu (hito 64): si guarda lo que sigue
+   * en otro archivo (Codex, §10.26), el seguidor lo busca y lo lee ya, sin
+   * esperar al watcher, y quien mira recibe el hilo de ahi. Resuelve cuando
+   * termino esa lectura. Si nadie mira la conversacion no hay nada que leer: el
+   * proximo seguidor empieza por el archivo nuevo.
+   */
+  async lookAgain(terminalId: TerminalId): Promise<void> {
+    const entry = this.entries.get(terminalId);
+    if (entry === undefined || entry.follower.lookAgain === undefined) return;
+    entry.follower.lookAgain();
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    await this.runPoll(terminalId, entry, { silent: false });
   }
 
   /**

@@ -506,6 +506,10 @@ export interface AgentControlsView {
   imagesAllowed: boolean;
   /** "Volver aqui" en los mensajes propios. */
   rewind: boolean;
+  /** Volver atras deja los archivos como estan: el dialogo ofrece solo la conversacion (hito 64). */
+  rewindKeepsFiles: boolean;
+  /** "Editar" en la burbuja "enviado" vuelve atras con el menu de la CLI (hito 64). */
+  editSentByRewind: boolean;
   /** Las tarjetas de pregunta aceptan clics. */
   questionsAnswerable: boolean;
   /** "Insertar como @ruta" en el arbol de archivos. */
@@ -548,6 +552,8 @@ export function controlsFor(capabilities: AgentCapabilities, review = false): Ag
     efforts: capabilities.efforts,
     imagesAllowed: capabilities.imagesByPath !== null,
     rewind: capabilities.rewind,
+    rewindKeepsFiles: capabilities.rewind && capabilities.rewindKeepsFiles === true,
+    editSentByRewind: capabilities.rewind && capabilities.editSentByRewind === true,
     questionsAnswerable: capabilities.questionCards,
     fileMentions: capabilities.fileMentions !== null,
     plansAvailable: capabilities.plans,

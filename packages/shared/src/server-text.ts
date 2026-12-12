@@ -60,6 +60,8 @@ export const SERVER_TEXTS = {
   diffReadFailed: [],
   dirReadFailed: [],
   dirSearchFailed: [],
+  editSentBusy: [],
+  editSentFailed: [],
   fileReadFailed: [],
   fileSaveBlocked: [],
   fileSaveFailed: [],

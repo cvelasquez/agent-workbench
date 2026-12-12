@@ -37,6 +37,7 @@ import { codexHome, isUuid } from './paths.js';
 import { codexScreenStatus, CodexScreenStatus } from './screen-status.js';
 import { createCodexScreenQuestions } from './question-screen.js';
 import { CODEX_DRAFT_STASH } from './draft-box.js';
+import { createCodexRewind } from './rewind.js';
 import { loadCodexModels, supportsCodexModelCommand, supportsCodexPermissionCommand } from './catalog.js';
 import { codexQueueLauncher, queueCodexText, supportsCodexQueue, type CodexQueueLauncher } from './queue.js';
 import { prewarmCodexDaemon, type CodexDaemonPrewarmer } from './daemon.js';
@@ -61,10 +62,27 @@ export function supportsCodexNativeVoiceVersion(version: string | null): boolean
   return major > 0 || (major === 0 && minor >= 166);
 }
 
+/** Version con forma `x.y.z` dentro del texto de `--version`, o null. */
+function codexVersionOf(version: string | null): { major: number; minor: number } | null {
+  const match = /(?:^|[^\d])v?(\d+)\.(\d+)\.(\d+)/i.exec(version?.trim() ?? '');
+  return match === null ? null : { major: Number(match[1]), minor: Number(match[2]) };
+}
+
+/**
+ * Hito 64 (§10.26): volver atras con `Esc Esc` y las paginas se midieron con la
+ * 0.172. Una anterior no se midio: sin el menu como se conoce, no se ofrece.
+ */
+export function supportsCodexRewindVersion(version: string | null): boolean {
+  const parsed = codexVersionOf(version);
+  return parsed !== null && (parsed.major > 0 || parsed.minor >= 172);
+}
+
 export function codexCapabilitiesForVersion(version: string | null): AgentCapabilities {
-  return supportsCodexNativeVoiceVersion(version)
-    ? { ...CODEX_CAPABILITIES, nativeVoice: CODEX_NATIVE_VOICE }
-    : CODEX_CAPABILITIES;
+  return {
+    ...CODEX_CAPABILITIES,
+    ...(supportsCodexNativeVoiceVersion(version) ? { nativeVoice: CODEX_NATIVE_VOICE } : {}),
+    ...(supportsCodexRewindVersion(version) ? { rewind: true, rewindKeepsFiles: true, editSentByRewind: true } : {}),
+  };
 }
 
 export interface CodexAdapterOptions {
@@ -100,7 +118,11 @@ export const CODEX_CAPABILITIES: AgentCapabilities = {
   imagesByPath: 'bare-path-paste',
   // La tecla `@` abre el buscador; el pegado de AWB es texto, sin control de menciones.
   fileMentions: null,
-  // `Esc Esc` abre Browsing y ofrece rewind. Sin id fiable del resultado, no ofrecerlo.
+  /*
+    Hito 64 (§10.26): `Esc Esc` abre la conversacion y `Enter` vuelve, desde la
+    0.172 (`supportsCodexRewindVersion`). Lo deshecho no se pierde: Codex lo deja
+    en el archivo de antes y sigue en una pagina, que la app lee.
+  */
   rewind: false,
   // La ventana exacta viene en el archivo, junto a los tokens.
   contextWindowSource: 'token-count',
@@ -334,6 +356,12 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
 
     history: createCodexHistory({ planLimits }),
     status,
+    /*
+      Hito 64 (§10.26): el menu de volver atras, y "Editar" en la burbuja
+      "enviado" por el mismo camino: Codex no devuelve el mensaje a su caja al
+      detenerlo. Solo con la capacidad `rewind`, que depende de la version.
+    */
+    rewind: createCodexRewind(),
     screenQuestions: createCodexScreenQuestions(),
     /*
       Hito 52 (§10.18): un mensaje programado se escribe cuando la pantalla

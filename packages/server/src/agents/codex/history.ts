@@ -9,6 +9,11 @@
  * Un archivo por sesion, con el id en el nombre: el `group` de cada item es la
  * propia sesion. La carpeta de dia no sirve para agrupar —no dice nada del
  * proyecto— y el `cwd` lo trae siempre la linea 0.
+ *
+ * Desde la 0.172 una sesion puede tener ademas paginas, una por cada vez que
+ * se volvio atras (§10.26). La sesion se lista una vez, por el archivo que se
+ * lee hoy: la pagina mas nueva, que se lee entera desde las anteriores
+ * (`paged-rollout.ts`). Los demas archivos de la sesion no son items.
  */
 
 import { stat } from 'node:fs/promises';
@@ -24,13 +29,14 @@ import type {
 } from '../adapter.js';
 import { compressedRolloutPathOf, isCompressedRollout, plainRolloutPathOf } from './compressed-rollout.js';
 import {
-  compressedRolloutFilesIn,
+  allRolloutFilesIn,
+  compareRolloutFiles,
+  currentRolloutOf,
   findReadableRollout,
-  rolloutFilesIn,
-  walkCompressedSessionFiles,
-  walkSessionFiles,
+  findSessionRollout,
+  walkAllSessionFiles,
 } from './find-rollout.js';
-import { codexArchivedRoot, codexSessionsRoot, parseCompressedRolloutFileName, parseRolloutFileName } from './paths.js';
+import { codexArchivedRoot, codexSessionsRoot, parseAnyRolloutFileName } from './paths.js';
 import type { PlanLimitsBook } from '../plan-limits.js';
 import { scanRollout } from './rollout-scan.js';
 import { CodexSessionFollower } from './session-follower.js';
@@ -45,10 +51,9 @@ async function pathExists(candidate: string): Promise<boolean> {
   }
 }
 
-/** Lo que dice el nombre de un rollout, comprimido o no. */
+/** Lo que dice el nombre de un archivo de una sesion: el suyo o una pagina, comprimido o no. */
 function rolloutNameOf(filePath: string) {
-  const name = path.basename(filePath);
-  return parseRolloutFileName(name) ?? parseCompressedRolloutFileName(name);
+  return parseAnyRolloutFileName(path.basename(filePath));
 }
 
 const accepts = (filePath: string): boolean => rolloutNameOf(filePath) !== null;
@@ -69,12 +74,19 @@ function toItem(ref: string, info: { mtimeMs: number; size: number }): HistoryIt
 }
 
 /**
- * El item de un rollout, o null si ya no esta. Un comprimido con su `.jsonl` al
- * lado no es un item: es la misma sesion, y la que se sigue escribiendo es la
- * otra. Sin esto la barra la mostraria dos veces.
+ * El item de un rollout, o null si ya no esta o si no es el que se lee de su
+ * sesion. Un comprimido con su `.jsonl` al lado no es un item: es la misma
+ * sesion, y la que se sigue escribiendo es la otra. Tampoco un archivo con una
+ * pagina mas nueva de la misma sesion (§10.26): la sesion sigue ahi. Sin esto
+ * la barra la mostraria dos veces.
+ *
+ * `pages` son las paginas conocidas de la sesion; se mira que sigan estando.
  */
-async function itemOf(ref: string): Promise<HistoryItem | null> {
+async function itemOf(ref: string, pages: Iterable<string>): Promise<HistoryItem | null> {
   if (isCompressedRollout(ref) && (await pathExists(plainRolloutPathOf(ref)))) return null;
+  for (const page of pages) {
+    if (page !== ref && compareRolloutFiles(page, ref) > 0 && (await pathExists(page))) return null;
+  }
   try {
     return toItem(ref, await stat(ref));
   } catch {
@@ -82,10 +94,44 @@ async function itemOf(ref: string): Promise<HistoryItem | null> {
   }
 }
 
-/** Los comprimidos de la lista sin los que tienen su `.jsonl` en `plain`. */
-function withoutPlainTwin(compressed: readonly string[], plain: readonly string[]): string[] {
-  const plainSet = new Set(plain);
-  return compressed.filter((ref) => !plainSet.has(plainRolloutPathOf(ref)));
+/** Los archivos de cada sesion, por su id. */
+function bySession(files: readonly string[]): Map<string, string[]> {
+  const sessions = new Map<string, string[]>();
+  for (const file of files) {
+    const name = rolloutNameOf(file);
+    if (name === null) continue;
+    const known = sessions.get(name.sessionId);
+    if (known === undefined) sessions.set(name.sessionId, [file]);
+    else known.push(file);
+  }
+  return sessions;
+}
+
+/**
+ * Las paginas que se conocen de cada sesion: las del ultimo listado y las que
+ * fue avisando el watcher. Con esto `itemOf` sabe si una pagina tapa al archivo
+ * que se le pregunta sin recorrer las carpetas de dia en cada aviso.
+ */
+class KnownPages {
+  private readonly bySessionId = new Map<string, Set<string>>();
+
+  /** Lo del ultimo listado, que recorrio todo: reemplaza lo que se sabia. */
+  replace(files: readonly string[]): void {
+    this.bySessionId.clear();
+    for (const file of files) this.note(file);
+  }
+
+  note(filePath: string): void {
+    const name = rolloutNameOf(filePath);
+    if (name === null || name.pageId === null) return;
+    const known = this.bySessionId.get(name.sessionId);
+    if (known === undefined) this.bySessionId.set(name.sessionId, new Set([filePath]));
+    else known.add(filePath);
+  }
+
+  of(sessionId: string): readonly string[] {
+    return [...(this.bySessionId.get(sessionId) ?? [])];
+  }
 }
 
 export interface CodexHistoryOptions {
@@ -100,6 +146,11 @@ export interface CodexHistoryOptions {
 export function createCodexHistory(options: CodexHistoryOptions = {}): HistorySource {
   const book = options.planLimits;
   const onPlanLimits = book === undefined ? undefined : (windows: PlanLimitWindow[]) => book.observe(windows);
+  const knownPages = new KnownPages();
+  const pagesOf = (ref: string): readonly string[] => {
+    const name = rolloutNameOf(ref);
+    return name === null ? [] : knownPages.of(name.sessionId);
+  };
   return {
     /*
       Las dos raices siempre, existan o no. `sessions/` no existe hasta el
@@ -127,38 +178,56 @@ export function createCodexHistory(options: CodexHistoryOptions = {}): HistorySo
       const hasArchived = await pathExists(archivedRoot);
       if (!hasSessions && !hasArchived) return null;
 
-      const plain = [
-        ...(hasSessions ? await walkSessionFiles(sessionsRoot) : []),
-        ...(hasArchived ? await rolloutFilesIn(archivedRoot) : []),
+      const files = [
+        ...(hasSessions ? await walkAllSessionFiles(sessionsRoot) : []),
+        ...(hasArchived ? await allRolloutFilesIn(archivedRoot) : []),
       ];
-      const compressed = [
-        ...(hasSessions ? await walkCompressedSessionFiles(sessionsRoot) : []),
-        ...(hasArchived ? await compressedRolloutFilesIn(archivedRoot) : []),
-      ];
-      const refs = [...plain, ...withoutPlainTwin(compressed, plain)];
+      knownPages.replace(files);
       const items: HistoryItem[] = [];
-      for (const ref of refs) {
+      // Uno por sesion: el que se lee hoy (`compareRolloutFiles`).
+      for (const sessionFiles of bySession(files).values()) {
+        const ref = currentRolloutOf(sessionFiles);
+        if (ref === null) continue;
         // Borrado entre el listado y el stat, o ilegible: se salta.
-        const item = await itemOf(ref);
-        if (item !== null) items.push(item);
+        try {
+          const item = toItem(ref, await stat(ref));
+          if (item !== null) items.push(item);
+        } catch {
+          // Se salta.
+        }
       }
       return items;
     },
 
     /*
-      Las dos formas de la sesion, siempre juntas: cuando `codex resume`
-      reemplaza el comprimido por el `.jsonl`, o la app de escritorio comprime
-      uno, cual de las dos se lista depende de la otra (`itemOf`).
+      Las formas de la sesion, siempre juntas: cuando `codex resume` reemplaza
+      el comprimido por el `.jsonl`, o la app de escritorio comprime uno, cual
+      se lista depende de la otra (`itemOf`). Y con paginas (§10.26), todas las
+      que se conocen y el archivo de la sesion: cuando aparece una pagina, el
+      que se listaba deja de ser el que se lee.
     */
     async changedRefs(filePath: string): Promise<readonly string[] | null> {
       if (!accepts(filePath)) return null;
       const roots = [codexSessionsRoot(), codexArchivedRoot()];
       if (!roots.some((root) => root !== null && isInside(root, filePath))) return null;
-      const plain = isCompressedRollout(filePath) ? plainRolloutPathOf(filePath) : filePath;
-      return [plain, compressedRolloutPathOf(plain)];
+      knownPages.note(filePath);
+      const forms = (file: string): string[] => {
+        const plain = isCompressedRollout(file) ? plainRolloutPathOf(file) : file;
+        return [plain, compressedRolloutPathOf(plain)];
+      };
+      const refs = forms(filePath);
+      const name = rolloutNameOf(filePath);
+      const pages = pagesOf(filePath);
+      if (name !== null && pages.length > 0) {
+        // El archivo de la sesion, en la carpeta de su dia: el que hay que dejar de listar.
+        const sessionFile = name.pageId === null ? filePath : await findSessionRollout(name.sessionId);
+        if (sessionFile !== null) refs.push(...forms(sessionFile));
+        for (const page of pages) refs.push(...forms(page));
+      }
+      return [...new Set(refs)];
     },
 
-    item: (ref) => itemOf(ref),
+    item: (ref) => itemOf(ref, pagesOf(ref)),
 
     scan: (item): Promise<ScannedSession | null> => scanRollout(item),
 

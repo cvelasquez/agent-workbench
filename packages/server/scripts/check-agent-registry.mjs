@@ -151,6 +151,19 @@ check('parseAgentCapabilities de algo que no es objeto no declara nada',
     permissionCycle: { modes: ['auto'], launchMode: 'auto', keyLabel: '' },
   });
   check('un booleano que no es true cae a false', wrong.resume === false && wrong.rewind === false && wrong.plans === true);
+  // Hito 64: las dos de volver atras con Codex. Ausentes o no true, no estan, y un servidor anterior no las manda.
+  const keeps = parseAgentCapabilities({ rewind: true, rewindKeepsFiles: true, editSentByRewind: true });
+  const loose = parseAgentCapabilities({ rewind: true, rewindKeepsFiles: 'true', editSentByRewind: 1 });
+  check('hito 64: rewindKeepsFiles y editSentByRewind solo con true',
+    keeps.rewindKeepsFiles === true && keeps.editSentByRewind === true &&
+      loose.rewindKeepsFiles === undefined && loose.editSentByRewind === undefined && !('rewindKeepsFiles' in parseAgentCapabilities({})),
+    JSON.stringify({ keeps, loose }));
+  const editSent = parseClientMessage(JSON.stringify({ type: 'agent.editSent', terminalId: 't1', eventId: 'line-7', requestId: 'r1' }));
+  check('hito 64: agent.editSent se lee, y sin el mensaje o el pedido no',
+    sameShape(editSent, { type: 'agent.editSent', terminalId: 't1', eventId: 'line-7', requestId: 'r1' }) &&
+      parseClientMessage(JSON.stringify({ type: 'agent.editSent', terminalId: 't1', requestId: 'r1' })) === null &&
+      parseClientMessage(JSON.stringify({ type: 'agent.editSent', terminalId: 't1', eventId: 'line-7' })) === null,
+    JSON.stringify(editSent));
   check('un literal desconocido cae a null', wrong.imagesByPath === null && wrong.fileMentions === 'at' && wrong.contextWindowSource === null);
   check('una opcion de modelo mal formada invalida la lista', wrong.models === null, JSON.stringify(wrong.models));
   check('una lista de esfuerzos vacia es null', wrong.efforts === null);
@@ -1603,6 +1616,14 @@ await adapter.locate();
   const withoutCodexQueue = ui.controlsFor({ ...claude.capabilities, codexNativeQueue: false });
   const changedByCodexQueue = Object.keys(withCodexQueue).filter((key) =>
     JSON.stringify(withCodexQueue[key]) !== JSON.stringify(withoutCodexQueue[key]));
+  // Hito 64: lo de volver atras con Codex cambia solo sus dos controles, y nada sin rewind.
+  const keepsBoth = ui.controlsFor({ ...claude.capabilities, rewindKeepsFiles: true, editSentByRewind: true });
+  const changedByKeeps = Object.keys(keepsBoth).filter((key) => JSON.stringify(keepsBoth[key]) !== JSON.stringify(controls[key]));
+  const noRewind = ui.controlsFor({ ...claude.capabilities, rewind: false, rewindKeepsFiles: true, editSentByRewind: true });
+  check('hito 64: rewindKeepsFiles y editSentByRewind encienden solo sus controles, y sin rewind ninguno',
+    keepsBoth.rewindKeepsFiles && keepsBoth.editSentByRewind && !controls.rewindKeepsFiles && !controls.editSentByRewind &&
+      sameShape(changedByKeeps, ['rewindKeepsFiles', 'editSentByRewind']) && !noRewind.rewindKeepsFiles && !noRewind.editSentByRewind,
+    changedByKeeps.join(','));
   check('Codex: codexNativeQueue habilita solo su control',
     withCodexQueue.codexNativeQueue && !withoutCodexQueue.codexNativeQueue &&
     sameShape(changedByCodexQueue, ['codexNativeQueue']), changedByCodexQueue.join(','));

@@ -1724,6 +1724,7 @@ export function App(): JSX.Element {
           forceSendAvailable={activeControls.forceSend && activeTerminal?.alive === true}
           // Sacar la cola para editarla tambien le escribe a la CLI (§6.35.1).
           queueEditAvailable={activeControls.editQueue && activeTerminal?.alive === true}
+          editSentByRewind={activeControls.editSentByRewind}
           questionsAnswerable={activeControls.questionsAnswerable}
           contextWindowSource={activeControls.contextWindowSource}
           instructionsFile={instructionsFileFor(activeAgent)}
@@ -2204,6 +2205,7 @@ export function App(): JSX.Element {
         <RewindDialog
           preview={rewindPreview(conversation.events.find((event) => event.eventId === rewindState.eventId))}
           files={changedFilesAfter(conversation.events, rewindState.eventId, activeTerminal?.cwd ?? '')}
+          keepsFiles={activeControls.rewindKeepsFiles}
           running={rewindState.phase === 'running'}
           error={rewindState.error}
           onConfirm={rewindFlow.confirm}
