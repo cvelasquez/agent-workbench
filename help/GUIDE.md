@@ -242,7 +242,9 @@ Alt+P shows or hides it. Its tabs:
 - **Files**: the project's file tree, with search by name and a preview with
   syntax highlighting. Open several files at once, each in its own tab;
   Markdown opens formatted. One click puts a file's path in your message.
-  Images show right there, and so do PDFs in a desktop browser. If a file you're
+  Images show right there, and so do PDFs in a desktop browser. In a PDF,
+  Ctrl+click (⌘+click on a Mac) opens a link in another browser tab, as the line
+  below it says; its × hides that line on that device. If a file you're
   reading changes on disk, the viewer tells you and shows the new version when
   you ask. You can [edit a text file](#editing-a-file) and save it.
 - **Plans**: the plans and `.md` documents the conversation wrote, rendered. One

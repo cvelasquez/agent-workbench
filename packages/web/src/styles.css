@@ -4463,6 +4463,13 @@ kbd {
   padding: 4px 10px 6px;
 }
 
+/* La linea de Ctrl+clic bajo el PDF, con su × a la derecha (13-12-2026). */
+.doc-media-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .doc-media-pdf {
   flex: 1 1 auto;
   width: 100%;

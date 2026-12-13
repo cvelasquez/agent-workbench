@@ -31,6 +31,10 @@ import { formatBytes } from './i18n/format.js';
 import { t } from './i18n/index.js';
 import { ImageViewer } from './ImageViewer.js';
 import type { DocMedia } from './useDocuments.js';
+import { readStored, writeStored } from './window-prefs.js';
+
+/** Ya se cerro la linea de Ctrl+clic bajo el PDF (13-12-2026): no vuelve en este equipo. */
+const PDF_LINK_HINT_KEY = 'agent-workbench.pdf-link-hint-dismissed';
 
 /** El codigo con sus numeros de linea, resaltado si hay gramatica. */
 export function CodePreview({ text, language }: { text: string; language: string | null }): JSX.Element {
@@ -180,6 +184,7 @@ export function MediaPreview({ media, entry, version, sizeBytes, name, onRequest
   const [retried, setRetried] = useState(false);
   const [dims, setDims] = useState<{ width: number; height: number } | null>(null);
   const [viewing, setViewing] = useState(false);
+  const [linkHintVisible, setLinkHintVisible] = useState(() => readStored(PDF_LINK_HINT_KEY, true, (raw) => raw !== 'true'));
   const requestRef = useRef(onRequest);
   requestRef.current = onRequest;
   const shown = usable(entry, since) ? entry : undefined;
@@ -226,7 +231,22 @@ export function MediaPreview({ media, entry, version, sizeBytes, name, onRequest
     return (
       <div className="doc-media doc-media-pdf-wrap">
         <iframe ref={frameRef} className="doc-media-pdf" src={url} title={name} />
-        <p className="doc-media-info">{t('docs.media.pdfLinkHint', { key: newTabClickKey(navigator.platform) })}</p>
+        {linkHintVisible && (
+          <div className="doc-media-info doc-media-hint">
+            <span>{t('docs.media.pdfLinkHint', { key: newTabClickKey(navigator.platform) })}</span>
+            <button
+              className="banner-close"
+              onClick={() => {
+                setLinkHintVisible(false);
+                writeStored(PDF_LINK_HINT_KEY, 'true');
+              }}
+              title={t('common.gotIt')}
+              aria-label={t('common.gotIt')}
+            >
+              ×
+            </button>
+          </div>
+        )}
       </div>
     );
   }

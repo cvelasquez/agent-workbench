@@ -438,7 +438,14 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
     search.newTabClickKey('Win32') === 'Ctrl' && search.newTabClickKey('Linux x86_64') === 'Ctrl' &&
       search.newTabClickKey('') === 'Ctrl' && search.newTabClickKey('MacIntel') === '\u2318' &&
       search.newTabClickKey('iPhone') === '\u2318' && search.newTabClickKey('iPad') === '\u2318' &&
-      /className="doc-media-pdf"[^\n]*\/>\s*<p className="doc-media-info">\{t\('docs\.media\.pdfLinkHint', \{ key: newTabClickKey\(navigator\.platform\) \}\)\}<\/p>/.test(preview));
+      /className="doc-media-pdf"[^\n]*\/>[\s\S]{0,200}<span>\{t\('docs\.media\.pdfLinkHint', \{ key: newTabClickKey\(navigator\.platform\) \}\)\}<\/span>/.test(preview));
+  // 13-12-2026, pedido del usuario: esa linea no se podia cerrar. Su × la
+  // esconde y no vuelve en este equipo, como el aviso de la variable quitada.
+  check('8.24 la linea bajo el PDF se cierra con su ×, y no vuelve en este equipo',
+    /useState\(\(\) => readStored\(PDF_LINK_HINT_KEY, true, \(raw\) => raw !== 'true'\)\)/.test(preview) &&
+      /\{linkHintVisible && \(\s*<div className="doc-media-info doc-media-hint">/.test(preview) &&
+      /setLinkHintVisible\(false\);\s*writeStored\(PDF_LINK_HINT_KEY, 'true'\);/.test(preview) &&
+      /title=\{t\('common\.gotIt'\)\}\s*aria-label=\{t\('common\.gotIt'\)\}\s*>\s*×\s*<\/button>/.test(preview));
 }
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
