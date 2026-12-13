@@ -16,7 +16,8 @@
  *  - **Solo lectura** (E6): una pestana de agente en la carpeta de ayuda arranca
  *    como una revision, y la ayuda no se abre con OpenCode si hay otra CLI. Las
  *    banderas de cada CLI en solo lectura las prueba `check-agent-registry`.
- *  - **La ventana**: el nombre en su idioma (E8) y cuando se ofrece.
+ *  - **La ventana**: el nombre en su idioma (E8), cuando se ofrece, y el verde
+ *    de los botones con el robot de la app, para encontrarla de un vistazo.
  *  - **La guia**: dice la version del paquete (E4), sus enlaces llevan a una
  *    seccion que existe, y no tiene rutas de nadie (es publica).
  *  - **Ajustes**: descartar la oferta se guarda una vez y lo ven todas las
@@ -68,7 +69,8 @@ const { remoteRefusal } = await import('../src/remote-access.ts');
 const { SettingsStore, parseAppSettings, defaultAppSettings } = await import('../src/settings-store.ts');
 const { AppSettingsService } = await import('../src/app-settings-service.ts');
 const { setLocale } = await import('../../web/src/i18n/index.ts');
-const { folderLabel, helpOfferVisible, helpProjectName, isHelpProject } = await import('../../web/src/help-ui.ts');
+const { folderLabel, helpOfferVisible, helpProjectName, isHelpProject, rememberHelpProject } = await import('../../web/src/help-ui.ts');
+const { projectColor } = await import('../../web/src/project-color.ts');
 
 let failures = 0;
 const check = (label, ok, extra = '') => {
@@ -375,6 +377,23 @@ try {
     !helpOfferVisible({ ...base, projects: [{ key: help.key }] }) &&
       !helpOfferVisible({ ...base, terminals: [{ kind: 'agent', cwd: helpDir }] }));
   check('6.7 una consola en la carpeta no es el proyecto', helpOfferVisible({ ...base, terminals: [{ kind: 'shell', cwd: helpDir }] }));
+
+  // El color y el robot (13-12-2026, pedido del usuario): la ayuda lleva el
+  // verde de los botones, en la barra y en sus pestanas, y su fila el robot de
+  // la app. El color sale de lo que dejo el `hello`, como el nombre.
+  const otherDir = path.join(path.dirname(helpDir), 'otra');
+  rememberHelpProject(null, platform);
+  const helpBefore = projectColor(helpDir);
+  const otherBefore = projectColor(otherDir);
+  rememberHelpProject(help, platform);
+  const helpAfter = projectColor(helpDir);
+  check('6.8 la ayuda lleva el verde de los botones; las demas carpetas, su tono de siempre',
+    helpAfter === 'var(--accent)' && projectColor(otherDir) === otherBefore &&
+      projectColor(path.join(helpDir, 'docs')).startsWith('hsl('), json([helpAfter, otherBefore]));
+  check('6.9 con un servidor sin ayuda, la carpeta tiene su tono de siempre', helpBefore.startsWith('hsl('), helpBefore);
+  const sidebar = await read(path.join(repoRoot, 'packages', 'web', 'src', 'Sidebar.tsx'));
+  check('6.10 la fila de la ayuda lleva el robot en lugar del cuadrito de color, y ya no el "?"',
+    /isHelpProject\(project\)\s*\?\s*\(\s*<HelpRobotIcon\b/.test(sidebar) && !sidebar.includes('project-help-mark'));
 
   // ---------------------------------------------------------------------------
   // 7. La guia.

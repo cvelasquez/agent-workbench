@@ -1279,7 +1279,9 @@ language. It answers in your language, and names buttons as you see them.
   and opens a conversation in it. The × next to it hides the offer, in every
   window and on the phone too.
 - Afterwards, **Agent Workbench help** is a project like any other, marked with
-  a ?, and ⚙ Settings › More › **Open help** opens a new conversation in it.
+  the app's robot in the green of its buttons (its tabs are underlined in that
+  green too), and ⚙ Settings › More › **Open help** opens a new conversation in
+  it.
 
 Each question uses your CLI and its quota, like any conversation. With Claude
 Code set to Haiku, the help answers with Sonnet: Claude Code uses Sonnet in

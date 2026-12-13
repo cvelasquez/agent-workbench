@@ -35,9 +35,14 @@ export function folderLabel(cwd: string, help: HelpProjectInfo | null = known.he
   return isHelpFolder(cwd, help, platform) ? helpProjectName() : lastSegment(cwd);
 }
 
-/** true si es el proyecto de la carpeta de ayuda: se nombra en el idioma de la ventana y lleva un "?". */
+/** true si es el proyecto de la carpeta de ayuda: se nombra en el idioma de la ventana y lleva el robot de la app. */
 export function isHelpProject(project: Pick<ProjectSummary, 'key'>, help: HelpProjectInfo | null = known.help): boolean {
   return help !== null && project.key === help.key;
+}
+
+/** true si `cwd` es la carpeta de ayuda segun el `hello`: `projectColor` le da el verde de la app. */
+export function isKnownHelpFolder(cwd: string): boolean {
+  return isHelpFolder(cwd, known.help, known.platform);
 }
 
 export interface HelpOfferInput {

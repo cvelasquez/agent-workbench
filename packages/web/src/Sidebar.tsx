@@ -73,6 +73,7 @@ import {
 } from './global-search-ui.js';
 import { projectColor } from './project-color.js';
 import { helpProjectName, isHelpProject } from './help-ui.js';
+import { HelpRobotIcon } from './HelpRobotIcon.js';
 import type { GlobalSearchApi } from './useGlobalSearch.js';
 import type { VaultExported } from './useVault.js';
 import {
@@ -1001,17 +1002,17 @@ export function Sidebar({
                     El mismo color que el subrayado de las pestanas de este
                     proyecto (`project-color.ts`). Que signifique lo mismo en
                     los dos lados es todo el punto: uno mira la pestana, ve el
-                    tono, y lo encuentra aca.
+                    tono, y lo encuentra aca. La ayuda lleva en su lugar el
+                    robot de la app, sobre ese mismo verde (§6.41).
                   */}
-                  <span
-                    className="project-swatch"
-                    style={{ background: projectColor(project.cwd) }}
-                    aria-hidden="true"
-                  />
-                  {isHelpProject(project) && (
-                    <span className="project-help-mark" aria-hidden="true">
-                      ?
-                    </span>
+                  {isHelpProject(project) ? (
+                    <HelpRobotIcon />
+                  ) : (
+                    <span
+                      className="project-swatch"
+                      style={{ background: projectColor(project.cwd) }}
+                      aria-hidden="true"
+                    />
                   )}
                   <span className="project-name">{projectName(project)}</span>
                   <span className="project-count">{project.sessions.length}</span>

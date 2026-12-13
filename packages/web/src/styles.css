@@ -6352,20 +6352,23 @@ kbd {
   font-size: 14px;
   line-height: 1;
 }
-/* El "?" del proyecto de ayuda, antes de su nombre. */
-.project-help-mark {
+/*
+  El robot de la app en la fila de la ayuda, en lugar del cuadrito de color
+  (13-12-2026). El fondo es el verde de los botones, el mismo de sus pestañas;
+  la cabeza va del color con que la app escribe sobre ese verde (el de
+  "Enviar"), y los ojos dejan ver el fondo: así se lee en los dos temas.
+*/
+.help-robot {
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--text-dim);
+  width: 15px;
+  height: 15px;
+}
+.help-robot-back,
+.help-robot-face {
+  fill: var(--accent);
+}
+.help-robot-head {
+  fill: var(--surface);
 }
 .sidebar-selection {
   display: flex;

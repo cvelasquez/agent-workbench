@@ -20,7 +20,13 @@
  *  - **La saturacion y la luminosidad son fijas por tema**, no parte del hash.
  *    Si variaran, algunos tonos saldrian ilegibles sobre el fondo claro y otros
  *    sobre el oscuro, y eso no se puede arreglar sin una tabla a mano.
+ *
+ * Una excepcion: la carpeta de ayuda (§6.41) lleva el verde de los botones de
+ * la app, que cambia con el tema. Pedido del usuario (13-12-2026): con el robot
+ * en su fila, se la encuentra de un vistazo, y sus pestanas llevan ese verde.
  */
+
+import { isKnownHelpFolder } from './help-ui.js';
 
 /** Cuantos tonos distintos hay. Ver arriba: separados, no infinitos. */
 const HUES = 12;
@@ -48,6 +54,7 @@ function hash(value: string): number {
  * `D:\Proyecto` y `d:/proyecto` sean el mismo proyecto, que es lo que son.
  */
 export function projectColor(cwd: string): string {
+  if (isKnownHelpFolder(cwd)) return 'var(--accent)';
   const key = cwd.toLowerCase().replace(/[\\/]+/g, '/').replace(/\/+$/, '');
   const hue = (hash(key) % HUES) * (360 / HUES);
   // `light-dark()` no llega a todos los navegadores todavia, asi que la
