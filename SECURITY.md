@@ -45,6 +45,11 @@ Only the latest published version is supported.
   it launches.
 - The browser never names an absolute path: every path is resolved inside the
   folder of a tab the server itself opened.
+- Images and PDFs from the Files tab travel through a route that takes a pass,
+  never a file name. The server hands it out after the same checks as reading
+  the file, and it expires in ten minutes and works only for the computer or
+  paired device that asked for it. Files are recognized by their bytes, and SVG
+  and HTML are never served.
 - Nothing is written in any CLI's folder, and the Files tab doesn't show those
   folders even when they fall inside a project. Inside a project, the only
   writes are the shared-memory files, after a preview and your confirmation,

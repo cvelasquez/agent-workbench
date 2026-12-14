@@ -74,6 +74,16 @@ remote-execution vector.
   a credentials file with one message.
 - The guard runs **before reading**, not only before writing: a versioned file
   that is a link to somewhere outside the project isn't opened.
+- **Images and PDFs in the Files tab are served with a pass**
+  (`media-passes.ts`), not over the WebSocket: a large PDF would hold up the
+  terminals. The page asks for one with the relative path; the server runs the
+  same checks as reading the file (inside the tab's folder, outside every CLI's
+  folder, not through a link), recognizes it by its bytes (never SVG or HTML,
+  which could run code with the page's credential) and answers with
+  `/api/files/media/<pass>`. A pass is 128 random bits, expires in ten minutes
+  and works only for the credential that asked for it; revoking a device drops
+  its passes. The route never receives a file name, and when it serves, it
+  resolves the path and checks the signature again.
 
 **Remote access doesn't loosen any of this** (`remote-access.ts`,
 `remote-access-service.ts`, `security.ts`). Another computer on the network uses
@@ -475,8 +485,14 @@ merged or kept as two without losing a line, also over random sequences), each
 PC's list of separate branches (a tampered one, a folder that isn't a worktree,
 two PCs end to end), the effort a CLI is launched with (no level that isn't its
 own reaches the command line), which tab or console you go back to when you
-close one, and the nine locale files. The Android app has its own tests, on the
-JVM (section 7).
+close one, the images and PDFs of the Files tab (recognized by their bytes,
+their pass and its route) and whether a document changed on disk, going back
+with Codex (the new file it continues the conversation in, against measured
+screens), a note sent to a new conversation of a CLI that doesn't say when it's
+ready, the help project (rewritten only when it changes, without following a
+link or deleting what the app didn't write, and read-only with every CLI), and
+the nine locale files. The Android app has its own tests, on the JVM
+(section 7).
 
 Two rules for writing one:
 

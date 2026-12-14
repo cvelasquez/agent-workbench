@@ -105,6 +105,9 @@ pnpm build       # the interface must build for production
 
 If you touch any of those three areas, add the case to the corresponding check.
 
+A change you can see in the app also goes into `help/GUIDE.md`: the guide ships
+with the package, and the help project's agent answers from it.
+
 ---
 
 ## Testing by hand
@@ -205,8 +208,11 @@ there, on `develop`:
 npm version patch --no-git-tag-version   # or minor / major, at the root
 # add the version to CHANGELOG.md, commit, push develop, wait for the CI, and then:
 git fetch . develop:main   # main moves up to develop, only if it's a fast-forward
-git tag v<version> main && git push origin main v<version>
+git tag -a v<version> -m <version> main && git push origin main v<version>
 ```
+
+The first lines of `help/GUIDE.md` name the version too: `pnpm check` fails
+until they say the one in `package.json`.
 
 A fix that can't wait for what's on `develop` starts from the published tag
 (`git switch -c fix/<topic> v<version>`) and goes out as the next patch, with

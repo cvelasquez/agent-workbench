@@ -3,6 +3,73 @@
 All notable changes to Agent Workbench. Versions follow
 [semantic versioning](https://semver.org).
 
+## 1.3.0 - 2026-12-14
+
+### Added
+
+- **Help inside the app.** At the bottom of the projects sidebar, **Create help
+  project** opens a conversation with your CLI in a folder that holds this
+  version's documentation: a new guide that explains every part of the app and
+  what to do when something fails, the README, this changelog and the
+  interface's texts. The agent answers in your language, naming buttons as you
+  see them, and it starts read-only. Each question uses your CLI and its quota.
+  Later, ⚙ Settings › More › **Open help** opens another conversation. The
+  folder is written only when you create it, inside the app's own
+  configuration folder.
+- **Images and PDFs show in Files.** A PNG, JPEG, GIF or WebP opens right there,
+  and a PDF too in a desktop browser, with its pages, zoom and search. In a PDF,
+  Ctrl+click (⌘+click on a Mac) opens a link in another browser tab and keeps
+  the PDF open. Files are recognized by their contents, not by their name, and
+  SVG and HTML still don't show.
+- **The viewer tells you when a document changes on disk.** If a file in Files
+  or a plan in Plans changes while you read it, for example because the agent
+  rewrote it, the viewer says so and offers **Show the new version** or **Keep
+  this one**. Saving the same content again doesn't count as a change.
+- **Go back to before a message with Codex.** With Codex 0.172 or newer, **↩** on
+  a message goes back to before it and brings it back to the message box, and
+  **Edit** on the "sent" bubble stops the agent and does the same. Codex undoes
+  only the conversation: the dialog lists the files that stay as they are. The
+  conversation, the context meter and the backup now follow a Codex
+  conversation after going back, also when you do it by hand in the CLI.
+- **Send a note to a new conversation with Codex and Antigravity CLI**, not only
+  with Claude Code. The app writes the note once the CLI's box is ready; if the
+  CLI asks something when it starts, you answer it in its tab and the note goes
+  out after. If the CLI isn't ready within a minute, nothing is typed: the note
+  stays in that tab's message box, with its images, and the app tells you.
+
+### Changed
+
+- **Settings are grouped in sections that fold**, one open at a time, and each
+  header shows what's chosen in it, so everything fits on a laptop screen even
+  with several CLIs.
+- **Searching the conversation looks at what was said**: the messages, the
+  questions with their options and the notices, not the commands and the
+  tools' output. Copying a card still includes its tools.
+- **Queued and sent messages show their images**, instead of "+1 image".
+- **A merged branch says so in green** in Changes: **✓ Merged into main** and,
+  when nothing is left uncommitted, that removing it loses no commits. The
+  merge window marks what was merged the same way, above anything that stops
+  the removal, so a blocked removal no longer reads as a failed merge.
+- **A branch an agent already pushed to the remote says so.** Its row adds
+  "already in origin/main", and the merge window says merging only brings your
+  local main up to date. The app reads what this PC last pushed or fetched,
+  without connecting anywhere.
+- A plan open in Plans has the button that puts its path in your message, as a
+  file in Files does.
+
+### Fixed
+
+- On Windows, with the app started outside Windows Terminal, Claude Code drew
+  its input box differently, and dictation, editing the queue, the CLI's
+  suggestions, question cards and **↩** couldn't find it. Every terminal the
+  app opens now says which kind of terminal it is.
+- Merging or removing a separate branch no longer asks to combine a note change
+  that the main folder already had, inside a bigger change of its own.
+- When the main folder already has everything in a branch's notes, the request
+  for the branch's agent tells it to copy the main folder's version, so
+  removing the branch goes through instead of asking about the same notes
+  again.
+
 ## 1.2.2 - 2026-12-05
 
 ### Changed

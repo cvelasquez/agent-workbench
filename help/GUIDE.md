@@ -1,6 +1,6 @@
 # Agent Workbench guide
 
-This guide describes Agent Workbench 1.2.2.
+This guide describes Agent Workbench 1.3.0.
 
 Agent Workbench is a visual workbench for the coding-agent CLIs you already
 use: Claude Code, Codex, OpenCode, Antigravity CLI and Pi. It runs on your
@@ -323,10 +323,15 @@ shortcuts.
 ### Sending, the queue and editing it
 
 Send from the message box. A message you send while the agent works waits at
-the end of the conversation, marked as queued. Depending on the CLI:
+the end of the conversation, marked as queued, with its images. Depending on
+the CLI:
 
 - **Force send now** makes the agent read it right away.
 - **Edit** (or ↑ in the empty message box) brings it back to the box to fix it.
+
+A message you send while the agent is free shows as **sent** until the agent
+starts answering. With Claude Code, and with Codex 0.172 or newer, its **Edit**
+stops the agent and brings the message back to the box.
 
 ### Stopping and going back
 
@@ -385,7 +390,8 @@ project, can also continue with the same CLI, in a new session.
 - **In conversations** searches the text of everything the backup copied, from
   every CLI, ignoring case and accents (press Enter). It shows up with more
   than one CLI, once the backup has copied something.
-- **The magnifier** in the conversation bar searches the open conversation.
+- **The magnifier** in the conversation bar searches the open conversation:
+  what was said, not the commands and the tools' output.
 - **Files** searches the project's files by name.
 
 ### Notifications
