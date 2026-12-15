@@ -516,7 +516,11 @@ computer) show their state and **Open**.
   the branch with `git merge --ff-only`, without creating commits. It shows the
   plan first, and says what blocks it: the base moved ahead (catch up first),
   uncommitted changes in the base's folder that the branch touches (commit or
-  undo them there first), or nothing to merge.
+  undo them there first), or nothing to merge. The notes the branch changed
+  come back with it; one that can't be combined on its own stays in the branch
+  until you remove it. **The files of these tabs change** lists the tabs and
+  consoles open in the base's folder: merging changes their files under them,
+  so it's best done while the agents there aren't working.
 
 ### Removing a branch
 
@@ -529,7 +533,11 @@ button, and closes by itself when everything went as planned.
   on purpose, with **Remove and lose these files**.
 - **Notes come back.** The ignored notes the branch changed go back to the main
   folder. If a note changed on both sides, the two versions are merged the way
-  git merges code, and you only choose where both changed the same lines.
+  git merges code, and you only choose where both changed the same lines, or
+  when the note didn't exist yet when the branch was opened and both folders
+  wrote their own: there's no original to compare them with. **Ask the agent
+  to combine them** leaves that request in the branch's tab, for you to send;
+  **Remove and lose those changes** keeps the main folder's version.
 - **Conversations:** **Keep in the main folder** moves the checked
   conversations whole to the main folder, and their CLI opens again there
   (Claude Code, Codex and OpenCode). It's checked when the branch is merged.
@@ -559,6 +567,17 @@ the conversation to the main folder. If the agent merges or pushes on its own,
 nothing breaks: the row says so (**✓ Merged into main**, or **already in
 origin/main**), and what's left is **Remove**, after a **Merge** in the second
 case.
+
+**The merge window says some notes "changed on both sides and can't be combined
+on their own". Is it safe to merge?** Yes. They're notes git ignores, like the
+ones in `.agents/memory/`, not your code: the commits go in as the window says,
+and those notes stay as they are on both sides. It happens when both folders
+changed the same lines of a note, or when a note was written in both after the
+branch was opened. You choose when you remove the branch: **Ask the agent to
+combine them** leaves that request in the branch's tab, for you to send, and you
+click **Remove** again once the agent is done; **Remove and lose those changes**
+keeps the main folder's version and drops the branch's. If you're not sure
+which one is newer, open both before choosing.
 
 **I merged, but I'm still in the branch's folder.** Merging moves main forward;
 it doesn't move your conversation. Removing the branch does, with **Keep in the
