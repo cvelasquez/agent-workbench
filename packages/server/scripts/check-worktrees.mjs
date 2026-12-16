@@ -806,10 +806,12 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
     }
     check('Q12c quitar sin pestañas se frena antes de cerrar nada, con el plan que lo nombra',
       stillTaken instanceof WorktreeInUseError && namesHolder(stillTaken.plan.holders) && existsSync(folder));
-    // Windows la suelta unos 50 ms después de que el proceso termina (medido): se espera, con tope.
+    // Windows la suelta unos 50 ms después de que el proceso termina (medido): se espera, con tope. Un
+    // cmd.exe termina solo cuando muere lo que corre: si ya terminó, no se espera su `exit`.
     const release = async (child) => {
+      const exited = child.exitCode !== null || child.signalCode !== null ? null : new Promise((resolve) => child.once('exit', resolve));
       child.kill();
-      await new Promise((resolve) => child.once('exit', resolve));
+      await exited;
       for (let tries = 0; tries < 100 && (await folderInUse(folder)); tries++) await new Promise((resolve) => setTimeout(resolve, 50));
     };
     await release(holder);
@@ -834,6 +836,74 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
     const fleetingPlan = await fleeting.planRemove(record.id);
     check('Q12e si estaba tomada y al buscar quién ya no hay nadie, se mira otra vez: libre, no frena',
       searched && fleetingPlan.inUse === false && fleetingPlan.holders.length === 0, `${searched} ${fleetingPlan.inUse}`);
+
+    // Un programa parado en la carpeta que lanzó a otro (16-12-2026). El lanzado dice su PID y, con `away`,
+    // se va a otra carpeta, como PostgreSQL a la de sus datos cuando lo arranca `pg_ctl start` por un
+    // cmd.exe. Muere solo a los 5 minutos por si este chequeo muere sin matarlo: nadie arrastra a su hijo.
+    const launch = async (away, file, args, options = {}) => {
+      const script = path.join(root, away ? 'away.cjs' : 'stay.cjs');
+      await writeFile(script,
+        `${away ? 'process.chdir(__dirname); ' : ''}process.stdout.write('ready ' + process.pid + '\\n');\n` +
+        'setTimeout(() => process.exit(0), 5 * 60 * 1000); setInterval(() => {}, 1000);\n');
+      const parent = spawn(file, args(script), {
+        cwd: path.join(folder, 'docs'),
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+        ...options,
+      });
+      children.push(parent);
+      const pid = await Promise.race([
+        new Promise((resolve) => {
+          parent.stdout.setEncoding('utf8');
+          parent.stdout.on('data', (chunk) => {
+            const ready = /ready (\d+)/.exec(chunk);
+            if (ready !== null) resolve(Number(ready[1]));
+          });
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('el programa de prueba no arrancó')), 30_000).unref()),
+      ]);
+      const kill = () => {
+        try {
+          process.kill(pid);
+        } catch {
+          // Ya no estaba.
+        }
+      };
+      children.push({ kill });
+      // Primero lo lanzado, que puede tener la carpeta, y después quien lo lanzó.
+      const stop = async () => {
+        kill();
+        await release(parent);
+      };
+      return { parent, pid, stop };
+    };
+    const cmd = [process.env.ComSpec ?? 'cmd.exe', (script) => ['/d', '/s', '/c', `""${process.execPath}" "${script}""`], { windowsVerbatimArguments: true }];
+    const holderOf = (pid) => plan.holders.find((each) => each.pid === pid);
+
+    let launched = await launch(true, ...cmd);
+    plan = await service.planRemove(record.id);
+    check('Q12f un cmd.exe parado en la carpeta dice qué corre, y lo que corre, que se fue a otra, no se nombra aparte',
+      plan.inUse === true && holderOf(launched.parent.pid)?.name.toLowerCase() === 'cmd.exe' &&
+        JSON.stringify(holderOf(launched.parent.pid)?.runs) === '["node.exe"]' && holderOf(launched.pid) === undefined,
+      JSON.stringify(plan.holders));
+    await launched.stop();
+
+    launched = await launch(false, ...cmd);
+    plan = await service.planRemove(record.id);
+    check('Q12g si lo que corre el cmd.exe también tiene la carpeta, se nombra solo y no se repite',
+      holderOf(launched.parent.pid)?.name.toLowerCase() === 'cmd.exe' && holderOf(launched.parent.pid)?.runs === undefined &&
+        holderOf(launched.pid)?.name.toLowerCase() === 'node.exe',
+      JSON.stringify(plan.holders));
+    await launched.stop();
+
+    const spawnAway = (script) => `require('child_process').spawn(process.execPath, [${JSON.stringify(script)}], { stdio: 'inherit' });`;
+    launched = await launch(true, process.execPath, (script) => ['-e', `${spawnAway(script)} setInterval(() => {}, 1000);`]);
+    plan = await service.planRemove(record.id);
+    check('Q12h un programa que no es un intérprete de comandos no suma lo que corre',
+      holderOf(launched.parent.pid)?.name.toLowerCase() === 'node.exe' && holderOf(launched.parent.pid)?.runs === undefined &&
+        holderOf(launched.pid) === undefined,
+      JSON.stringify(plan.holders));
+    await launched.stop();
   }
 
   // Preguntar quién la tiene lanza PowerShell: con la carpeta libre, no se pregunta.
@@ -2620,6 +2690,26 @@ let reviewSession = '';
       JSON.stringify([code, { pid: 5, name: 'y.exe', description: 'Y' }]) &&
       travels({ holders: undefined })?.holders.length === 0 && travels({ inUse: false, holders: [code] })?.holders.length === 0 &&
       travels({ holders: 'Code.exe' })?.holders.length === 0);
+
+  // Un cmd.exe o un PowerShell dicen también qué corren, junto al PID y sin traducir (16-12-2026).
+  const shell = { pid: 23012, name: 'cmd.exe', description: 'Procesador de comandos de Windows' };
+  const runsOf = (runs) => shared.parseWorktreeHolder({ ...shell, runs })?.runs;
+  check('O7 lo que corre viaja sin repetidos, sin lo que no se entiende y con tope; sin nada, no está',
+    JSON.stringify(runsOf(['postgres.exe', ' POSTGRES.EXE ', '', 7, null, 'x'.repeat(256), 'a.exe', 'b.exe', 'c.exe'])) ===
+      JSON.stringify(['postgres.exe', 'a.exe', 'b.exe']) &&
+      runsOf([]) === undefined && runsOf('postgres.exe') === undefined && runsOf(undefined) === undefined &&
+      !('runs' in (shared.parseWorktreeHolder(shell) ?? {})) &&
+      JSON.stringify(travels({ holders: [{ ...shell, runs: ['postgres.exe'] }] })?.holders) === JSON.stringify([{ ...shell, runs: ['postgres.exe'] }]),
+    JSON.stringify(runsOf(['postgres.exe', ' POSTGRES.EXE ', '', 7, null, 'x'.repeat(256), 'a.exe', 'b.exe', 'c.exe'])));
+  const postgres = ui.inUseText({ ...base, holders: [{ ...shell, runs: ['postgres.exe'] }] });
+  const shells = ui.inUseText({
+    ...base,
+    holders: [{ ...shell, runs: ['postgres.exe', 'adb.exe'] }, { ...shell, pid: 40 }, { pid: 7, name: 'pwsh.exe', description: null, runs: ['node.exe'] }],
+  });
+  check('O8 el diálogo pone lo que corre junto a su PID, también en un grupo y sin descripción',
+    postgres === 'Procesador de comandos de Windows (cmd.exe, PID 23012 - postgres.exe) tiene la carpeta abierta. Ciérralo y vuelve a intentarlo.' &&
+      shells === 'Procesador de comandos de Windows (cmd.exe, PID 23012 - postgres.exe, adb.exe y 40) y pwsh.exe (PID 7 - node.exe) tienen la carpeta abierta. Ciérralos y vuelve a intentarlo.',
+    `${postgres} / ${shells}`);
 }
 
 // ---------------------------------------------------------------------------

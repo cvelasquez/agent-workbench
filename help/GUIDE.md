@@ -1088,7 +1088,10 @@ row says **✓ Merged into main**.
 
 - **"Has the folder open"**: another program (an editor, a development server, a
   terminal) is using the branch's folder. The dialog names it when it can.
-  Close it and click **Try again**.
+  Close it and click **Try again**. For a command window (cmd.exe, PowerShell),
+  what it runs comes after its PID: `(cmd.exe, PID 23012 - postgres.exe)`.
+  Ending that process in Task Manager's **Details** tab doesn't close Agent
+  Workbench.
 - **Uncommitted work:** the branch has files that aren't committed. Ask its
   agent to commit them, or, for new files you don't need, choose **Remove and
   lose these files**.

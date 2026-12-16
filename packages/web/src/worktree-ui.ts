@@ -569,21 +569,26 @@ export function untrackedText(plan: WorktreeRemovePlan, accepted: string | null)
  * Lo que dice el diálogo de otro programa con la carpeta abierta: cuál, si el
  * servidor lo supo (23-10-2026), con su ejecutable y sus procesos, y si no, la
  * frase de antes. Los procesos de un mismo programa van juntos.
+ *
+ * De un cmd.exe o un PowerShell, lo que corre va junto a su PID, con sus
+ * ejecutables y sin traducir: "(cmd.exe, PID 23012 - postgres.exe)"
+ * (16-12-2026). Así lo pidió el usuario: le alcanza para saber qué cierra.
  */
 export function inUseText(plan: WorktreeRemovePlan): string {
   if (plan.holders.length === 0) return t('worktree.remove.inUse');
-  const programs: { exe: string; program: string | null; pids: number[] }[] = [];
+  const programs: { exe: string; program: string | null; pids: string[] }[] = [];
   for (const holder of plan.holders) {
     // Una descripción que sólo repite el ejecutable no dice nada más.
     const plain = holder.name.toLowerCase().replace(/\.exe$/, '');
     const program = holder.description !== null && holder.description.toLowerCase() !== plain ? holder.description : null;
+    const pid = holder.runs !== undefined && holder.runs.length > 0 ? `${holder.pid} - ${holder.runs.join(', ')}` : String(holder.pid);
     const same = programs.find((entry) => entry.exe.toLowerCase() === holder.name.toLowerCase() && entry.program === program);
-    if (same !== undefined) same.pids.push(holder.pid);
-    else programs.push({ exe: holder.name, program, pids: [holder.pid] });
+    if (same !== undefined) same.pids.push(pid);
+    else programs.push({ exe: holder.name, program, pids: [pid] });
   }
   const list = formatList(
     programs.map(({ exe, program, pids }) => {
-      const values = { exe, pids: formatList(pids.map(String)) };
+      const values = { exe, pids: formatList(pids) };
       return program === null ? t('worktree.remove.holderExe', values) : t('worktree.remove.holder', { ...values, program });
     }),
   );

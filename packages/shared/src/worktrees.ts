@@ -305,10 +305,20 @@ export interface WorktreeHolder {
   pid: number;
   name: string;
   description: string | null;
+  /**
+   * 16-12-2026. Si es un intérprete de comandos (cmd.exe, PowerShell), los
+   * ejecutables que corre ("postgres.exe"): el diálogo los pone junto a su PID,
+   * porque "Procesador de comandos de Windows" no dice qué cierra quien lo
+   * cierra. Ausente si no es uno, si no corre nada o con un servidor anterior.
+   */
+  runs?: string[];
 }
 
 /** Cuántos programas que tienen la carpeta viajan en el plan. */
 export const WORKTREE_HOLDERS_MAX = 8;
+
+/** Cuántos programas de un intérprete de comandos se nombran. */
+export const WORKTREE_HOLDER_RUNS_MAX = 3;
 
 /** El plan de quitar una rama aparte: se muestra, se confirma y el servidor lo rehace. */
 export interface WorktreeRemovePlan {
@@ -1046,7 +1056,15 @@ export function parseWorktreeHolder(value: unknown): WorktreeHolder | null {
   const name = asNonEmptyString(record['name']);
   if (pid === null || name === null || name.length > HOLDER_TEXT_MAX) return null;
   const description = asString(record['description'])?.trim() ?? '';
-  return { pid, name, description: description.length > 0 && description.length <= HOLDER_TEXT_MAX ? description : null };
+  const holder: WorktreeHolder = { pid, name, description: description.length > 0 && description.length <= HOLDER_TEXT_MAX ? description : null };
+  // Lo que corre, sin repetidos y con tope; uno que no se entiende no tira los demás.
+  const runs: string[] = [];
+  for (const run of asArrayFiltered(record['runs'], (item) => asString(item)?.trim() || null) ?? []) {
+    if (run.length > HOLDER_TEXT_MAX || runs.length >= WORKTREE_HOLDER_RUNS_MAX) continue;
+    if (!runs.some((other) => other.toLowerCase() === run.toLowerCase())) runs.push(run);
+  }
+  if (runs.length > 0) holder.runs = runs;
+  return holder;
 }
 
 export function parseWorktreeRemovePlan(value: unknown): WorktreeRemovePlan | null {

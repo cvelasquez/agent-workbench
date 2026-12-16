@@ -18,7 +18,16 @@
  *     que usa el Administrador de reinicio de Windows): unos 33 ms cada una,
  *     medido, y por eso el filtro;
  *  4. de cada proceso, sólo el ejecutable (`QueryFullProcessImageName`, con el
- *     permiso mínimo de consulta) y la descripción que trae el ejecutable.
+ *     permiso mínimo de consulta) y la descripción que trae el ejecutable;
+ *  5. (16-12-2026) si es un intérprete de comandos, también el ejecutable de
+ *     lo que corre: sus hijos, de una foto de los procesos (Toolhelp32). Pedido
+ *     del usuario: el diálogo decía "Procesador de comandos de Windows (cmd.exe,
+ *     PID …)" y no lo cerraba por miedo a cerrar la app. Era el cmd.exe con el
+ *     que `pg_ctl start` deja corriendo PostgreSQL: postgres se muda a su carpeta
+ *     de datos y sólo el cmd queda parado en la de la rama. Un hijo cuenta si
+ *     nació después que el intérprete (el PID de un padre que murió se vuelve a
+ *     usar), no es la consola (conhost.exe) y no tiene la carpeta él mismo: ese
+ *     ya se nombra solo.
  *
  * Lo que no alcanza a mirar no se nombra, y si algo falla o no encuentra a
  * nadie, el diálogo dice lo de antes. Este servidor no se nombra nunca: cerrar
@@ -27,7 +36,14 @@
 
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { WORKTREE_HOLDERS_MAX, asRecord, parseJson, parseWorktreeHolder, type WorktreeHolder } from '@agent-workbench/shared';
+import {
+  WORKTREE_HOLDERS_MAX,
+  WORKTREE_HOLDER_RUNS_MAX,
+  asRecord,
+  parseJson,
+  parseWorktreeHolder,
+  type WorktreeHolder,
+} from '@agent-workbench/shared';
 import { debugLog } from '../debug.js';
 
 /** Hasta dónde recorre. Con un `node_modules` puede no llegar a los archivos del final: no se nombran. */
@@ -77,12 +93,36 @@ public static class AwFolderHolders {
   static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
   [DllImport("kernel32.dll")]
   static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
 
-  const uint ReadData = 0x1, ReadAttributes = 0x80, Delete = 0x10000, ShareAll = 7, OpenExisting = 3;
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct ProcessEntry {
+    public uint Size, Usage, Pid;
+    public IntPtr Heap;
+    public uint Module, Threads, Parent;
+    public int Priority;
+    public uint Flags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Exe;
+  }
+
+  class Child { public int Pid, Parent; public string Exe; }
+
+  const uint ReadData = 0x1, ReadAttributes = 0x80, Delete = 0x10000, ShareAll = 7, OpenExisting = 3, SnapProcesses = 2;
   /* BACKUP_SEMANTICS abre carpetas; OPEN_REPARSE_POINT abre el enlace y no su destino. */
   const uint OpenFlags = 0x02000000 | 0x00200000;
   const int ProcessIdsUsingFile = 47, QueryLimited = 0x1000, MaxNamed = 32;
   static readonly IntPtr NoFind = new IntPtr(-1);
+  /* Los que no dicen que corren: de estos se nombra tambien lo que corren. */
+  static readonly string[] Shells = { "cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe", "sh.exe" };
+  /* La consola de un interprete es su hija y no es algo que corra. */
+  static readonly string[] Consoles = { "conhost.exe", "openconsole.exe" };
 
   static bool Taken(string path, bool top) {
     using (SafeFileHandle file = CreateFileW(path, top ? Delete : ReadData, top ? ShareAll : 0, IntPtr.Zero, OpenExisting, OpenFlags, IntPtr.Zero)) {
@@ -125,7 +165,55 @@ public static class AwFolderHolders {
     return text.Append('"').ToString();
   }
 
-  public static string Scan(string root, int maxEntries, int maxMs) {
+  static bool OneOf(string name, string[] names) {
+    foreach (string candidate in names) if (string.Equals(name, candidate, StringComparison.OrdinalIgnoreCase)) return true;
+    return false;
+  }
+
+  /* Cuando nacio el proceso, o -1 si no se puede saber. */
+  static long Created(int pid) {
+    IntPtr process = OpenProcess(QueryLimited, false, pid);
+    if (process == IntPtr.Zero) return -1;
+    try {
+      long created, exited, kernel, user;
+      return GetProcessTimes(process, out created, out exited, out kernel, out user) ? created : -1;
+    } finally { CloseHandle(process); }
+  }
+
+  static List<Child> Snapshot() {
+    List<Child> processes = new List<Child>();
+    IntPtr snapshot = CreateToolhelp32Snapshot(SnapProcesses, 0);
+    if (snapshot == NoFind) return processes;
+    try {
+      ProcessEntry entry = new ProcessEntry();
+      entry.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+      for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) {
+        Child child = new Child();
+        child.Pid = (int)entry.Pid;
+        child.Parent = (int)entry.Parent;
+        child.Exe = entry.Exe;
+        processes.Add(child);
+      }
+    } finally { CloseHandle(snapshot); }
+    return processes;
+  }
+
+  /* Lo que corre un interprete: sus hijos nacidos despues que el (el PID de un padre que murio se vuelve
+     a usar), sin su consola y sin los que tienen la carpeta ellos mismos, que ya se nombran solos. */
+  static List<string> Runs(int pid, List<Child> processes, HashSet<int> holders, int max) {
+    List<string> runs = new List<string>();
+    long born = Created(pid);
+    if (born < 0) return runs;
+    foreach (Child child in processes) {
+      if (runs.Count >= max) break;
+      if (child.Parent != pid || child.Pid == pid || holders.Contains(child.Pid)) continue;
+      if (OneOf(child.Exe, Consoles) || OneOf(child.Exe, runs.ToArray())) continue;
+      if (Created(child.Pid) >= born) runs.Add(child.Exe);
+    }
+    return runs;
+  }
+
+  public static string Scan(string root, int maxEntries, int maxMs, int maxRuns) {
     Stopwatch clock = Stopwatch.StartNew();
     int self = Process.GetCurrentProcess().Id;
     HashSet<int> seen = new HashSet<int>();
@@ -161,6 +249,7 @@ public static class AwFolderHolders {
     StringBuilder json = new StringBuilder("{\"complete\":");
     json.Append(complete ? "true" : "false").Append(",\"ms\":").Append(clock.ElapsedMilliseconds).Append(",\"holders\":[");
     int named = 0;
+    List<Child> processes = null;
     foreach (int pid in found) {
       if (named >= MaxNamed) break;
       string name = null, description = null;
@@ -180,7 +269,17 @@ public static class AwFolderHolders {
         try { name = pid == 4 ? "System" : Process.GetProcessById(pid).ProcessName + ".exe"; } catch { continue; }
       }
       json.Append(named++ == 0 ? "" : ",").Append("{\"pid\":").Append(pid).Append(",\"name\":").Append(Json(name))
-        .Append(",\"description\":").Append(Json(description)).Append('}');
+        .Append(",\"description\":").Append(Json(description));
+      if (OneOf(name, Shells)) {
+        if (processes == null) processes = Snapshot();
+        List<string> runs = Runs(pid, processes, seen, maxRuns);
+        if (runs.Count > 0) {
+          json.Append(",\"runs\":[");
+          for (int i = 0; i < runs.Count; i++) json.Append(i == 0 ? "" : ",").Append(Json(runs[i]));
+          json.Append(']');
+        }
+      }
+      json.Append('}');
     }
     return json.Append("]}").ToString();
   }
@@ -206,7 +305,7 @@ export function holdersScript(folder: string): string {
     `$source = @'\n${CSHARP}\n'@`,
     'Add-Type -TypeDefinition $source',
     `$root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))`,
-    `[Console]::Out.WriteLine([AwFolderHolders]::Scan($root, ${SCAN_MAX_ENTRIES}, ${SCAN_MAX_MS}))`,
+    `[Console]::Out.WriteLine([AwFolderHolders]::Scan($root, ${SCAN_MAX_ENTRIES}, ${SCAN_MAX_MS}, ${WORKTREE_HOLDER_RUNS_MAX}))`,
     // Con `-Command -`, la última línea corre recién con la línea en blanco de después.
     '',
     '',
