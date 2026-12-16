@@ -1,8 +1,10 @@
 /**
  * Barra de pestanas: reordenar arrastrando, renombrar con doble clic, cerrar.
  *
- * La etiqueta que se muestra cuando el usuario no puso ninguna sale del `cwd`,
- * porque es lo que distingue una pestana de otra de un vistazo.
+ * La etiqueta dice primero el nombre de la pestana (el que le puso el usuario o
+ * el titulo de su conversacion) y despues donde esta (15-12-2026, pedido del
+ * usuario): el proyecto ya lo dice el color, el titulo no. Sin nombre, sale del
+ * `cwd`, como antes.
  *
  * Desde el hito 18 la barra **no se desplaza**: las pestanas se encogen hasta
  * un minimo, como en Firefox. Una barra con scroll esconde pestanas, y esconder
@@ -38,6 +40,7 @@ import { AgentSplitButton } from './AgentSplitButton.js';
 import {
   pendingTabPlacements,
   restingDotTitle,
+  tabBadgesShown,
   tabBadgeVisible,
   type PendingOpen,
   type PendingTabPlacement,
@@ -76,7 +79,7 @@ interface TabBarProps {
   onBranchMenuShown?: () => void;
   /** Las CLIs anunciadas, para el menu y el titulo de las insignias. */
   agents: readonly AgentInfo[];
-  /** Mas de una instalada: insignias y boton partido. */
+  /** Mas de una instalada: boton partido, y las insignias si hay pestanas de mas de una (`tabBadgesShown`). */
   offerAgentChoice: boolean;
   /** Con que CLI abre el `+` (`tabBarAgent`). Solo cuenta con `offerAgentChoice`. */
   newTabAgent: AgentId | null;
@@ -87,9 +90,9 @@ interface TabBarProps {
   /** El titulo del `+` mientras ese proyecto tiene una pestana en camino. */
   newTabBlockedTitle: string | null;
   /**
-   * El titulo de la sesion de cada pestana, segun el indice. Va en el tooltip,
-   * al lado del `cwd`: la etiqueta recortada no dice de que conversacion se
-   * trata. Sin entrada —una consola, una sesion sin titulo todavia— no se pone.
+   * El titulo de la sesion de cada pestana, segun el indice. Va primero en la
+   * etiqueta y en el tooltip (15-12-2026). Sin entrada (una consola, una sesion
+   * sin titulo todavia) la etiqueta es la carpeta.
    */
   sessionTitles: ReadonlyMap<TerminalId, string>;
   /** Lo programado de cada pestana (hito 51): un reloj chico en la etiqueta, y su linea en el titulo. */
@@ -97,8 +100,9 @@ interface TabBarProps {
 }
 
 /**
- * El tooltip de una pestana: el `cwd`, el titulo de la sesion si tiene, y en la
- * segunda linea en que estado esta su CLI.
+ * El tooltip de una pestana, una cosa por linea: el titulo de la sesion si
+ * tiene, el `cwd`, la rama si la hay, y en que estado esta su CLI. El titulo va
+ * primero (15-12-2026), como en la etiqueta.
  */
 export function tabTooltip(
   cwd: string,
@@ -107,8 +111,8 @@ export function tabTooltip(
   /** Hito 48: la rama de la pestana y de que proyecto es, si esta en uno de git. */
   branchLine: string | null = null,
 ): string {
-  const head = sessionTitle === undefined || sessionTitle.length === 0 ? cwd : `${cwd} — ${sessionTitle}`;
-  return branchLine === null ? `${head}\n${stateText}` : `${head}\n${branchLine}\n${stateText}`;
+  const title = sessionTitle === undefined || sessionTitle.length === 0 ? [] : [sessionTitle];
+  return [...title, cwd, ...(branchLine === null ? [] : [branchLine]), stateText].join('\n');
 }
 
 /**
@@ -212,13 +216,67 @@ export function TabStatus({
   return <span className="tab-dot" title={restingDotTitle(activity, statusLine)} />;
 }
 
-export function defaultTabLabel(terminal: TerminalDescriptor): string {
+/** Entre el nombre de una pestana y el lugar donde esta. */
+const TAB_LABEL_SEPARATOR = ' · ';
+
+/**
+ * El nombre de una pestana: el que le puso el usuario o, si no, el titulo de su
+ * conversacion segun el indice. null sin ninguno: una consola, una
+ * conversacion que todavia no tiene titulo.
+ */
+export function tabName(terminal: Pick<TerminalDescriptor, 'label'>, sessionTitle: string | undefined): string | null {
   if (terminal.label.length > 0) return terminal.label;
+  return sessionTitle !== undefined && sessionTitle.length > 0 ? sessionTitle : null;
+}
+
+/** Donde esta una pestana, en corto: el nombre de su carpeta, con ↩ si retomo una conversacion. */
+export function tabPlace(terminal: Pick<TerminalDescriptor, 'cwd' | 'worktree' | 'resumed'>): string {
   // En una rama aparte, el nombre del proyecto: la rama ya va en su etiqueta (hito 48).
   const base = terminal.worktree?.linked === true ? terminal.worktree.mainCwd : terminal.cwd;
   // Hito 66: la carpeta de ayuda, con su nombre en el idioma de la ventana (E8).
   const folder = folderLabel(base);
   return terminal.resumed ? `${folder} ↩` : folder;
+}
+
+/** La etiqueta de una pestana en texto: el nombre y despues la carpeta; sin nombre, la carpeta sola. */
+export function defaultTabLabel(
+  terminal: Pick<TerminalDescriptor, 'label' | 'cwd' | 'worktree' | 'resumed'>,
+  sessionTitle?: string,
+): string {
+  const name = tabName(terminal, sessionTitle);
+  const place = tabPlace(terminal);
+  return name === null ? place : `${name}${TAB_LABEL_SEPARATOR}${place}`;
+}
+
+/** Con que texto empieza a renombrar: el nombre que ya tiene, o la carpeta. */
+export function tabRenameDraft(
+  terminal: Pick<TerminalDescriptor, 'label' | 'cwd' | 'worktree' | 'resumed'>,
+  sessionTitle: string | undefined,
+): string {
+  return tabName(terminal, sessionTitle) ?? tabPlace(terminal);
+}
+
+/**
+ * El texto de la etiqueta, en la barra y en la hoja de pestanas del telefono:
+ * el nombre, y despues la rama y la carpeta. La rama va dentro del texto y se
+ * recorta con el: si no entra, no se lleva consigo lo que sigue (15-12-2026).
+ */
+export function TabLabelText({
+  name,
+  branch,
+  place,
+}: {
+  name: string | null;
+  branch: string | null;
+  place: string;
+}): JSX.Element {
+  return (
+    <>
+      {name !== null && `${name}${TAB_LABEL_SEPARATOR}`}
+      {branch !== null && <span className="tab-branch">{branch}</span>}
+      {place}
+    </>
+  );
 }
 
 /** La segunda línea del título de una pestaña: en qué estado está su CLI. */
@@ -254,6 +312,7 @@ export function TabBar({
 }: TabBarProps): JSX.Element {
   const [editingId, setEditingId] = useState<TerminalId | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
+  const [draftStart, setDraftStart] = useState('');
   const [dragId, setDragId] = useState<TerminalId | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -262,12 +321,15 @@ export function TabBar({
   }, [editingId]);
 
   const startEditing = (terminal: TerminalDescriptor): void => {
+    const draft = tabRenameDraft(terminal, sessionTitles.get(terminal.terminalId));
     setEditingId(terminal.terminalId);
-    setDraftLabel(terminal.label.length > 0 ? terminal.label : defaultTabLabel(terminal));
+    setDraftLabel(draft);
+    setDraftStart(draft);
   };
 
+  // Sin cambios no se renombra: un doble clic de paso dejaria fijo el titulo de hoy.
   const commitEditing = (): void => {
-    if (editingId !== null) onRename(editingId, draftLabel.trim());
+    if (editingId !== null && draftLabel.trim() !== draftStart) onRename(editingId, draftLabel.trim());
     setEditingId(null);
   };
 
@@ -300,12 +362,15 @@ export function TabBar({
       <PendingTab key={`pending:${placement.pending.requestId}`} placement={placement} />
     ));
 
+  const badgesShown = tabBadgesShown(offerAgentChoice, terminals);
+
   return (
     <div className="tab-bar">
       {terminals.map((terminal, position) => {
         const isActive = terminal.terminalId === activeTerminalId;
         const isEditing = terminal.terminalId === editingId;
         const branch = tabBranch(terminal, terminals, platform);
+        const sessionTitle = sessionTitles.get(terminal.terminalId);
         const ownScheduled = scheduled?.get(terminal.terminalId) ?? [];
         const scheduledLine = scheduledTabLine(ownScheduled);
         const extraLine = [tabExtraLine(terminal, branch), scheduledLine].filter((line): line is string => line !== null);
@@ -324,7 +389,7 @@ export function TabBar({
             onDoubleClick={() => startEditing(terminal)}
             title={tabTooltip(
               terminal.cwd,
-              sessionTitles.get(terminal.terminalId),
+              sessionTitle,
               tabStateText(terminal),
               extraLine.length === 0 ? null : extraLine.join('\n'),
             )}
@@ -353,15 +418,14 @@ export function TabBar({
                 />
                 <span className="tab-label">
                   {/* Adentro de la etiqueta: se recorta con ella y no sube el minimo de 44 px. */}
-                  {terminal.agent !== null && tabBadgeVisible(offerAgentChoice, terminal.agent) && (
+                  {terminal.agent !== null && tabBadgeVisible(badgesShown, terminal.agent) && (
                     <AgentBadge agent={terminal.agent} agents={agents} />
                   )}
                   {terminal.review && <span className="tab-review">{t('worktree.tab.review')}</span>}
-                  {branch !== null && <span className="tab-branch">{branch}</span>}
                   {/* Hito 51: lo programado, con su linea en el titulo de la pestana. */}
                   {ownScheduled.length > 0 && <ScheduledClock messages={ownScheduled} />}
                   {narrator !== undefined && <NarratorTabBadge narrator={narrator} terminalId={terminal.terminalId} interactive />}
-                  {defaultTabLabel(terminal)}
+                  <TabLabelText name={tabName(terminal, sessionTitle)} branch={branch} place={tabPlace(terminal)} />
                 </span>
                 <button
                   className="tab-close"

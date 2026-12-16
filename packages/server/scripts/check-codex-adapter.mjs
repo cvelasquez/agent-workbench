@@ -4344,8 +4344,21 @@ const tab = (agent, cwd, kind = 'agent') => ({ kind, agent, cwd });
 
 // W5. Insignias y filas de una CLI que no esta.
 {
-  check('W5 pestana: insignia solo con eleccion y con CLI', webUi.tabBadgeVisible(true, 'codex') && !webUi.tabBadgeVisible(false, 'codex') &&
+  check('W5 pestana: insignia solo si las pestanas la llevan, y con CLI', webUi.tabBadgeVisible(true, 'codex') && !webUi.tabBadgeVisible(false, 'codex') &&
     !webUi.tabBadgeVisible(true, null));
+  // 15-12-2026: con todas las pestanas de la misma CLI, la insignia sobra aunque haya dos instaladas.
+  const tabsOf = (...agents) => agents.map((agent) => ({ agent }));
+  check('W5 pestanas: todas de la misma CLI, sin insignia aunque haya para elegir',
+    !webUi.tabBadgesShown(true, tabsOf('claude-code', 'claude-code', 'claude-code')) && !webUi.tabBadgesShown(true, tabsOf('codex')));
+  check('W5 pestanas: de dos CLIs, con insignia en todas', webUi.tabBadgesShown(true, tabsOf('claude-code', 'claude-code', 'codex')) &&
+    webUi.tabBadgesShown(true, tabsOf('codex', 'claude-code')));
+  check('W5 pestanas: una consola no cuenta como otra CLI, y sin pestanas no hay insignia',
+    !webUi.tabBadgesShown(true, tabsOf(null, 'claude-code', null)) && !webUi.tabBadgesShown(true, tabsOf(null)) && !webUi.tabBadgesShown(true, []));
+  check('W5 pestanas: con una sola CLI instalada, nunca', !webUi.tabBadgesShown(false, tabsOf('claude-code', 'codex')));
+  const tabBarSource = await readFile(new URL('../../web/src/TabBar.tsx', import.meta.url), 'utf8');
+  check('W5 la barra decide la insignia con las pestanas abiertas, no solo con las CLIs instaladas',
+    /const badgesShown = tabBadgesShown\(offerAgentChoice, terminals\);/.test(tabBarSource) &&
+      /tabBadgeVisible\(badgesShown, terminal\.agent\)/.test(tabBarSource) && !/tabBadgeVisible\(offerAgentChoice/.test(tabBarSource));
   check('W5 fila con dos instaladas: insignia y sin aviso', same(webUi.sessionAgentView('claude-code', bothAgents, true), { badge: true, unavailableTitle: null }));
   check('W5 fila de Codex con solo Claude Code: insignia y el aviso',
     same(webUi.sessionAgentView('codex', onlyClaudeAgents, false), { badge: true, unavailableTitle: 'La CLI Codex no está instalada.' }),

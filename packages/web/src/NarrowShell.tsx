@@ -56,7 +56,7 @@ import {
 } from './narrow-layout.js';
 import { projectColor } from './project-color.js';
 import { NotifyButton, SoundControl } from './SoundControl.js';
-import { TabStatus, defaultTabLabel } from './TabBar.js';
+import { TabLabelText, TabStatus, defaultTabLabel, tabName, tabPlace, tabRenameDraft } from './TabBar.js';
 import { tabBranch, tabColorCwd, type NewSessionChoice } from './worktree-ui.js';
 import { TerminalKeys } from './TerminalKeys.js';
 import type { PhoneChimeSource } from './notification-sound.js';
@@ -105,6 +105,8 @@ interface NarrowShellProps {
   scheduled?: ReadonlyMap<TerminalId, ScheduledMessage[]>;
   /** El narrador (hito 57): el parlante de la pestana narrada en la lista. */
   narrator?: NarratorState;
+  /** El titulo de la conversacion de cada pestana: va primero en su etiqueta, como en la PC (15-12-2026). */
+  sessionTitles: ReadonlyMap<TerminalId, string>;
   onRenameTab: (terminalId: TerminalId, label: string) => void;
   /** `cwd`: la rama elegida en el menú (29-11-2026). */
   onNewTab: (agent?: AgentId, cwd?: string) => void;
@@ -151,6 +153,7 @@ export function NarrowShell({
   onCloseTab,
   scheduled,
   narrator,
+  sessionTitles,
   onRenameTab,
   onNewTab,
   newTabTargets = null,
@@ -275,7 +278,9 @@ export function NarrowShell({
                 statusLine={statusLineOf(activeTerminal)}
               />
               <span className="project-swatch" style={{ background: projectColor(tabColorCwd(activeTerminal)) }} />
-              <span className="narrow-current-label">{defaultTabLabel(activeTerminal)}</span>
+              <span className="narrow-current-label">
+                {defaultTabLabel(activeTerminal, sessionTitles.get(activeTerminal.terminalId))}
+              </span>
             </>
           )}
           <span className="narrow-caret" aria-hidden="true">
@@ -345,6 +350,7 @@ export function NarrowShell({
               onRename={onRenameTab}
               scheduled={scheduled}
               narrator={narrator}
+              sessionTitles={sessionTitles}
             />
             <AgentSplitButton
               className="narrow-sheet-new"
@@ -388,6 +394,7 @@ function TabSheet({
   onRename,
   scheduled,
   narrator,
+  sessionTitles,
 }: {
   terminals: readonly TerminalDescriptor[];
   platform: string;
@@ -399,17 +406,20 @@ function TabSheet({
   onRename: (terminalId: TerminalId, label: string) => void;
   scheduled?: ReadonlyMap<TerminalId, ScheduledMessage[]>;
   narrator?: NarratorState;
+  sessionTitles: ReadonlyMap<TerminalId, string>;
 }): JSX.Element {
   const [editingId, setEditingId] = useState<TerminalId | null>(null);
   const [draft, setDraft] = useState('');
+  const [draftStart, setDraftStart] = useState('');
   // Android ignora `autoFocus`: el foco —y con el, el teclado— se pide a mano.
   const inputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (editingId !== null) inputRef.current?.select();
   }, [editingId]);
 
+  // Sin cambios no se renombra, como en la PC: dejaria fijo el titulo de hoy.
   const commit = (): void => {
-    if (editingId !== null) onRename(editingId, draft.trim());
+    if (editingId !== null && draft.trim() !== draftStart) onRename(editingId, draft.trim());
     setEditingId(null);
   };
 
@@ -420,6 +430,7 @@ function TabSheet({
       {terminals.map((terminal) => {
         const editing = editingId === terminal.terminalId;
         const branch = tabBranch(terminal, terminals, platform);
+        const sessionTitle = sessionTitles.get(terminal.terminalId);
         return (
           <li
             key={terminal.terminalId}
@@ -453,7 +464,6 @@ function TabSheet({
                     {t('worktree.tab.review')}
                   </span>
                 )}
-                {branch !== null && <span className="tab-branch">{branch}</span>}
                 {(scheduled?.get(terminal.terminalId)?.length ?? 0) > 0 && (
                   <span title={scheduledTabLine(scheduled?.get(terminal.terminalId) ?? []) ?? undefined}>
                     <ScheduledClock messages={scheduled?.get(terminal.terminalId) ?? []} />
@@ -461,14 +471,19 @@ function TabSheet({
                 )}
                 {/* Adentro del boton de la fila: aca solo se dibuja, no calla. */}
                 {narrator !== undefined && <NarratorTabBadge narrator={narrator} terminalId={terminal.terminalId} interactive={false} />}
-                <span className="narrow-tab-label">{defaultTabLabel(terminal)}</span>
+                {/* El nombre primero y despues la rama y la carpeta, como en la PC (15-12-2026). */}
+                <span className="narrow-tab-label">
+                  <TabLabelText name={tabName(terminal, sessionTitle)} branch={branch} place={tabPlace(terminal)} />
+                </span>
               </button>
             )}
             <button
               className="icon-button"
               onClick={() => {
+                const start = tabRenameDraft(terminal, sessionTitle);
                 setEditingId(terminal.terminalId);
-                setDraft(terminal.label.length > 0 ? terminal.label : defaultTabLabel(terminal));
+                setDraft(start);
+                setDraftStart(start);
               }}
               title={t('narrow.tabs.rename')}
             >

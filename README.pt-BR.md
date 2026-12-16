@@ -79,8 +79,9 @@ um [app de Android](#o-app-de-android).
 
 ### Com mais de uma CLI
 
-Cada sessão e cada aba mostra um pequeno selo com a CLI dela, e o `+` de nova aba
-deixa você escolher qual abrir. Com uma única CLI, nada disso aparece.
+Cada sessão mostra um pequeno selo com a CLI dela, e as abas também, quando as
+abertas usam mais de uma CLI. O `+` de nova aba deixa você escolher qual abrir.
+Com uma única CLI, nada disso aparece.
 
 <img src="assets/captura-clis.png" width="45%" alt="A barra lateral de projetos com sessões de várias CLIs, cada uma com o seu selo, e o menu + com as cinco CLIs e as versões delas">
 

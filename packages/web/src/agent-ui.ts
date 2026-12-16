@@ -1323,9 +1323,24 @@ export function mergePrefill(draft: string, prefill: string): string {
   return draft.trim().length === 0 ? prefill : `${prefill.trimEnd()}\n\n${draft}`;
 }
 
-/** La insignia de una pestana: solo si hay para elegir, y si la pestana tiene CLI. */
-export function tabBadgeVisible(offerAgentChoice: boolean, agent: AgentId | null): boolean {
-  return offerAgentChoice && agent !== null;
+/**
+ * Si las pestanas llevan la insignia de su CLI: con mas de una para elegir y
+ * pestanas abiertas de mas de una (15-12-2026, pedido del usuario). Con todas
+ * de la misma CLI, la insignia dice lo mismo en cada una y le quita al titulo
+ * el poco ancho de una pestana encogida. Las consolas no cuentan.
+ */
+export function tabBadgesShown(
+  offerAgentChoice: boolean,
+  terminals: readonly Pick<TerminalDescriptor, 'agent'>[],
+): boolean {
+  if (!offerAgentChoice) return false;
+  const first = terminals.find((terminal) => terminal.agent !== null)?.agent ?? null;
+  return first !== null && terminals.some((terminal) => terminal.agent !== null && terminal.agent !== first);
+}
+
+/** La insignia de una pestana: solo si las pestanas la llevan (`tabBadgesShown`), y si la pestana tiene CLI. */
+export function tabBadgeVisible(badgesShown: boolean, agent: AgentId | null): boolean {
+  return badgesShown && agent !== null;
 }
 
 /** Lo que muestra una fila de sesion de la barra lateral sobre su CLI. */

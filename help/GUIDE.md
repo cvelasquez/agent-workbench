@@ -103,9 +103,9 @@ history and status line.
   show in the menu or the sidebar, and its history isn't read. That change
   applies when you restart the app.
 
-With more than one CLI, each session and each tab shows a small badge with its
-CLI, and the `+` for a new tab lets you pick one. With a single CLI you see
-none of this.
+With more than one CLI, each session shows a small badge with its CLI, and so
+do the tabs when the open ones use more than one CLI. The `+` for a new tab lets
+you pick one. With a single CLI you see none of this.
 
 ### Your first conversation
 
@@ -165,8 +165,14 @@ Your projects and their conversations, from every CLI, grouped by folder.
 
 ### Tabs
 
-Each tab is one conversation with one CLI, in one folder. A dot on the tab says
-what the agent is doing:
+Each tab is one conversation with one CLI, in one folder. Its name starts with
+the conversation's title and then says where it is: the branch, when the
+project has separate branches open, and the folder. The underline is the
+project's color. Hovering shows the whole title, the folder, the branch and the
+state. Double-click a tab to give it a name of your own, which replaces the
+title.
+
+A dot on the tab says what the agent is doing:
 
 | Dot | Meaning |
 |---|---|
@@ -180,7 +186,8 @@ Codex doesn't publish its status, so its tabs have no working or waiting dot.
 Antigravity CLI publishes it only with its
 [status line](#antigravity-cli-status-line).
 
-- **Close** with the tab's × or Alt+W. You go back to the last tab you were in.
+- **Close** with the tab's × or Alt+W. The × shows on the current tab and on
+  the one under the mouse. You go back to the last tab you were in.
 - **Alt+← / Alt+→** (or Alt+PgUp / Alt+PgDn) move to the previous or next tab.
 - **Shift+Tab**, outside the terminal, goes back to the previous tab.
 - **Reloading the page stops nothing.** The CLIs run on the server; the page

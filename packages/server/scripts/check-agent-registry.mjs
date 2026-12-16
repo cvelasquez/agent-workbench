@@ -3075,10 +3075,29 @@ const { buildProjects, migrateIndexCache, SessionIndex } = await import('../src/
     titles.get('t1') === 'Mejoras de interfaz' && titles.get('t4') === 'Otra CLI, el mismo id', JSON.stringify([...titles]));
   check('tooltip: sin título la consola, la sesión sin título, la que no descubrió su id y la que el índice no conoce',
     titles.size === 2 && !titles.has('t2') && !titles.has('t3') && !titles.has('t5') && !titles.has('t6'));
-  const { tabTooltip } = await import('../../web/src/TabBar.tsx');
-  check('tooltip: el cwd con el título, y el estado en la segunda línea',
-    tabTooltip('D:\\Agent Explorer', 'Mejoras de interfaz', 'activa') === 'D:\\Agent Explorer — Mejoras de interfaz\nactiva' &&
-      tabTooltip('D:\\Agent Explorer', undefined, 'activa') === 'D:\\Agent Explorer\nactiva');
+  const { tabTooltip, defaultTabLabel, tabName, tabPlace, tabRenameDraft } = await import('../../web/src/TabBar.tsx');
+  // 15-12-2026: el título primero, en su línea; la carpeta ya la dice el color de la pestaña.
+  check('tooltip: primero el título, después el cwd, y el estado al final',
+    tabTooltip('D:\\Agent Explorer', 'Mejoras de interfaz', 'activa') === 'Mejoras de interfaz\nD:\\Agent Explorer\nactiva' &&
+      tabTooltip('D:\\Agent Explorer', undefined, 'activa') === 'D:\\Agent Explorer\nactiva' &&
+      tabTooltip('D:\\Agent Explorer', '', 'activa') === 'D:\\Agent Explorer\nactiva');
+  check('tooltip: la línea de la rama va después del cwd y antes del estado',
+    tabTooltip('D:\\Agent Explorer', 'Mejoras', 'activa', 'Rama develop') === 'Mejoras\nD:\\Agent Explorer\nRama develop\nactiva');
+
+  // La etiqueta: el nombre (el del usuario o el título) primero y después la carpeta.
+  const tab = { label: '', cwd: 'D:\\Proyectos\\tienda', worktree: null, resumed: false };
+  check('etiqueta: el título de la conversación y después la carpeta',
+    defaultTabLabel(tab, 'Arreglar el pago') === 'Arreglar el pago · tienda', defaultTabLabel(tab, 'Arreglar el pago'));
+  check('etiqueta: sin título, la carpeta sola, como antes',
+    defaultTabLabel(tab, undefined) === 'tienda' && defaultTabLabel(tab) === 'tienda' && tabName(tab, '') === null);
+  check('etiqueta: el nombre que le puso el usuario gana al título',
+    defaultTabLabel({ ...tab, label: 'Pagos' }, 'Arreglar el pago') === 'Pagos · tienda' && tabName({ ...tab, label: 'Pagos' }, undefined) === 'Pagos');
+  check('etiqueta: en una rama aparte, la carpeta del proyecto; retomada, con ↩',
+    tabPlace({ ...tab, cwd: 'D:\\Proyectos\\tienda.worktrees\\pago', worktree: { linked: true, mainCwd: 'D:\\Proyectos\\tienda', branch: 'pago' } }) === 'tienda' &&
+      tabPlace({ ...tab, resumed: true }) === 'tienda ↩');
+  check('renombrar empieza con el nombre que tiene: el del usuario, el título o la carpeta',
+    tabRenameDraft({ ...tab, label: 'Pagos' }, 'Arreglar el pago') === 'Pagos' && tabRenameDraft(tab, 'Arreglar el pago') === 'Arreglar el pago' &&
+      tabRenameDraft(tab, undefined) === 'tienda');
 }
 
 // ---------------------------------------------------------------------------

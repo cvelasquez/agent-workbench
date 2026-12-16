@@ -643,6 +643,8 @@ kbd {
     panel de abajo, y pisarlo la despegaria.
   */
   box-shadow: inset 0 -3px 0 var(--tab-project-color, transparent);
+  /* La × va encima del final del nombre (ver `.tab-close`). */
+  position: relative;
 }
 
 .tab:hover {
@@ -846,7 +848,7 @@ kbd {
 /*
   La × solo en la pestana activa o bajo el mouse. Con las pestanas encogidas,
   una fila de cruces siempre visibles se come el poco ancho que queda para el
-  nombre — que es lo unico que distingue una pestana de otra.
+  nombre, que es lo unico que distingue una pestana de otra.
 */
 .tab-close {
   flex: 0 0 auto;
@@ -864,6 +866,29 @@ kbd {
 
 .tab-close:hover {
   color: var(--danger);
+}
+
+/*
+  Con mouse, la × tampoco ocupa lugar (15-12-2026, pedido del usuario): invisible
+  seguia reservando 20 px en cada pestana, y en una de 90 px el nombre tenia 40.
+  Ahora va encima del final del nombre, que se desvanece debajo de ella solo
+  cuando se ve: en la activa y bajo el mouse. Es asi en todas, tambien en la
+  activa, para que elegir una pestana no cambie el ancho de ninguna. En tactil
+  la × se ve siempre y sigue en su lugar (el bloque `hover: none`).
+*/
+@media (hover: hover) {
+  .tab-close {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    transform: translateY(-50%);
+  }
+
+  .tab:hover:not(.tab-pending) .tab-label,
+  .tab-active .tab-label {
+    -webkit-mask-image: linear-gradient(to left, transparent 18px, #000 30px);
+    mask-image: linear-gradient(to left, transparent 18px, #000 30px);
+  }
 }
 
 .tab-input {
@@ -949,16 +974,16 @@ kbd {
 
 /*
   La rama de una pestana en una rama aparte (hito 48, §6.38), y la de la
-  carpeta principal cuando su proyecto tiene alguna abierta. Como la insignia de
-  la CLI: adentro de la etiqueta, y se recorta con ella.
+  carpeta principal cuando su proyecto tiene alguna abierta. Va adentro de la
+  etiqueta, despues del nombre, y **en linea**: se recorta letra a letra con el
+  texto. Como bloque (`inline-block`) era una pieza que no se corta, y cuando no
+  entraba entera el navegador la escondia junto con todo lo que la seguia: la
+  pestana quedaba en `CC …` aunque le sobrara ancho (15-12-2026).
 */
 .tab-branch {
-  display: inline-block;
-  max-width: 12em;
+  display: inline;
   margin-right: 5px;
   padding: 0 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   border-radius: 3px;
   background: color-mix(in srgb, var(--tab-project-color, var(--accent)) 22%, transparent);
   font-family: "Cascadia Mono", Consolas, monospace;
@@ -970,10 +995,11 @@ kbd {
 
 /*
   La pestana de revision (hito 49): la misma forma que la de la rama, pero
-  con borde y sin relleno, para que no se confunda con ella.
+  con borde y sin relleno, para que no se confunda con ella. En linea, como la
+  rama: si no entra, se recorta y no se lleva el nombre consigo.
 */
 .tab-review {
-  display: inline-block;
+  display: inline;
   margin-right: 5px;
   padding: 0 3px;
   border: 1px dashed currentColor;

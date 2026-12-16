@@ -78,9 +78,9 @@ an [Android app](#the-android-app).
 
 ### With more than one CLI
 
-Each session and each tab shows a small badge with its CLI, and the `+` for a
-new tab lets you pick which one to open. With a single CLI you see none of
-this.
+Each session shows a small badge with its CLI, and so do the tabs when the open
+ones use more than one CLI. The `+` for a new tab lets you pick which one to
+open. With a single CLI you see none of this.
 
 <img src="assets/captura-clis.png" width="45%" alt="The projects sidebar with sessions from several CLIs, each with its badge, and the + menu with the five CLIs and their versions">
 

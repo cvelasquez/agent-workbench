@@ -2515,6 +2515,7 @@ export function App(): JSX.Element {
           onCloseTab={requestCloseTerminal}
           scheduled={scheduledByTerminal}
           narrator={narrator}
+          sessionTitles={sessionTitles}
           onRenameTab={renameTerminal}
           onNewTab={(agent, cwd) => openTerminal({ cwd: cwd ?? newTabCwd, ...(agent !== undefined ? { agent } : {}) })}
           newTabTargets={newTabTargets}

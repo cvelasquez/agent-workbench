@@ -79,9 +79,9 @@ Telefon aus und eine [Android-App](#die-android-app).
 
 ### Mit mehr als einer CLI
 
-Jede Sitzung und jeder Tab zeigt ein kleines Badge mit der jeweiligen CLI, und
-über das `+` für einen neuen Tab wählen Sie, welche geöffnet wird. Mit nur einer
-CLI sehen Sie davon nichts.
+Jede Sitzung zeigt ein kleines Badge mit ihrer CLI, die Tabs ebenfalls, wenn die
+offenen mehr als eine CLI verwenden. Über das `+` für einen neuen Tab wählen Sie,
+welche geöffnet wird. Mit nur einer CLI sehen Sie davon nichts.
 
 <img src="assets/captura-clis.png" width="45%" alt="Die Projektliste mit Sitzungen aus mehreren CLIs, jede mit ihrem Badge, und das Menü + mit den fünf CLIs und ihren Versionen">
 

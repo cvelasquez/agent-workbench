@@ -386,6 +386,12 @@ const json = (value) => JSON.stringify(value);
   check('y el mismo color de proyecto',
     /projectColor\(tabColorCwd\(terminal\)\)/.test(shell) && /projectColor\(tabColorCwd\(activeTerminal\)\)/.test(shell) &&
       /projectColor\(tabColorCwd\(terminal\)\)/.test(tabBar));
+  // 15-12-2026: el nombre primero, y la rama dentro del texto, en las dos.
+  const labelText = /<TabLabelText name=\{tabName\(terminal, sessionTitle\)\} branch=\{branch\} place=\{tabPlace\(terminal\)\} \/>/;
+  check('y la misma etiqueta: el nombre primero, después la rama y la carpeta',
+    labelText.test(shell) && labelText.test(tabBar) && !/<span className="tab-branch">/.test(shell));
+  check('arriba, la pestaña activa del teléfono también dice su título',
+    /defaultTabLabel\(activeTerminal, sessionTitles\.get\(activeTerminal\.terminalId\)\)/.test(shell));
 }
 
 // --- 7. La barra del hilo plegable (29-10-2026) ---------------------------------------
@@ -611,6 +617,19 @@ const json = (value) => JSON.stringify(value);
       /\n\.turn-user \{[^}]*padding: 8px 12px;[^}]*--turn-actions-bottom: 8px;/.test(css));
   check('y la línea de la hora crece a su alto: no pisan la última línea del texto',
     /\n {2}\.turn-actions ~ \.turn-meta \{\s*min-height: 26px;\s*\}/.test(touch));
+}
+
+// --- 10. La pestaña de la PC: la × y la rama no le quitan lugar al nombre (15-12-2026) ---
+// Con mouse la × va encima del final del nombre; en táctil se ve siempre y sigue en su lugar.
+{
+  const css = readFileSync(join(WEB, 'src', 'styles.css'), 'utf8');
+  const hoverBlocks = [...css.matchAll(/@media \(hover: hover\) \{([\s\S]*?)\r?\n\}/g)].map((match) => match[1]);
+  check('con mouse, la × de la pestaña va encima del final del nombre, que se desvanece debajo',
+    hoverBlocks.some((body) => /\.tab-close \{[^}]*position: absolute;/.test(body) && /\.tab-active \.tab-label \{[^}]*mask-image:/.test(body)));
+  check('y solo con mouse: fuera de ese bloque la × sigue en su lugar',
+    (css.match(/\.tab-close \{[^}]*position: absolute;/g) ?? []).length === 1);
+  check('la rama y la revisión van en línea: si no entran se recortan, y no esconden el nombre que sigue',
+    /\n\.tab-branch \{\s*display: inline;/.test(css) && /\n\.tab-review \{\s*display: inline;/.test(css));
 }
 
 console.log(failures === 0 ? '\nTodo bien.' : `\n${failures} fallo(s).`);

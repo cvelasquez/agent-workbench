@@ -78,9 +78,10 @@ ordinateur ou un téléphone, et une [application Android](#lapplication-android
 
 ### Avec plus d'une CLI
 
-Chaque session et chaque onglet affichent un petit badge avec leur CLI, et le
-bouton `+` qui ouvre un nouvel onglet vous laisse choisir quelle CLI lancer. Avec une
-seule CLI, vous ne voyez rien de tout cela.
+Chaque session affiche un petit badge avec sa CLI, et les onglets aussi quand
+ceux qui sont ouverts utilisent plus d'une CLI. Le bouton `+` qui ouvre un nouvel
+onglet vous laisse choisir quelle CLI lancer. Avec une seule CLI, vous ne voyez
+rien de tout cela.
 
 <img src="assets/captura-clis.png" width="45%" alt="La barre latérale des projets avec des sessions de plusieurs CLI, chacune avec son badge, et le menu + avec les cinq CLI et leurs versions">
 

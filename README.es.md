@@ -78,9 +78,9 @@ una [app de Android](#la-app-de-android).
 
 ### Con más de una CLI
 
-Cada sesión y cada pestaña muestran una pequeña insignia con su CLI, y el `+`
-de pestaña nueva te deja elegir con qué CLI abrirla. Con una sola CLI no ves
-nada de esto.
+Cada sesión muestra una pequeña insignia con su CLI, y las pestañas también
+cuando las abiertas usan más de una CLI. El `+` de pestaña nueva te deja elegir
+con qué CLI abrirla. Con una sola CLI no ves nada de esto.
 
 <img src="assets/captura-clis.png" width="45%" alt="La barra de proyectos con sesiones de varias CLIs, cada una con su insignia, y el menú + con las cinco CLIs y sus versiones">
 

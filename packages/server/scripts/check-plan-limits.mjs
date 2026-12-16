@@ -642,19 +642,28 @@ const limits = (fiveHour, sevenDay) => ({
   check('6.13 la palabra y el boton ocupan la misma celda, del ancho del mas ancho: cambiar uno por otro no mueve la fila',
     /\n\.meter-slot \{[^}]*display: inline-grid;/.test(css) && /\n\.meter-slot > \* \{\s*grid-area: 1 \/ 1;\s*\}/.test(css));
 
-  /** El cuerpo de un bloque `@media` o `@keyframes`, por conteo de llaves. */
-  const blockOf = (head) => {
-    const at = css.indexOf(`${head} {`);
-    if (at === -1 || css.indexOf(`${head} {`, at + 1) !== -1) return '';
-    let depth = 0;
-    for (let i = css.indexOf('{', at); i < css.length; i++) {
-      if (css[i] === '{') depth += 1;
-      else if (css[i] === '}' && --depth === 0) return css.slice(css.indexOf('{', at) + 1, i);
+  /**
+   * El cuerpo de un bloque `@media` o `@keyframes`, por conteo de llaves: el unico
+   * con esa cabecera o, con `containing`, el unico de ellos que lo nombra. Desde el
+   * 15-12-2026 hay mas de un `@media (hover: hover)`: el de la × de la pestana (§6.8).
+   */
+  const blockOf = (head, containing = null) => {
+    const bodies = [];
+    for (let at = css.indexOf(`${head} {`); at !== -1; at = css.indexOf(`${head} {`, at + 1)) {
+      let depth = 0;
+      for (let i = css.indexOf('{', at); i < css.length; i++) {
+        if (css[i] === '{') depth += 1;
+        else if (css[i] === '}' && --depth === 0) {
+          bodies.push(css.slice(css.indexOf('{', at) + 1, i));
+          break;
+        }
+      }
     }
-    return '';
+    const found = containing === null ? bodies : bodies.filter((body) => body.includes(containing));
+    return found.length === 1 ? found[0] : '';
   };
   const ruleIn = (body, selector) => body.match(new RegExp(`(?:^|[\\r\\n}])\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
-  const hoverBlock = blockOf('@media (hover: hover)');
+  const hoverBlock = blockOf('@media (hover: hover)', '.meter-compact');
   // El fundido propio de la palabra: con el del turno tardaria, y se veria encima del boton.
   const revealed = (body, how) =>
     /opacity: 0;\s*transition: opacity 0\.15s ease;/.test(ruleIn(body, `.meter-compact:${how} .meter-slot .meter-label`)) &&
