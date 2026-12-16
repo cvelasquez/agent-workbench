@@ -630,6 +630,19 @@ const json = (value) => JSON.stringify(value);
     (css.match(/\.tab-close \{[^}]*position: absolute;/g) ?? []).length === 1);
   check('la rama y la revisión van en línea: si no entran se recortan, y no esconden el nombre que sigue',
     /\n\.tab-branch \{\s*display: inline;/.test(css) && /\n\.tab-review \{\s*display: inline;/.test(css));
+
+  // El nombre y el cuadro de renombrar, con la letra de la ruta del encabezado (16-12-2026, pedido
+  // del usuario). Se compara contra `.meta`: si una cambia, la otra tiene que seguirla.
+  const ruleOf = (selector) => css.match(new RegExp(`\\n${selector.replace('.', '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
+  const declared = (rule, property) => rule.match(new RegExp(`(?:^|\\n)\\s*${property}: ([^;]+);`))?.[1] ?? null;
+  const pathFont = { family: declared(ruleOf('.meta'), 'font-family'), size: declared(ruleOf('.meta'), 'font-size') };
+  const sameAsPath = (selector) =>
+    pathFont.family !== null && pathFont.size !== null &&
+    declared(ruleOf(selector), 'font-family') === pathFont.family && declared(ruleOf(selector), 'font-size') === pathFont.size;
+  check('el nombre de la pestaña y el cuadro de renombrarla van con la letra de la ruta del encabezado',
+    sameAsPath('.tab-label') && sameAsPath('.tab-input'), JSON.stringify(pathFont));
+  check('con su alto de línea: la pestaña no cambia de alto, y renombrar no la agranda',
+    declared(ruleOf('.tab-label'), 'line-height') === '17px' && declared(ruleOf('.tab-input'), 'line-height') === '13px');
 }
 
 console.log(failures === 0 ? '\nTodo bien.' : `\n${failures} fallo(s).`);

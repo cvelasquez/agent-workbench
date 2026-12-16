@@ -838,11 +838,19 @@ kbd {
   }
 }
 
+/*
+  El nombre va con la letra de la ruta del encabezado (`.meta`): la misma
+  familia y el mismo tamano (16-12-2026, pedido del usuario). La linea guarda
+  los 17 px de la letra de antes, para que la pestana no cambie de alto.
+*/
 .tab-label {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  line-height: 17px;
 }
 
 /*
@@ -897,6 +905,13 @@ kbd {
   border-radius: 3px;
   color: var(--text);
   font: inherit;
+  /*
+    La letra del nombre (`.tab-label`), con una linea que cabe en sus 17 px:
+    renombrar ya no agranda la pestana (con la de antes crecia 4 px).
+  */
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  line-height: 13px;
   padding: 1px 4px;
   width: 150px;
 }
