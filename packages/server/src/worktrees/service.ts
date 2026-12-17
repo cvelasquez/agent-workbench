@@ -92,6 +92,7 @@ import { readCheckout, samePathShape } from './checkout.js';
 import {
   addWorktree,
   aheadBehind,
+  branchBroughtCommits,
   branchChangedFiles,
   branchCommit,
   branchCommits,
@@ -122,6 +123,7 @@ import {
   uncommittedChanges,
   uncommittedPaths,
   type UncommittedChanges,
+  type RefTips,
   type UpstreamTip,
   type WorktreeEntry,
 } from './git.js';
@@ -463,14 +465,24 @@ function toMerge(merge: { clean: boolean; files: string[] }): WorktreeMerge {
 }
 
 /**
- * true si una rama que creó la app sigue en el commit del que salió: no tiene
- * commits propios. Para git está integrada (`branch -d` la borra), pero no
- * trajo nada a su base, y llamarla "integrada" se lee como que lo hecho ya
- * entró. Sin el commit de salida (una rama que ya existía, un registro
- * anterior) no se sabe, y queda como antes.
+ * Lo que git contestó de unos commits, que no cambia mientras la clave sea la
+ * misma. Con tope, y sin recordar un fallo: el pedido siguiente lo vuelve a
+ * intentar.
  */
-function stillAtStart(record: Pick<WorktreeRecord, 'startCommit'> | null, tip: string | undefined): boolean {
-  return record !== null && record.startCommit !== null && tip !== undefined && tip === record.startCommit;
+function remembered(cache: Map<string, Promise<boolean | null>>, key: string, ask: () => Promise<boolean | null>): Promise<boolean | null> {
+  const known = cache.get(key);
+  if (known !== undefined) return known;
+  const pending = ask().catch(() => null);
+  cache.set(key, pending);
+  while (cache.size > PAIR_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+  void pending.then((value) => {
+    if (value === null && cache.get(key) === pending) cache.delete(key);
+  });
+  return pending;
 }
 
 export class WorktreeService extends EventEmitter {
@@ -480,6 +492,8 @@ export class WorktreeService extends EventEmitter {
   private readonly pairs = new Map<string, Promise<PairState | null>>();
   /** Si la rama remota de una base ya tiene la punta de una rama, por ese par de commits (`publishedIn`). */
   private readonly upstreamChecks = new Map<string, Promise<boolean | null>>();
+  /** Si una rama trajo commits desde que salió, por dónde salió y dónde está (`broughtNothing`). */
+  private readonly broughtChecks = new Map<string, Promise<boolean | null>>();
   private readonly replies = new Map<string, { stamp: string; text: Promise<string | null> }>();
   private activityTimer: NodeJS.Timeout | null = null;
   private readonly now: () => number;
@@ -819,7 +833,9 @@ export class WorktreeService extends EventEmitter {
         changes: changes === null ? null : changes.length,
         ahead: pair?.ahead ?? null,
         integrated:
-          pair === null ? null : pair.ahead === 0 && !stillAtStart(record ?? peer, entry.branch === null ? undefined : tips.get(entry.branch)),
+          pair === null || base === null || entry.branch === null
+            ? null
+            : pair.ahead === 0 && !(await this.broughtNothing(mainRoot, record ?? peer, base, entry.branch, { heads: tips, upstreams })),
         behind: pair?.behind ?? null,
         merge: pair?.merge ? toMerge(pair.merge) : null,
         overlaps: entry.branch !== null && !entry.isMain ? overlapsFor(entry.branch, touched, WORKTREE_ROW_FILES_MAX) : [],
@@ -827,6 +843,30 @@ export class WorktreeService extends EventEmitter {
         published: base !== null && entry.branch !== null ? await this.publishedIn(mainRoot, base, entry.branch, pair, tips, upstreams) : null,
       })),
     );
+  }
+
+  /**
+   * true si una rama sin nada adelante no le trajo nada a su base: sigue en el
+   * commit del que salió, o sólo se puso al día (17-12-2026). Para git es igual
+   * que una integrada (`branch -d` la borra), pero llamarla así se lee como que
+   * lo hecho en ella ya entró, y puede estar todo sin commit. También de una que
+   * no creó la app: dónde nació lo dice el registro de git. Si git no lo puede
+   * decir, no se sabe, y cuenta como integrada. Se recuerda por los dos commits
+   * de la rama.
+   */
+  private async broughtNothing(
+    mainRoot: string,
+    origin: Pick<WorktreeRecord, 'startCommit'> | null,
+    base: string,
+    branch: string,
+    tips: RefTips,
+  ): Promise<boolean> {
+    const start = origin?.startCommit ?? null;
+    const tip = tips.heads.get(branch);
+    if (tip === undefined) return false;
+    if (tip === start) return true;
+    const key = [path.resolve(mainRoot).toLowerCase(), base, branch, start ?? '', tip].join('\0');
+    return (await remembered(this.broughtChecks, key, () => branchBroughtCommits(mainRoot, base, branch, start, tips))) === false;
   }
 
   /**
@@ -849,21 +889,7 @@ export class WorktreeService extends EventEmitter {
     const branchTip = tips.get(branch);
     if (pair === null || pair.ahead === 0 || upstream === undefined || branchTip === undefined) return null;
     const key = [path.resolve(mainRoot).toLowerCase(), branchTip, upstream.commit].join('\0');
-    let pending = this.upstreamChecks.get(key);
-    if (pending === undefined) {
-      pending = commitContains(mainRoot, upstream.commit, branchTip).catch(() => null);
-      this.upstreamChecks.set(key, pending);
-      while (this.upstreamChecks.size > PAIR_CACHE_MAX) {
-        const oldest = this.upstreamChecks.keys().next().value;
-        if (oldest === undefined) break;
-        this.upstreamChecks.delete(oldest);
-      }
-      const settled = pending;
-      // Un fallo no se recuerda: el pedido siguiente lo vuelve a intentar.
-      void settled.then((value) => {
-        if (value === null && this.upstreamChecks.get(key) === settled) this.upstreamChecks.delete(key);
-      });
-    }
+    const pending = remembered(this.upstreamChecks, key, () => commitContains(mainRoot, upstream.commit, branchTip));
     return (await pending) === true ? upstream.name : null;
   }
 
@@ -987,11 +1013,14 @@ export class WorktreeService extends EventEmitter {
 
   /**
    * Hito 62. Si la base tiene los commits de la rama, para el aviso al agente:
-   * por la rama, o por el commit donde quedó si se borró. null si no se sabe.
+   * por la rama, o por el commit donde quedó si se borró. null si no se sabe, y
+   * en una que se borró sin haber traído ninguno (`removeFolder`): no hay
+   * commits suyos de los que hablar.
    */
   private async branchIntegrated(record: WorktreeRecord): Promise<boolean | null> {
     if ((await branchCommit(record.mainRoot, record.branch)) !== null) return isIntegrated(record.mainRoot, record.branch, record.base);
-    return record.endCommit === null ? null : commitIntegrated(record.mainRoot, record.endCommit, record.base);
+    if (record.endCommit === null || record.endCommit === record.startCommit) return null;
+    return commitIntegrated(record.mainRoot, record.endCommit, record.base);
   }
 
   /** Hito 62. Anota en la rama que una conversación suya volvió. Reemplaza una vuelta anterior de la misma. */
@@ -1085,7 +1114,8 @@ export class WorktreeService extends EventEmitter {
     // Sólo la que creó la app: una que ya existía no se borra nunca.
     const deletesBranch = record.createdBranch && integrated === true;
     // Se borra igual (no tiene nada que perder), pero el diálogo no la llama integrada.
-    const branchUnused = deletesBranch && stillAtStart(record, (await branchCommit(record.mainRoot, record.branch)) ?? undefined);
+    const branchUnused =
+      deletesBranch && (await this.broughtNothing(record.mainRoot, record, record.base, record.branch, await refTips(record.mainRoot)));
     // Con pestañas de la app adentro, la prueba daría "en uso" por ellas mismas: se mira al confirmar.
     let inUse = !onDisk ? false : tabs.length > 0 ? null : await folderInUse(record.path);
     const holders = inUse === true ? await this.holdersOf(record.path) : [];
@@ -1164,7 +1194,8 @@ export class WorktreeService extends EventEmitter {
 
     const back = await this.checkReturns(record, plan, returning);
     if (back === null) return this.removeFolder(record, plan, discardConflicts, closeTab, discardUntracked, new Set());
-    const integrated = await this.branchIntegrated(record);
+    // Con la rama todavía ahí, que no trajo commits lo sabe el plan.
+    const integrated = plan.branchUnused ? null : await this.branchIntegrated(record);
     const moved: { terminalId: TerminalId; hadCli: boolean }[] = [];
     try {
       await this.moveBack(record, back.tabs, moved);
@@ -1329,7 +1360,12 @@ export class WorktreeService extends EventEmitter {
     // Dónde quedó, antes de borrarla: volver a abrir sus conversaciones la crea ahí (20-10-2026).
     const endCommit = await branchCommit(record.mainRoot, record.branch);
     const branchDeleted = plan.deletesBranch && (await deleteBranch(record.mainRoot, record.branch)).code === 0;
-    await this.deps.store.update(id, { removedAt: this.now(), endCommit: endCommit ?? record.endCommit });
+    await this.deps.store.update(id, {
+      removedAt: this.now(),
+      endCommit: endCommit ?? record.endCommit,
+      // El registro de git se borró con la rama: que no trajo nada se anota acá, como si hubiera salido de donde quedó.
+      ...(plan.branchUnused && branchDeleted && endCommit !== null ? { startCommit: endCommit } : {}),
+    });
     // Sus copias de origen ya no hacen falta: volver a abrirla copia las notas otra vez.
     await this.pruneNoteBases();
     this.changed();

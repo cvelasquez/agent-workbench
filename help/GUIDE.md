@@ -496,9 +496,11 @@ other folders, each compared with the branch it came out of, its base:
 - **already in origin/main:** the branch's commits already reached the remote,
   because the agent pushed them. **Merge into main** still brings your local
   main up to date.
-- **✓ Merged into main**, in green: main has every commit of the branch. Below
-  it, **Removing it loses no commits: they're already in main**, when nothing
-  is left uncommitted.
+- **✓ Merged into main**, in green: the branch made commits, and main has every
+  one of them. Below it, **Removing it loses no commits: they're already in
+  main**, when nothing is left uncommitted. A branch that only caught up with
+  main, without commits of its own, doesn't say it: it says **no changes**, or
+  how many files are uncommitted.
 - The last review, if there was one: **Codex review: ready to merge**, **asks
   for changes** or **in progress**.
 - **folder removed:** a branch the app created, whose folder was removed and
@@ -600,10 +602,12 @@ merged isn't deleted: only its folder goes, and the branch stays in Changes, to
 merge it or reopen it. Its conversations can always be reopened from the
 sidebar.
 
-**"Merge into main" disappeared.** The branch has nothing that main lacks: it's
-merged (the row says **✓ Merged into main**), and only **Remove** is left. If
-the merge window ended with something in red, that was the removal stopping,
-not the merge failing.
+**"Merge into main" disappeared.** The branch has no commits that main lacks.
+Either it's merged (the row says **✓ Merged into main**), and only **Remove** is
+left, or its agent hasn't committed its work yet: the row says **2 uncommitted**,
+and there's nothing to merge until you ask the agent to commit it. If the merge
+window ended with something in red, that was the removal stopping, not the merge
+failing.
 
 **Two branches changed the same file.** The rows warn early (**touches it
 too**, **conflicts in…**). The first branch merges normally. Then the second

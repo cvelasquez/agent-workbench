@@ -136,10 +136,12 @@ export interface WorktreeRecord {
   /** true si la creó la app (`worktree add -b`): sólo esa se borra, y sólo integrada. */
   createdBranch: boolean;
   /**
-   * El commit del que salió una rama nueva. Mientras la rama siga ahí no tiene
-   * commits propios, y Cambios no la llama "integrada" (arreglo del 20-10-2026:
-   * una rama recién creada decía "integrada"). null en una rama que ya existía
-   * y en un registro de antes del arreglo.
+   * El commit del que salió una rama nueva. Con él se sabe si trajo algo a su
+   * base, y Cambios no llama "integrada" a una que no (arreglos del 20-10-2026,
+   * la recién creada, y del 17-12-2026, la que sólo se puso al día). Al borrar
+   * una así, pasa a ser el commit donde quedó (`removeFolder`). null en una
+   * rama que ya existía y en un registro de antes del primer arreglo: ahí lo
+   * dice el registro de git, si todavía llega hasta donde nació.
    */
   startCommit: string | null;
   /** Si se copiaron las instrucciones y la memoria ignoradas. */

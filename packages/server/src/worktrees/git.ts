@@ -351,6 +351,12 @@ export interface UpstreamTip {
   commit: string;
 }
 
+/** Dónde está cada rama local y la remota que sigue, si sigue a una. */
+export interface RefTips {
+  heads: ReadonlyMap<string, string>;
+  upstreams: ReadonlyMap<string, UpstreamTip>;
+}
+
 /**
  * Las puntas de las ramas locales, como `branchTips`, y la rama remota que
  * sigue cada una (su upstream), en un solo proceso (09-12-2026). La punta de la
@@ -395,6 +401,109 @@ export async function commitContains(cwd: string, descendant: string, ancestor: 
   if (result.code === 0) return true;
   if (result.code === 1) return false;
   return null;
+}
+
+/** Un movimiento de una ref, según el registro que git lleva de ella en esta PC (su reflog). */
+interface RefMove {
+  /** A qué commit fue. */
+  commit: string;
+  /** Cuándo, en segundos. */
+  at: number;
+  /** Qué la movió, como lo escribe git: `commit: …`, `merge main: Fast-forward`. */
+  text: string;
+}
+
+/** Los movimientos de una ref, del más nuevo al más viejo: vacío sin registro. null si git no pudo. */
+async function refMoves(cwd: string, ref: string): Promise<RefMove[] | null> {
+  const result = await read(cwd, ['log', '-g', '--date=unix', '--format=%H%x00%gd%x00%gs', ref, '--']);
+  if (result.code !== 0) return null;
+  const moves: RefMove[] = [];
+  for (const line of result.stdout.split(/\r?\n/)) {
+    const [commit, selector, text] = line.split('\0');
+    const at = /@\{(\d+)\}$/.exec(selector ?? '')?.[1];
+    if (commit === undefined || at === undefined || !/^[0-9a-f]{40,64}$/.test(commit)) continue;
+    moves.push({ commit, at: Number(at), text: text ?? '' });
+  }
+  return moves;
+}
+
+/**
+ * Qué hizo un movimiento, por lo que git escribe de él (medido con 2.56):
+ *
+ *  - `made`: creó commits en la rama;
+ *  - `caught-up`: un rebase que no le dejó nada encima de donde la puso;
+ *  - `moved`: la llevó a un commit que ya existía, sin decir de quién, o no se sabe.
+ *
+ * Pura: la prueba el chequeo.
+ */
+export function moveKind(move: Omit<RefMove, 'at'>): 'made' | 'caught-up' | 'moved' {
+  // Primero: el asunto de un commit puede decir cualquier cosa, también ": Fast-forward".
+  if (/^(?:commit|revert|am)\b|^cherry-pick: (?!fast-forward$)/.test(move.text)) return 'made';
+  const onto = / \(finish\): .* onto ([0-9a-f]{40,64})$/.exec(move.text)?.[1];
+  if (onto !== undefined) return onto === move.commit ? 'caught-up' : 'made';
+  return move.text.includes(': Merge made by ') ? 'made' : 'moved';
+}
+
+/**
+ * true si la rama trajo commits desde que nació; false si sólo fue a commits
+ * que su base ya tenía, al ponerse al día o al deshacer los suyos (17-12-2026).
+ * Es para una rama sin nada adelante: integrada o recién puesta al día, está en
+ * el mismo commit, y lo único que las distingue es cómo llegó.
+ *
+ * Trajo algo si un commit hecho en ella sigue en su historia, o si fue a uno que
+ * en ese momento no tenían ni la base ni su remota (`origin/main`): el de otra
+ * rama que se llevó entera. Un commit suyo que un rebase dejó afuera no cuenta,
+ * aunque sea porque la base ya tenía el mismo cambio: git no dice por qué.
+ *
+ * `start` es el commit del que salió, si la app lo anotó. De una que creó otro
+ * con git lo dice su registro, y ese commit también se mira: pudo nacer con los
+ * de otra rama, como la que sigue a una remota.
+ *
+ * null si no se sabe: git no pudo, o su registro no empieza donde nació la rama
+ * (no lo lleva, ya borró lo viejo, o la rama se creó otra vez).
+ */
+export async function branchBroughtCommits(
+  cwd: string,
+  base: string,
+  branch: string,
+  start: string | null,
+  tips: RefTips,
+): Promise<boolean | null> {
+  const moves = (await refMoves(cwd, `refs/heads/${branch}`)) ?? [];
+  const [last, born] = [moves.at(0), moves.at(-1)];
+  if (last === undefined || born === undefined) return null;
+  if (start === null ? !born.text.startsWith('branch: Created from ') : born.commit !== start) return null;
+  const [since, keepsBorn] = await Promise.all([
+    read(cwd, ['rev-list', `refs/heads/${branch}`, '--not', born.commit, '--']),
+    start === null ? commitContains(cwd, last.commit, born.commit) : false,
+  ]);
+  if (since.code !== 0 || keepsBorn === null) return null;
+  // Un commit que la rama deshizo o reescribió ya no está en su historia: no cuenta.
+  const history = new Set([...since.stdout.split(/\r?\n/), ...(keepsBorn ? [born.commit] : [])]);
+  const kept = moves.filter((move) => history.has(move.commit));
+  if (kept.some((move) => moveKind(move) === 'made')) return true;
+  const unclear = kept.filter((move) => moveKind(move) === 'moved');
+  if (unclear.length === 0) return false;
+
+  // El registro de la base y el de su remota se leen una vez: una rama puede haberse puesto al día muchas veces.
+  const upstream = tips.upstreams.get(base);
+  const bases = await Promise.all(
+    [
+      { ref: `refs/heads/${base}`, now: tips.heads.get(base) ?? '' },
+      ...(upstream === undefined ? [] : [{ ref: `${REMOTES_PREFIX}${upstream.name}`, now: upstream.commit }]),
+    ].map(async ({ ref, now }) => ({ now, moves: (await refMoves(cwd, ref)) ?? [] })),
+  );
+  let unsure = false;
+  for (const move of unclear) {
+    // Dónde estaba cada una en ese momento. Una remota recién clonada no tiene registro (medido): no se movió.
+    const then = bases.map((entry) => (entry.moves.find((each) => each.at <= move.at) ?? entry.moves.at(-1))?.commit ?? entry.now);
+    if (then.includes(move.commit)) continue;
+    const had = await Promise.all(then.map((commit) => commitContains(cwd, commit, move.commit)));
+    if (had.includes(true)) continue;
+    if (!had.includes(null)) return true;
+    unsure = true;
+  }
+  return unsure ? null : false;
 }
 
 /**

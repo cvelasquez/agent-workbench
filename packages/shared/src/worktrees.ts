@@ -254,9 +254,10 @@ export interface WorktreeRow {
   /** Commits que la base no tiene; null si no se pudo leer. */
   ahead: number | null;
   /**
-   * true si la base ya tiene todos sus commits; null si no se pudo leer. Desde
-   * el 20-10-2026, false en una rama que creó la app y todavía no tiene commits
-   * propios: no trajo nada (para git sí está integrada, y quitarla la borra).
+   * true si la base ya tiene todos sus commits; null si no se pudo leer. false en
+   * una rama que no trajo ninguno, recién creada (20-10-2026) o puesta al día
+   * (17-12-2026): para git sí está integrada, y quitarla la borra. Si no se
+   * puede saber si trajo alguno, true.
    */
   integrated: boolean | null;
   /** Hito 49. Commits que la base ganó desde que salió la rama ("main avanzó 2"); null si no se compara. */
@@ -365,8 +366,9 @@ export interface WorktreeRemovePlan {
   deletesBranch: boolean;
   /**
    * true si se borra porque no tiene commits propios (sigue en el commit del que
-   * salió), y no porque lo suyo ya esté en la base: el diálogo no la llama
-   * integrada. Del 20-10-2026; un servidor anterior no lo manda: false.
+   * salió, o sólo se puso al día), y no porque lo suyo ya esté en la base: el
+   * diálogo no la llama integrada. Del 20-10-2026; un servidor anterior no lo
+   * manda: false.
    */
   branchUnused: boolean;
   /**
