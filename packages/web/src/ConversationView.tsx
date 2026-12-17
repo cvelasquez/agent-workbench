@@ -29,24 +29,25 @@
  *    bytes se buscan en el archivo solo cuando hay que dibujarlos.
  */
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type {
-  AgentId,
-  AgentInfo,
-  AnswerSelection,
-  ConversationEvent,
-  ConversationImageRequestSource,
-  ConversationPart,
-  ConversationQuestionPart,
-  ConversationSubagent,
-  ConversationToolResultPart,
-  ContextWindowSource,
-  PlanLimitWindow,
-  QueuedPrompt,
-  ScheduledMessage,
-  StatusLineState,
-  TerminalActivity,
-  TerminalId,
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  splitReplies,
+  type AgentId,
+  type AgentInfo,
+  type AnswerSelection,
+  type ConversationEvent,
+  type ConversationImageRequestSource,
+  type ConversationPart,
+  type ConversationQuestionPart,
+  type ConversationSubagent,
+  type ConversationToolResultPart,
+  type ContextWindowSource,
+  type PlanLimitWindow,
+  type QueuedPrompt,
+  type ScheduledMessage,
+  type StatusLineState,
+  type TerminalActivity,
+  type TerminalId,
 } from '@agent-workbench/shared';
 import { scheduledActionable, scheduledStateText } from './scheduled-ui.js';
 import {
@@ -108,6 +109,8 @@ import { nextUrl } from './inline-markup.js';
 import { Markdown } from './Markdown.js';
 import { toolCategory, toolRunSummary } from './tool-categories.js';
 import { imageKey } from './queued-images.js';
+import { findQuotedEvent, quotableText, quoteToUse } from './reply-quote.js';
+import { ThreadQuote } from './ReplyQuote.js';
 import type { ConversationFeed } from './useConversation.js';
 import type { FileLinks } from './useFileLinks.js';
 import { isPromptEvent } from './rewind-ui.js';
@@ -474,6 +477,10 @@ interface ConversationViewProps {
   onCancelScheduled?: (id: string) => void;
   /** Lo manda ya, con las reglas de siempre. */
   onSendScheduledNow?: (id: string) => void;
+  /** El nombre de la CLI de la pestana: de quien es un mensaje citado (hito 67, §6.42). */
+  agentLabel?: string;
+  /** "Responder" en un mensaje del agente: su texto va al cuadro como cita. Sin el, no hay boton. */
+  onReply?: (quote: string) => void;
 }
 
 /**
@@ -482,6 +489,53 @@ interface ConversationViewProps {
  * pasarlo de mano en mano es tocar cada tarjeta para llegar a un parrafo.
  */
 const FileLinksContext = createContext<FileLinks | null>(null);
+
+/**
+ * Lo que el recuadro de una cita ("Responder", hito 67, §6.42) necesita del
+ * hilo: de quien es el mensaje citado y como ir a el. Por contexto, igual que
+ * los enlaces: se dibuja en el hilo, en la cola y en los programados.
+ */
+interface QuoteHost {
+  /** El nombre de la CLI de la pestana. */
+  who: string;
+  /**
+   * Va al mensaje del agente que dice eso, el mas cercano por encima de
+   * `beforeId` (o del final, con null). false si no esta cargado.
+   */
+  goTo: (quote: string, beforeId: string | null) => boolean;
+}
+const QuoteContext = createContext<QuoteHost | null>(null);
+
+/**
+ * Lo seleccionado con el mouse dentro de lo que dijo un mensaje, o null.
+ *
+ * De una seleccion que abarca mas (otro mensaje, la hora del pie) cuenta solo
+ * lo que cae adentro. Se lee de la seleccion y no del rango: solo ella separa
+ * los parrafos y deja afuera lo que no se puede seleccionar, como el boton de
+ * copiar de un bloque de codigo.
+ */
+function selectedTextIn(card: HTMLElement | null): string | null {
+  const selection = window.getSelection();
+  if (card === null || selection === null || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const selected = selection.getRangeAt(0).cloneRange();
+  const pieces: string[] = [];
+  for (const part of card.querySelectorAll<HTMLElement>(':scope > .part-text')) {
+    if (!selected.intersectsNode(part)) continue;
+    const inside = document.createRange();
+    inside.selectNodeContents(part);
+    if (selected.compareBoundaryPoints(Range.START_TO_START, inside) > 0) {
+      inside.setStart(selected.startContainer, selected.startOffset);
+    }
+    if (selected.compareBoundaryPoints(Range.END_TO_END, inside) < 0) {
+      inside.setEnd(selected.endContainer, selected.endOffset);
+    }
+    selection.removeAllRanges();
+    selection.addRange(inside);
+    pieces.push(selection.toString().trim());
+  }
+  const text = pieces.filter((piece) => piece.length > 0).join('\n\n');
+  return text.length === 0 ? null : text;
+}
 
 export function ConversationView({
   view,
@@ -527,6 +581,8 @@ export function ConversationView({
   scheduled = NO_SCHEDULED,
   onCancelScheduled,
   onSendScheduledNow,
+  agentLabel = '',
+  onReply,
 }: ConversationViewProps): JSX.Element {
   const {
     events,
@@ -790,7 +846,7 @@ export function ConversationView({
   const matches = useMemo(() => {
     if (needle.length === 0) return [];
     return cards
-      .filter((card) => matchesThreadSearch(card.parts, needle))
+      .filter((card) => matchesThreadSearch(card.parts, needle, card.event.role === 'user'))
       .map((card) => card.event.eventId);
   }, [cards, needle, locale]);
 
@@ -871,10 +927,38 @@ export function ConversationView({
     setJumpHint(false);
   }, [terminalId, spanIn]);
 
-  // El temporizador del aviso es de esta vista: al desmontar no queda corriendo.
+  /*
+    Ir al mensaje que cita una respuesta (hito 67, §6.42). Se busca al hacer
+    clic y no antes: es por texto, y casi nunca hace falta. El original queda
+    marcado un momento, que en un hilo largo es lo que dice cual es.
+  */
+  const [quotedId, setQuotedId] = useState<string | null>(null);
+  const quotedTimer = useRef<number | null>(null);
+  const shownEventsRef = useRef(shownEvents);
+  shownEventsRef.current = shownEvents;
+  const goToQuoted = useCallback((quote: string, beforeId: string | null): boolean => {
+    const container = scrollRef.current;
+    const id = findQuotedEvent(shownEventsRef.current, quote, beforeId);
+    const card = id === null ? undefined : cardRefs.current.get(id);
+    if (container === null || card === undefined) return false;
+    stickToBottom.current = false;
+    // Uno mas alto que la vista se lee desde arriba; centrado, quedaria por la mitad.
+    card.scrollIntoView({ block: card.offsetHeight > container.clientHeight ? 'start' : 'center' });
+    setQuotedId(id);
+    if (quotedTimer.current !== null) window.clearTimeout(quotedTimer.current);
+    quotedTimer.current = window.setTimeout(() => {
+      quotedTimer.current = null;
+      setQuotedId(null);
+    }, QUOTED_MARK_MS);
+    return true;
+  }, []);
+  const quoteHost = useMemo<QuoteHost>(() => ({ who: agentLabel, goTo: goToQuoted }), [agentLabel, goToQuoted]);
+
+  // Los temporizadores son de esta vista: al desmontar no quedan corriendo.
   useEffect(
     () => () => {
       if (jumpHintTimer.current !== null) window.clearTimeout(jumpHintTimer.current);
+      if (quotedTimer.current !== null) window.clearTimeout(quotedTimer.current);
     },
     [],
   );
@@ -1269,6 +1353,7 @@ export function ConversationView({
 
   return (
     <FileLinksContext.Provider value={fileLinks}>
+    <QuoteContext.Provider value={quoteHost}>
     <div className="conversation-pane">
       <div ref={barRef} className={`conversation-search${toolsOpen ? '' : ' thread-tools-closed'}`}>
         {/*
@@ -1445,11 +1530,13 @@ export function ConversationView({
                   results={results}
                   needle={needle}
                   isMatch={block.card.event.eventId === activeMatchId}
+                  isQuoted={block.card.event.eventId === quotedId}
                   copied={copiedId === block.card.event.eventId}
                   showEffort={effortShown.has(block.card.event.eventId)}
                   images={images}
                   onRequestImage={requestImage}
                   onCopy={() => copyCard(block.card)}
+                  onReply={onReply}
                   onRewind={onRewind}
                   rewindBlocked={rewindBlocked}
                   register={registerCard}
@@ -1600,9 +1687,13 @@ export function ConversationView({
         <WakeBar presence={cliPresence} exitCode={exitCode} waking={waking} onWake={onWakeCli} />
       )}
     </div>
+    </QuoteContext.Provider>
     </FileLinksContext.Provider>
   );
 }
+
+/** Cuanto queda marcado el mensaje original de una cita: lo que dura `turn-quoted` en `styles.css`. */
+const QUOTED_MARK_MS = 1_800;
 
 /** Cada cuanto se redibuja la fila de estado mientras cuenta tiempo. */
 const STATUS_TICK_MS = 1_000;
@@ -1839,10 +1930,14 @@ interface MessageBlockProps {
   results: Map<string, ConversationToolResultPart>;
   needle: string;
   isMatch: boolean;
+  /** true un momento, despues de llegar desde una cita (§6.42). */
+  isQuoted?: boolean;
   copied: boolean;
   images: Record<string, string | null>;
   onRequestImage: (eventId: string, index: number, source: ConversationImageRequestSource) => void;
   onCopy: () => void;
+  /** "Responder" (§6.42). Solo lo lleva un mensaje del agente que dijo algo. */
+  onReply?: (quote: string) => void;
   /** Sin el no hay "volver aqui". */
   onRewind?: (eventId: string) => void;
   rewindBlocked?: boolean;
@@ -1862,10 +1957,12 @@ function MessageBlock({
   results,
   needle,
   isMatch,
+  isQuoted = false,
   copied,
   images,
   onRequestImage,
   onCopy,
+  onReply,
   onRewind,
   rewindBlocked = false,
   register,
@@ -1876,6 +1973,9 @@ function MessageBlock({
 }: MessageBlockProps): JSX.Element {
   const { event } = card;
   const mine = event.role === 'user';
+  const cardRef = useRef<HTMLElement | null>(null);
+  // Lo que se cita al responder: lo que dijo, no las herramientas de su tarjeta (Antigravity y Pi las traen).
+  const quotable = mine || onReply === undefined ? null : quotableText(card.parts);
   // Con la hora de este mensaje: la pregunta de un proceso anterior de la CLI ya no espera (§5.5.3).
   const questionLock = questionCardLock(questionTab, event.at);
 
@@ -1896,8 +1996,11 @@ function MessageBlock({
 
   return (
     <article
-      ref={(element) => register(event.eventId, element)}
-      className={`turn turn-${event.role}${isMatch ? ' turn-match' : ''}`}
+      ref={(element) => {
+        cardRef.current = element;
+        register(event.eventId, element);
+      }}
+      className={`turn turn-${event.role}${isMatch ? ' turn-match' : ''}${isQuoted ? ' turn-quoted' : ''}`}
     >
       {/*
         Las acciones aparecen al pasar el mouse, y solo los mensajes propios
@@ -1937,7 +2040,16 @@ function MessageBlock({
         />
       ))}
 
-      <TurnFooter event={event} mine={mine} showEffort={showEffort} />
+      <TurnFooter
+        event={event}
+        mine={mine}
+        showEffort={showEffort}
+        onReply={
+          quotable === null || onReply === undefined
+            ? undefined
+            : () => onReply(quoteToUse(quotable, selectedTextIn(cardRef.current)))
+        }
+      />
     </article>
   );
 }
@@ -1998,7 +2110,7 @@ function QueuedPrompts({
     <div className="queued-prompts">
       {queue.map((prompt) => (
         <article key={prompt.id} className={`turn turn-user turn-pending${prompt.forced === true ? ' turn-pending-forced' : ''}`}>
-          {prompt.text.length > 0 && <OwnText text={prompt.text} truncated={prompt.truncated} needle="" />}
+          {prompt.text.length > 0 && <OwnText text={prompt.text} truncated={prompt.truncated} needle="" eventId={null} />}
           {/* Las miniaturas, como en el hilo; los bytes se piden por el id del mensaje (§6.35). */}
           {prompt.images > 0 && (
             <div className="turn-pending-images">
@@ -2102,7 +2214,7 @@ function ScheduledPrompts({
             key={message.id}
             className={`turn turn-user turn-pending turn-scheduled${failed ? ' turn-scheduled-failed' : ''}`}
           >
-            <OwnText text={message.text} truncated={false} needle="" />
+            <OwnText text={message.text} truncated={false} needle="" eventId={null} />
             <div className="turn-meta">
               <span className="turn-who">{t('thread.turn.you')}</span>
               <span className={`turn-scheduled-state${failed ? ' is-failed' : ''}`} role={failed ? 'alert' : undefined}>
@@ -2174,8 +2286,24 @@ function ToolGroup({
   );
 }
 
-/** Hora, duracion y esfuerzo. Todo sale del archivo; nada se deduce. */
-function TurnFooter({ event, mine, showEffort }: { event: ConversationEvent; mine: boolean; showEffort: boolean }): JSX.Element {
+/**
+ * Hora, duracion y esfuerzo. Todo sale del archivo; nada se deduce.
+ *
+ * En un mensaje del agente, tambien "Responder" (hito 67, §6.42). Va aca y no
+ * con copiar, arriba a la derecha: se decide al terminar de leer, y en uno largo
+ * la esquina de arriba ya no esta a la vista.
+ */
+function TurnFooter({
+  event,
+  mine,
+  showEffort,
+  onReply,
+}: {
+  event: ConversationEvent;
+  mine: boolean;
+  showEffort: boolean;
+  onReply?: () => void;
+}): JSX.Element {
   const time = event.at > 0 ? formatTime(event.at) : '';
   const bits: string[] = [];
   // La duracion sale de la propia CLI (`system/turn_duration`), no de restar
@@ -2203,6 +2331,27 @@ function TurnFooter({ event, mine, showEffort }: { event: ConversationEvent; min
           {bit}
         </span>
       ))}
+      {onReply !== undefined && (
+        <button
+          className="turn-reply"
+          // Apretar un boton suelta lo seleccionado, y es lo que se va a citar.
+          onMouseDown={(press) => press.preventDefault()}
+          onClick={onReply}
+          title={t('thread.replyTitle')}
+        >
+          <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true">
+            <path
+              d="M9.5 5 4 10.5 9.5 16M4 10.5h9.5A6.5 6.5 0 0 1 20 17v2"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {t('thread.reply')}
+        </button>
+      )}
     </div>
   );
 }
@@ -2243,7 +2392,7 @@ function PartView({
       // plegado si es largo, con cada texto pegado en su ficha (hito 35). Lo
       // del asistente se renderiza como markdown.
       return mine ? (
-        <OwnText text={part.text} truncated={part.truncated} needle={needle} />
+        <OwnText text={part.text} truncated={part.truncated} needle={needle} eventId={eventId} />
       ) : (
         <div className="part-text">
           <Markdown text={part.text} needle={needle} codeLink={fileLinks?.code} localLink={fileLinks?.link} />
@@ -2595,8 +2744,54 @@ function QuestionCard({
 }
 
 /**
- * Un mensaje propio, con cada texto pegado desde el cuadro en su ficha (hito
- * 35, §6.24).
+ * Un mensaje propio: el mensaje del agente que cita en su recuadro (hito 67,
+ * §6.42) y lo escrito debajo. Viaja al reves, con la cita al final
+ * (`reply-quote.ts`); se dibuja como se lee. Sin cita, como siempre.
+ *
+ * `eventId` es el del mensaje, para buscar el original por encima de el; null
+ * en los que todavia no estan en el hilo (en cola, programados).
+ */
+function OwnText({
+  text,
+  truncated,
+  needle,
+  eventId,
+}: {
+  text: string;
+  truncated: boolean;
+  needle: string;
+  eventId: string | null;
+}): JSX.Element {
+  const host = useContext(QuoteContext);
+  const replies = splitReplies(text, truncated);
+  if (replies.every((reply) => reply.quote === null)) {
+    return <WrittenText text={text} truncated={truncated} needle={needle} />;
+  }
+  return (
+    <div className="part-own">
+      {replies.map(({ text: written, quote, complete }, index) => (
+        <Fragment key={index}>
+          {quote !== null && (
+            <ThreadQuote
+              who={host?.who ?? ''}
+              quote={quote}
+              complete={complete}
+              onOpen={() => host?.goTo(quote, eventId) ?? false}
+            />
+          )}
+          {written.length > 0 && (
+            // El recorte del transporte cae en lo ultimo: en la cita, que lo dice ella, o en este texto.
+            <WrittenText text={written} truncated={truncated && complete && index === replies.length - 1} needle={needle} />
+          )}
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Lo escrito de un mensaje propio, con cada texto pegado desde el cuadro en su
+ * ficha (hito 35, §6.24).
  *
  * El cuadro manda cada texto pegado entre su linea de inicio y la de fin, y
  * arriba de lo escrito. Plegado como un texto mas, lo que se veia eran las
@@ -2604,7 +2799,7 @@ function QuestionCard({
  * cada uno es una ficha cerrada con su numero y sus lineas, y lo escrito se ve
  * entero. Un mensaje sin textos pegados se dibuja como siempre.
  */
-function OwnText({ text, truncated, needle }: { text: string; truncated: boolean; needle: string }): JSX.Element {
+function WrittenText({ text, truncated, needle }: { text: string; truncated: boolean; needle: string }): JSX.Element {
   const segments = splitPastedBlocks(text, truncated);
   const only = segments.length === 1 ? segments[0] : undefined;
   if (only !== undefined && only.kind === 'text') {

@@ -978,6 +978,17 @@ export interface AgentInput {
    */
   readonly endBeforeSubmit?: boolean;
   /**
+   * Si la cita de una respuesta ("Responder", hito 67, §6.42) va en un pegado
+   * propio, despues del de lo escrito y en el mismo write. Ausente es false:
+   * todo junto, como cualquier mensaje.
+   *
+   * Existe por la CLI que envuelve lo pegado y le dice al modelo que ahi puede
+   * haber instrucciones que el usuario no escribio (§4.4.2). Una cita pasa
+   * siempre su umbral: en un solo pegado, un "si, hazlo" quedaria adentro con
+   * ella. Aparte, lo escrito queda como escrito y solo la cita como pegada.
+   */
+  readonly quoteApart?: boolean;
+  /**
    * Cuanto despues del lanzamiento se le puede escribir un mensaje (hito 35).
    * Ausente es 0.
    *

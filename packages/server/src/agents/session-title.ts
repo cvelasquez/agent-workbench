@@ -11,7 +11,7 @@
  * tercer consumidor (hito 26).
  */
 
-import { pastedBlockPattern, pastedBoundaryPattern } from '@agent-workbench/shared';
+import { pastedBlockPattern, pastedBoundaryPattern, splitReplies, withoutReplyQuotes } from '@agent-workbench/shared';
 
 /** Largo maximo de un titulo en la barra. */
 export const TITLE_MAX_LENGTH = 90;
@@ -27,7 +27,7 @@ export const UNTITLED_SESSION_TITLE = 'Sesion sin titulo';
  * listado.
  */
 export function toTitle(raw: string): string {
-  let text = withoutPastedText(raw)
+  let text = withoutPastedText(withoutQuotedText(raw))
     .replace(/<[^>]{1,80}>/g, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/\s+/g, ' ')
@@ -37,6 +37,15 @@ export function toTitle(raw: string): string {
     text = `${text.slice(0, TITLE_MAX_LENGTH - 1).trimEnd()}…`;
   }
   return text;
+}
+
+/**
+ * Lo escrito, sin el mensaje del agente que cita (hito 67, §6.42). Si no se
+ * escribio nada mas (una imagen sola), lo citado, sin la marca.
+ */
+function withoutQuotedText(raw: string): string {
+  const typed = withoutReplyQuotes(raw);
+  return typed.trim().length > 0 ? typed : splitReplies(raw).map((piece) => piece.quote ?? piece.text).join('\n');
 }
 
 /**

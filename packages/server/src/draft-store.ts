@@ -174,7 +174,7 @@ function keyOf(owner: DraftOwner): string {
 }
 
 function copyOf(draft: ComposerDraft): ComposerDraft {
-  return { text: draft.text, pasted: draft.pasted.map((paste) => ({ ...paste })) };
+  return { ...draft, pasted: draft.pasted.map((paste) => ({ ...paste })) };
 }
 
 function parseEntry(value: unknown): StoredDraft | null {

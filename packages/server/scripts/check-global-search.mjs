@@ -34,6 +34,8 @@
  *    nuevos en orden, espaciados), que cede el hilo al empezar cada sesion, que
  *    una cancelacion mientras cede corta ahi, y el tope de seguridad que dice
  *    cuantas quedaron sin mirar.
+ *  - S10: lo que cita una respuesta ("Responder", hito 67) no es otro acierto:
+ *    sale el mensaje del agente, y lo escrito en la respuesta se encuentra igual.
  *  - Protocolo: `search.global` (consulta recortada a 200), `search.progress`,
  *    `search.results` (aciertos de una fuente desconocida o que se salen del
  *    fragmento, fuera) y `search.cancel`.
@@ -926,6 +928,24 @@ const matchingLines = (count, every = 1) =>
   check('W fuente: el socket manda el avance mientras no se cancelo, y search.cancel corta por id',
     /onProgress: \(progress\) => \{\s*if \(!signal\.aborted\) send\(socket, \{ type: 'search\.progress', searchId, progress \}\);/.test(socketSource) &&
     /case 'search\.cancel':\s*globalSearch\.cancel\(message\.searchId\);/.test(socketSource));
+}
+
+// ---------------------------------------------------------------------------
+// S10: lo que cita una respuesta no es otro acierto (hito 67, §6.42)
+// ---------------------------------------------------------------------------
+{
+  const { withReplyQuote } = await import('@agent-workbench/shared');
+  const said = ev('assistant', [text('La migracion quedo lista')]);
+  const answer = ev('user', [text(withReplyQuote('Dale, sigue', 'La migracion quedo lista'))]);
+  const searchIn = (query) => {
+    const { deps } = fakeSessions([{ lines: [eventLine(said), eventLine(answer)] }]);
+    return runGlobalSearch(deps, query, { includeArchived: false, signal: notAborted() });
+  };
+  const quoted = await searchIn('migracion');
+  check('S10 buscar lo citado da el mensaje del agente, una sola vez', same(quoted.hits.map((hit) => hit.eventId), [said.eventId]), show(quoted.hits));
+  const own = await searchIn('dale');
+  check('S10 y lo escrito en la respuesta se encuentra, sin la cita en el fragmento',
+    own.hits.length === 1 && own.hits[0].eventId === answer.eventId && own.hits[0].snippet === 'Dale, sigue', show(own.hits));
 }
 
 service.dispose();

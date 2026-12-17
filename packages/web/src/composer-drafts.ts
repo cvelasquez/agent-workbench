@@ -43,9 +43,11 @@
 
 import {
   composerDraftChars,
+  detachReplyQuote,
   isEmptyComposerDraft,
   MAX_COMPOSER_DRAFT_CHARS,
   sameComposerDraft,
+  withReplyQuote,
   type ComposerDraft,
   type ComposerDraftEntry,
   type TerminalId,
@@ -63,14 +65,20 @@ const MAX_PENDING_SUBMIT_DRAFTS = 256;
 export interface LocalDraft {
   text: string;
   items: Attachment[];
+  /** El mensaje del agente que se cita ("Responder", hito 67, §6.42), o null. */
+  quote: string | null;
 }
 
-/** Lo que se guarda de lo escrito: el texto y los textos pegados, sin imagenes ni archivos. */
+/** Una pestana en la que no se escribio nada. */
+export const EMPTY_LOCAL_DRAFT: LocalDraft = { text: '', items: [], quote: null };
+
+/** Lo que se guarda de lo escrito: el texto, los textos pegados y la cita, sin imagenes ni archivos. */
 export function draftOf(local: LocalDraft): ComposerDraft {
-  return {
+  const draft: ComposerDraft = {
     text: local.text,
     pasted: local.items.flatMap((item) => (item.kind === 'text' ? [{ number: item.number, text: item.text }] : [])),
   };
+  return local.quote === null || local.quote === undefined ? draft : { ...draft, quote: local.quote };
 }
 
 /** Un borrador guardado, de vuelta como fichas del cuadro. */
@@ -84,6 +92,7 @@ export function localDraftOf(draft: ComposerDraft, newId: () => string): LocalDr
       text: paste.text,
       lines: pastedLineCount(paste.text),
     })),
+    quote: draft.quote ?? null,
   };
 }
 
@@ -92,6 +101,11 @@ export function localDraftOf(draft: ComposerDraft, newId: () => string): LocalDr
  * siempre (`mergePrefill`), y sus textos pegados (hito 49: la respuesta del
  * revisor) como fichas nuevas, con su marca al final del texto prellenado. Cada
  * ficha toma un numero que no usa ninguna otra ni ninguna marca de lo escrito.
+ *
+ * Un mensaje que vuelve (Detener, Editar, "Volver aqui", la cola, uno
+ * programado) trae su cita al final (hito 67): va a su recuadro. Si ya hay otra
+ * puesta, esa se queda, que es la del mensaje que se esta escribiendo, y la que
+ * vuelve sigue escrita en su texto: no se pierde ninguna.
  */
 export function mergePrefillDraft(
   local: LocalDraft,
@@ -107,9 +121,17 @@ export function mergePrefillDraft(
     const number = nextPasteNumber([...taken, ...chips.map((chip) => (chip.kind === 'text' ? chip.number : 0))]);
     chips.push({ id: newId(), kind: 'text', number, text, lines: pastedLineCount(text) });
   }
+  const own = local.quote ?? null;
+  const returned = detachReplyQuote(prefill.text);
+  const body = own === null ? returned.text : prefill.text;
   const references = chips.map((chip) => (chip.kind === 'text' ? pasteReference(chip.number) : '')).join(' ');
-  const text = references.length === 0 ? prefill.text : `${prefill.text}\n\n${references}`;
-  return { text: mergePrefill(local.text, text), items: [...local.items, ...chips] };
+  const text = references.length === 0 ? body : `${body}\n\n${references}`;
+  return {
+    // Solo llevaba una imagen y la cita: no hay nada que poner antes de lo escrito.
+    text: text.trim().length === 0 ? local.text : mergePrefill(local.text, text),
+    items: [...local.items, ...chips],
+    quote: own ?? returned.quote,
+  };
 }
 
 /**
@@ -169,7 +191,7 @@ const NOTHING: ComposerDraft = { text: '', pasted: [] };
 function withServerText(draft: ComposerDraft, local: LocalDraft | undefined, newId: () => string): LocalDraft {
   const fromServer = localDraftOf(draft, newId);
   const kept = (local?.items ?? []).filter((item) => item.kind !== 'text');
-  return { text: fromServer.text, items: [...fromServer.items, ...kept] };
+  return { ...fromServer, items: [...fromServer.items, ...kept] };
 }
 
 export interface ComposerDraftsDeps {
@@ -267,11 +289,21 @@ export class ComposerDrafts {
       }
     }
     const current = this.local.get(terminalId);
+    const own = current?.quote ?? null;
+    const returned = sent.draft.quote ?? null;
     let restored = sent.draft;
-    if (current !== undefined && (current.text.length > 0 || current.items.length > 0)) {
+    if (current !== undefined && (current.text.length > 0 || current.items.length > 0 || (own !== null && returned !== null))) {
       const folded = sent.draft.items.flatMap((item) => item.kind === 'text' ? [{ number: item.number, text: item.text }] : []);
-      const body = assembleMessage(folded, sent.draft.text);
-      restored = { text: body.length === 0 ? current.text : mergePrefill(current.text, body), items: [...sent.draft.items.filter((item) => item.kind !== 'text'), ...current.items] };
+      // Con otra cita ya puesta, la del envio vuelve escrita en su texto (`mergePrefillDraft`).
+      const body = withReplyQuote(assembleMessage(folded, sent.draft.text), own === null ? null : returned);
+      restored = {
+        text: body.length === 0 ? current.text : mergePrefill(current.text, body),
+        items: [...sent.draft.items.filter((item) => item.kind !== 'text'), ...current.items],
+        quote: own ?? returned,
+      };
+    } else if (own !== null) {
+      // Un comando va solo (hito 67, D7): vuelve escrito, y la cita no se habia ido del cuadro.
+      restored = { ...sent.draft, quote: own };
     }
     this.put(terminalId, restored);
     for (const listener of this.listeners) listener(terminalId);

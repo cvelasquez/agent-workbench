@@ -774,9 +774,11 @@ await adapter.locate();
     sameShape(parseAgentCapabilities(JSON.parse(JSON.stringify(adapter.capabilities))), expected));
   // El envio: una sola pieza con el Enter adentro, como siempre (hito 25, A2).
   // Desde el 28-10-2026, con la tecla que aparta lo escrito en su caja (§5.3.1).
+  // Y desde el Hito 67, con la cita de una respuesta en su propio pegado (§6.42):
+  // sin cita, el mensaje sale byte por byte como antes (`check-composer-input`).
   const { draftStash, ...inputRest } = adapter.input;
   check('envio de claude-code igual al literal',
-    sameShape(inputRest, { imageReference: 'at-quoted', pieceGapMs: 0, pasteMarkers: true, enterSeparately: false, interruptPresses: 1, transcriptReference: 'at-quoted' }),
+    sameShape(inputRest, { imageReference: 'at-quoted', pieceGapMs: 0, pasteMarkers: true, enterSeparately: false, interruptPresses: 1, transcriptReference: 'at-quoted', quoteApart: true }),
     JSON.stringify(adapter.input));
   check('y la tecla que aparta lo escrito en su caja es Ctrl+S (§5.3.1)',
     draftStash?.key === '\u0013' && typeof draftStash?.readBox === 'function', JSON.stringify(draftStash));

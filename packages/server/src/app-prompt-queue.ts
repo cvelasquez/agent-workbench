@@ -67,12 +67,32 @@ export function userTextOf(event: ConversationEvent): { text: string; images: nu
   return { text: normalize(texts.join(' ')), images };
 }
 
-/** true si el mensaje del hilo es el de la entrada: su texto, o el texto con lo que la CLI le agrego. */
+/**
+ * Lo mismo, contando solo letras y numeros. En Windows, Codex y Antigravity
+ * pierden de lo pegado las flechas, las comillas curvas y los guiones largos, y
+ * Codex a veces un salto de linea (§10.11): su mensaje llega al hilo sin ellos.
+ */
+function lettersOf(text: string): string {
+  return text.replace(/\[Image #\d+\]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** Con menos letras que estas, que otro mensaje las contenga no dice que sea el mismo. */
+const MIN_LETTERS_INSIDE = 20;
+
+/** true si el mensaje del hilo es el de la entrada: su texto, o el texto con lo que la CLI le agrego o le perdio. */
 export function matches(entry: { text: string; images: number }, message: { text: string; images: number }): boolean {
   const wanted = normalize(entry.text);
   if (wanted.length === 0) return message.text.length === 0 && message.images >= entry.images && entry.images > 0;
   // Recortado por el tope de transporte, el hilo trae el principio.
-  return message.text === wanted || message.text.includes(wanted) || (message.text.length >= 200 && wanted.startsWith(message.text));
+  if (message.text.includes(wanted) || (message.text.length >= 200 && wanted.startsWith(message.text))) return true;
+  const letters = lettersOf(wanted);
+  const arrived = lettersOf(message.text);
+  if (letters.length === 0) return false;
+  return (
+    arrived === letters ||
+    (letters.length >= MIN_LETTERS_INSIDE && arrived.includes(letters)) ||
+    (arrived.length >= 200 && letters.startsWith(arrived))
+  );
 }
 
 export class AppPromptQueue {

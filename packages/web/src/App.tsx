@@ -38,7 +38,7 @@ import {
 import { AgentControls } from './AgentControls.js';
 import { ModeControl } from './ModeControl.js';
 import { CodexPermissionControl } from './CodexPermissionControl.js';
-import { Composer, type ComposerInsert, type ComposerNoteInsert, type ComposerVoiceSetup } from './Composer.js';
+import { Composer, type ComposerInsert, type ComposerNoteInsert, type ComposerReply, type ComposerVoiceSetup } from './Composer.js';
 import { ConsolePane } from './ConsolePane.js';
 import { shellToOpenOnUnfold } from './console-shells.js';
 import { ConversationView } from './ConversationView.js';
@@ -1168,6 +1168,9 @@ export function App(): JSX.Element {
   );
   /* Lo mismo para una nota entera, con sus imagenes ("Al cuadro", §6.6.2). */
   const composerNoteRef = useRef<ComposerNoteInsert | null>(null);
+  /* Y para "Responder" en un mensaje del hilo: lo deja citado en el cuadro (hito 67, §6.42). */
+  const composerReplyRef = useRef<ComposerReply | null>(null);
+  const replyInComposer = useCallback((quote: string) => composerReplyRef.current?.(quote), []);
 
   /*
     Una nota al cuadro de la pestana activa, con sus imagenes y sus archivos
@@ -1733,6 +1736,8 @@ export function App(): JSX.Element {
         <ConversationView
           view={conversation}
           terminalId={activeTerminalId}
+          agentLabel={activeAgentLabel}
+          onReply={replyInComposer}
           threadFont={threadFont}
           narratorControl={
             activeTerminalId === null ? null : (
@@ -1878,6 +1883,8 @@ export function App(): JSX.Element {
           fontSize={threadFont.size}
           insertRef={composerInsertRef}
           noteInsertRef={composerNoteRef}
+          replyRef={composerReplyRef}
+          agentLabel={activeAgentLabel}
           /*
             La flecha arriba con el cuadro vacio saca la cola, como en la CLI
             (§6.35.1): solo si hay algo que sacar y se puede. Si no, la flecha

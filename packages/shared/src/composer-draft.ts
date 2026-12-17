@@ -29,6 +29,8 @@ export interface ComposerDraft {
   text: string;
   /** Los textos pegados, en el orden de sus fichas. */
   pasted: ComposerDraftPaste[];
+  /** El mensaje del agente que se esta citando ("Responder", hito 67, §6.42). Ausente: ninguno. */
+  quote?: string;
 }
 
 /**
@@ -43,22 +45,27 @@ export const MAX_COMPOSER_DRAFT_PASTES = 100;
 
 const MAX_PASTE_NUMBER = 999_999;
 
-/** Cuanto pesa, en caracteres: lo escrito mas lo pegado. */
+/** Cuanto pesa, en caracteres: lo escrito, lo pegado y lo citado. */
 export function composerDraftChars(draft: ComposerDraft): number {
-  return draft.pasted.reduce((total, paste) => total + paste.text.length, draft.text.length);
+  return draft.pasted.reduce((total, paste) => total + paste.text.length, draft.text.length + (draft.quote?.length ?? 0));
 }
 
 /**
  * Vacio es no tener nada que guardar: ni texto con algo mas que espacios, ni
- * un texto pegado con algo adentro. Un borrador vacio borra el guardado.
+ * un texto pegado con algo adentro, ni un mensaje citado. Un borrador vacio
+ * borra el guardado.
  */
 export function isEmptyComposerDraft(draft: ComposerDraft): boolean {
-  return draft.text.trim().length === 0 && draft.pasted.every((paste) => paste.text.trim().length === 0);
+  return (
+    draft.text.trim().length === 0 &&
+    (draft.quote ?? '').trim().length === 0 &&
+    draft.pasted.every((paste) => paste.text.trim().length === 0)
+  );
 }
 
 /** Los dos dicen lo mismo, en el mismo orden. */
 export function sameComposerDraft(a: ComposerDraft, b: ComposerDraft): boolean {
-  if (a.text !== b.text || a.pasted.length !== b.pasted.length) return false;
+  if (a.text !== b.text || (a.quote ?? null) !== (b.quote ?? null) || a.pasted.length !== b.pasted.length) return false;
   return a.pasted.every((paste, index) => {
     const other = b.pasted[index];
     return other !== undefined && other.number === paste.number && other.text === paste.text;
@@ -87,5 +94,7 @@ export function parseComposerDraft(value: unknown): ComposerDraft | null {
   const pasted = asArrayOf(record['pasted'], parseComposerDraftPaste);
   if (text === null || pasted === null || pasted.length > MAX_COMPOSER_DRAFT_PASTES) return null;
   if (new Set(pasted.map((paste) => paste.number)).size !== pasted.length) return null;
-  return { text, pasted };
+  // Una cita que no se entiende no se lleva lo escrito: se ignora sola.
+  const quote = asString(record['quote']);
+  return quote === null || quote.trim().length === 0 ? { text, pasted } : { text, pasted, quote };
 }

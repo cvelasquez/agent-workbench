@@ -33,6 +33,7 @@
 import {
   PERMISSION_MODE_CYCLE,
   cycleDistance,
+  replyQuoteStart,
   serverText,
   type ImageReferenceStyle,
   type PermissionCycleCapability,
@@ -589,6 +590,28 @@ export interface SubmissionShape {
   readonly enterSeparately?: boolean;
   /** La tecla Fin delante del Enter (`AgentInput.endBeforeSubmit`). Ausente es false. */
   readonly endBeforeSubmit?: boolean;
+  /** La cita de una respuesta, en su propio pegado (`AgentInput.quoteApart`). Ausente es false. */
+  readonly quoteApart?: boolean;
+}
+
+/**
+ * Lo escrito y la cita de una respuesta, cada uno con su pegado (hito 67,
+ * §4.4.2), o null si no hay cita o no hay nada delante de ella.
+ *
+ * Los dos saltos con los que empieza el segundo pegado no son adorno: separan
+ * la cita si la CLI no la envuelve, y con el de la marca suman los tres que
+ * hacen que la envuelva siempre.
+ */
+function replyPastes(
+  text: string,
+  imagePaths: readonly string[],
+  style: ImageReferenceStyle | null,
+): { reply: string; quote: string } | null {
+  const clean = sanitizeForPaste(text);
+  const at = replyQuoteStart(clean);
+  if (at === null) return null;
+  const reply = submissionPayload(clean.slice(0, at), imagePaths, style);
+  return reply === null ? null : { reply, quote: `\n\n${clean.slice(at).trim()}` };
 }
 
 /**
@@ -610,6 +633,8 @@ export interface SubmissionShape {
  *  - Sin `bare-path-paste` pero con `enterSeparately`: la misma pieza unica sin
  *    el Enter, y el Enter aparte. Es para la CLI que puede recibir lo pegado
  *    como rafaga y decidir por el tiempo si un Enter es parte de ella.
+ *  - Con `quoteApart` y una respuesta que cita un mensaje del agente: la misma
+ *    pieza unica, con dos pegados adentro, lo escrito y la cita (hito 67).
  *
  * Con `endBeforeSubmit`, el Enter lleva la tecla Fin delante, en la misma
  * pieza: Fin tiene que llegar despues de todo lo pegado y justo antes del Enter.
@@ -630,12 +655,15 @@ export function buildSubmissionWrites(
   const submit = shape.endBeforeSubmit === true ? `${END_KEY}${SUBMIT}` : SUBMIT;
 
   if (style !== 'bare-path-paste') {
+    const apart = shape.quoteApart === true ? replyPastes(text, imagePaths, style) : null;
     const payload = submissionPayload(text, imagePaths, style);
     if (payload === null) return null;
-    if (shape.enterSeparately === true) {
-      return send ? [pasted(payload, shape.pasteMarkers), submit] : [pasted(payload, shape.pasteMarkers)];
-    }
-    return [`${pasted(payload, shape.pasteMarkers)}${send ? submit : ''}`];
+    const message =
+      apart === null
+        ? pasted(payload, shape.pasteMarkers)
+        : `${pasted(apart.reply, shape.pasteMarkers)}${pasted(apart.quote, shape.pasteMarkers)}`;
+    if (shape.enterSeparately === true) return send ? [message, submit] : [message];
+    return [`${message}${send ? submit : ''}`];
   }
 
   const pieces: string[] = [];

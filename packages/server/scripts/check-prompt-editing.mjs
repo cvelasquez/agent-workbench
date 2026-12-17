@@ -338,6 +338,32 @@ async function visibleOf(records) {
   check('C11 sin archivo todavia: nada que devolver, pero pendiente', result.undelivered.length === 0 && result.pending === true, json(result));
 }
 {
+  /*
+    Una respuesta que cita un mensaje del agente (hito 67, §6.42), detenida
+    enseguida. La CLI la escribe con la cita envuelta como pegada (forma medida
+    con la 2.1.351) y lo mandado no la lleva: se reconoce igual, vuelve lo que se
+    mando y en el cuadro la cita queda en su recuadro.
+  */
+  const { createClaudeCodeHandback } = await import('../src/agents/claude-code/handback.ts');
+  const { detachReplyQuote, withReplyQuote } = await import('@agent-workbench/shared');
+  const file = path.join(root, 'respuesta-detenida.jsonl');
+  const sent = withReplyQuote('Claro', 'pera verde');
+  const written = 'Claro\n\n<pasted_content id="f3e3">\n\n\n[In reply to your message]\n> pera verde\n</pasted_content id="f3e3">\n';
+  check('C13 (control) lo escrito por la CLI no es lo mandado', written !== sent && written.includes('[In reply to your message]'));
+  await writeFile(file, jsonl([user('d1', null, 'antes', -60), assistant('d2', 'd1', 'ok', -59), user('x', 'd2', written, 0)]));
+  const interruptedAt = T0 + 1_500;
+  const source = createClaudeCodeHandback({
+    sessionFile: () => file,
+    status: async () => ({ status: 'idle', waitingFor: null, statusUpdatedAt: interruptedAt + 300 }),
+    now: () => interruptedAt + 400,
+  });
+  const result = await source.check({ cwd: root, sessionId: 's' }, [{ text: sent, at: T0 - 100 }], interruptedAt);
+  check('C13 una respuesta con cita, detenida enseguida: devuelta, y su mensaje se retira del hilo',
+    same(result.undelivered, [sent]) && same(result.withdrawn, ['x']), json(result));
+  check('C13 al cuadro vuelven lo escrito y su cita por separado',
+    same(detachReplyQuote(result.undelivered[0] ?? ''), { text: 'Claro', quote: 'pera verde' }));
+}
+{
   // Detras del mensaje, la 2.1.301 escribe adjuntos de cientos de KB (el
   // CLAUDE.md del proyecto: 270 KB en el de la app) y lineas sin uuid de la
   // peticion al modelo (16-10-2026, en uso real). El mensaje queda lejos del
@@ -520,9 +546,10 @@ const CONFIRM_351_CODE = [
  * Una CLI de mentira con el menu medido: lista, confirmacion y la caja. Cuenta
  * lo que se le escribio y que opcion se ejecuto. Con `torn`, despues de cada
  * tecla la primera lectura es un redibujo a medias: la marca no esta en ningun
- * lado. Con `confirmAs`, la confirmacion se dibuja con esas lineas.
+ * lado. Con `confirmAs`, la confirmacion se dibuja con esas lineas; con
+ * `boxAs`, es lo que queda en la caja al volver.
  */
-function fakeCli({ items, opens = true, quote = null, torn = false, confirmAs = null, title = 'Confirm you want to restore to the point before you sent this message:' }) {
+function fakeCli({ items, opens = true, quote = null, torn = false, confirmAs = null, boxAs = null, title = 'Confirm you want to restore to the point before you sent this message:' }) {
   let state = 'prompt';
   let selected = items.length;
   let option = 0;
@@ -594,7 +621,7 @@ function fakeCli({ items, opens = true, quote = null, torn = false, confirmAs = 
         } else if (state === 'confirm' && options[option]?.startsWith('Restore')) {
           result.restoredWith = options[option];
           result.restoredIndex = selected;
-          editor = items[selected].text.split('\n')[0];
+          editor = boxAs ?? items[selected].text.split('\n')[0];
           state = 'prompt';
         }
       } else if (data === '\x03') {
@@ -699,6 +726,20 @@ const request = (over = {}) => ({ firstLine: 'Crea un archivo nota.txt con el te
   const outcome = await rewindMenu.runRewind(cli.io, request(), FAST);
   check('D15 una confirmacion desconocida no queda abierta: el Enter del mensaje siguiente la elegiria',
     outcome.kind === 'failed' && outcome.reason === 'not-confirmed' && cli.state() === 'prompt' && cli.result.restoredWith === null, json({ outcome, state: cli.state() }));
+}
+{
+  // Hito 67: una respuesta con cita son dos pegados, y la caja la dibuja asi (medido con la 2.1.351).
+  const items = [{ text: 'Claro\n\n\n\n[In reply to your message]\n> pera verde', code: 'No code changes' }];
+  for (const [label, boxAs, cleared] of [
+    ['la cita como pegado, detras de lo escrito', 'Claro[Pasted text #2 +3 lines]', true],
+    ['lo mismo, cortado por el ancho', 'Claro[Pasted te', true],
+    ['otro texto que empieza igual no es ese mensaje: no se borra', 'Claro que no', false],
+  ]) {
+    const cli = fakeCli({ items, boxAs });
+    const outcome = await rewindMenu.runRewind(cli.io, request({ firstLine: 'Claro', restoreCode: false }), FAST);
+    check(`D17 ${label}`, outcome.kind === 'done' && outcome.editorCleared === cleared && cli.writes.includes('\x03') === cleared && (cli.editor() === '') === cleared,
+      json({ outcome, editor: cli.editor() }));
+  }
 }
 {
   // Lo que dijo el agente tiene una linea "Rewind": con la caja a la vista, no hay menu que cerrar.
@@ -1231,6 +1272,15 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1, settleMs: 60 };
     same(patched, ['src/a.ts', 'docs/nuevo.md', 'viejo.txt', 'src/b.ts', 'src/c.ts', 'src\\d.ts', 'recortado.md']), json(patched));
   check('F6 la cita del dialogo: las primeras lineas, con \u2026 si sigue',
     rewindUi.rewindPreview(event('p', 'user', [text('a\nb\nc')]), 2) === 'a\nb\u2026' && rewindUi.rewindPreview(event('p', 'user', [text('corto')])) === 'corto');
+
+  // "Responder" (hito 67, §6.42): lo escrito va primero, y es lo que el menu de la CLI muestra y el dialogo cita.
+  const { cleanUserText } = await import('../src/agents/claude-code/jsonl-events.ts');
+  const { withReplyQuote } = await import('@agent-workbench/shared');
+  const written = cleanUserText('Claro\n\n<pasted_content id="f3e3">\n\n\n[In reply to your message]\n> Hola\n</pasted_content id="f3e3">\n');
+  const reply = rewindTargetFrom([event('r', 'user', [text(written)])], 'r');
+  check('F9 volver a una respuesta: se la busca por lo escrito, no por la cita', reply?.firstLine === 'Claro' && reply.occurrence === 1, json(reply));
+  check('F10 el dialogo cita lo escrito, sin la cita ni su marca', rewindUi.rewindPreview(event('p', 'user', [text(written)])) === 'Claro');
+  check('F11 sin nada escrito (solo una imagen), lo citado', rewindUi.rewindPreview(event('p', 'user', [text(withReplyQuote('', 'Hola'))])) === 'Hola');
 }
 
 // --- G. El hub: lo escondido sobrevive a dejar de mirar ----------------------

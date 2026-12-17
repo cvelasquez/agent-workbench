@@ -3,7 +3,7 @@
  * §4.16), sin JSX: el chequeo lo importa y lo prueba.
  */
 
-import type { ConversationEvent } from '@agent-workbench/shared';
+import { detachReplyQuote, withoutReplyQuotes, type ConversationEvent } from '@agent-workbench/shared';
 
 /**
  * true si el evento es un mensaje que escribio el usuario: los unicos antes de
@@ -99,10 +99,14 @@ export function changedFilesAfter(events: readonly ConversationEvent[], eventId:
   return files;
 }
 
-/** Lo que se cita del mensaje en el dialogo: sus primeras lineas. */
+/**
+ * Lo que se cita del mensaje en el dialogo: sus primeras lineas. De una
+ * respuesta (§6.42), lo que se escribio; si no se escribio nada, lo citado.
+ */
 export function rewindPreview(event: ConversationEvent | undefined, maxLines = 6, maxChars = 400): string {
   if (event === undefined) return '';
-  const text = event.parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n').trim();
+  const whole = event.parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n').trim();
+  const text = withoutReplyQuotes(whole).trim() || (detachReplyQuote(whole).quote ?? '');
   const lines = text.split('\n');
   let preview = lines.slice(0, maxLines).join('\n');
   if (preview.length > maxChars) preview = preview.slice(0, maxChars);

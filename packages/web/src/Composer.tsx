@@ -20,6 +20,8 @@
  *    35 lleva un numero, deja su marca (`[Pasted text #1]`) donde estaba el
  *    cursor y se edita en la misma ficha (§6.24).
  *  - **`Esc` interrumpe**, igual que en la terminal, y no borra lo escrito.
+ *  - **"Responder" deja aca el mensaje que se cita** (hito 67, §6.42), en su
+ *    recuadro, y sale con lo que se escriba. Se quita con su ×, no con `Esc`.
  *
  * El orden de lo que se envia es el que se ve en pantalla: las fichas primero,
  * en el orden en que se pegaron, cada una entre su linea de inicio y la de fin,
@@ -29,7 +31,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { CODEX_QUEUE_MAX_TEXT_LENGTH, type NativeVoiceCapability, type TerminalActivity, type TerminalId } from '@agent-workbench/shared';
-import { mergePrefill, type VoiceSetupCommands } from './agent-ui.js';
+import type { VoiceSetupCommands } from './agent-ui.js';
 import {
   actionSlots,
   composerButtons,
@@ -46,13 +48,22 @@ import {
   referencedPasteNumbers,
   removePasteReferences,
 } from './composer-paste.js';
-import { draftTooLong, mergePrefillDraft, viewToRestore, type ComposerDrafts, type DraftView } from './composer-drafts.js';
+import {
+  EMPTY_LOCAL_DRAFT,
+  draftTooLong,
+  mergePrefillDraft,
+  viewToRestore,
+  type ComposerDrafts,
+  type DraftView,
+} from './composer-drafts.js';
 import { formatBytes } from './i18n/format.js';
 import { t } from './i18n/index.js';
 import { ImageViewer } from './ImageViewer.js';
 import { continueList, type ListEdit } from './list-continuation.js';
 import { enterSubmits } from './narrow-layout.js';
 import { noteTextInsertion } from './note-to-composer.js';
+import { composeSubmission } from './reply-quote.js';
+import { ComposerQuote } from './ReplyQuote.js';
 import { ScheduleMenu } from './ScheduleMenu.js';
 import type { ThreadFontSize } from './thread-font.js';
 import { newSubmitRequestId } from './thread-status.js';
@@ -93,6 +104,9 @@ export type ComposerInsert = (text: string, focus: boolean) => void;
  * sus imágenes como si se hubieran pegado. `focus`, como en `ComposerInsert`.
  */
 export type ComposerNoteInsert = (text: string, images: readonly ComposerImage[], focus: boolean, files?: readonly ComposerFile[]) => boolean;
+
+/** Pone un mensaje del agente como cita y lleva el foco al cuadro ("Responder", hito 67, §6.42). */
+export type ComposerReply = (quote: string) => void;
 
 interface ComposerProps {
   connection: AgentConnection;
@@ -190,6 +204,10 @@ interface ComposerProps {
   insertRef?: React.MutableRefObject<ComposerInsert | null>;
   /** Donde el cuadro deja su funcion de recibir una nota ("Al cuadro", §6.6.2), para el boton de la nota. */
   noteInsertRef?: React.MutableRefObject<ComposerNoteInsert | null>;
+  /** Donde el cuadro deja su funcion de citar, para el "Responder" del hilo (hito 67, §6.42). */
+  replyRef?: React.MutableRefObject<ComposerReply | null>;
+  /** El nombre de la CLI de la pestana: de quien es el mensaje que se cita. */
+  agentLabel?: string;
   /**
    * Sacar de la cola de la CLI lo que espera, para editarlo (§6.35.1): la
    * flecha arriba con el cuadro vacio, como en la CLI. Ausente si no hay nada
@@ -260,6 +278,8 @@ export function Composer({
   fontSize,
   insertRef,
   noteInsertRef,
+  replyRef,
+  agentLabel = '',
   onEditQueue,
   onSchedule,
   codexQueueAvailable = false,
@@ -268,6 +288,8 @@ export function Composer({
   narrow = false,
 }: ComposerProps): JSX.Element {
   const [text, setText] = useState('');
+  /** El mensaje del agente que se esta citando ("Responder", hito 67, §6.42), o null. Uno solo. */
+  const [quote, setQuote] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   /** El reloj que abrio el menu de programar, o null con el menu cerrado. */
   const [scheduleAnchor, setScheduleAnchor] = useState<HTMLElement | null>(null);
@@ -392,7 +414,8 @@ export function Composer({
     El cuadro es uno solo y sobrevive al cambio de pestana, asi que sin esto el
     borrador de una conversacion reaparece en la siguiente y se manda donde no
     era. Se guarda al salir y se restaura al volver: mirar otra pestana no
-    cuesta el mensaje que uno estaba redactando.
+    cuesta el mensaje que uno estaba redactando. La cita de "Responder" es
+    parte de ese mensaje y va con el.
 
     Los adjuntos viajan en el mismo borrador. Una imagen pegada que se cuela en
     otra conversacion es la misma falla y peor, porque se adjunta sin que se
@@ -414,13 +437,11 @@ export function Composer({
   const [viewRequest, setViewRequest] = useState(0);
   const restoreViewSoon = useCallback(() => setViewRequest((count) => count + 1), []);
 
-  // Espejos de lo ultimo escrito. El efecto de abajo no puede depender de
+  // Espejo de lo ultimo escrito. El efecto de abajo no puede depender de
   // `text` ni de `attachments` —cambian en cada tecla— pero necesita su valor
   // actual en el momento de dejar la pestana.
-  const textRef = useRef(text);
-  textRef.current = text;
-  const itemsRef = useRef(attachments.items);
-  itemsRef.current = attachments.items;
+  const writtenRef = useRef(EMPTY_LOCAL_DRAFT);
+  writtenRef.current = { text, items: attachments.items, quote };
 
   const { replace: replaceAttachments } = attachments;
 
@@ -449,8 +470,8 @@ export function Composer({
   */
   useEffect(() => {
     const current = shown.current;
-    if (current !== null) drafts.put(current, { text, items: attachments.items });
-  }, [text, attachments.items, drafts]);
+    if (current !== null) drafts.put(current, { text, items: attachments.items, quote });
+  }, [text, attachments.items, quote, drafts]);
 
   useEffect(() => {
     const previous = shown.current;
@@ -458,15 +479,16 @@ export function Composer({
     shown.current = terminalId;
 
     if (previous !== null) {
-      drafts.put(previous, { text: textRef.current, items: itemsRef.current });
+      drafts.put(previous, writtenRef.current);
       // El cuadro todavia tiene el texto de la que se va: su cursor y su scroll son los de ella.
       const element = textareaRef.current;
       if (element !== null) drafts.rememberView(previous, readView(element));
     }
 
-    const draft = terminalId === null ? undefined : drafts.get(terminalId);
-    setText(draft?.text ?? '');
-    replaceAttachments(draft?.items ?? []);
+    const draft = (terminalId === null ? undefined : drafts.get(terminalId)) ?? EMPTY_LOCAL_DRAFT;
+    setText(draft.text);
+    setQuote(draft.quote);
+    replaceAttachments(draft.items);
     restoreViewSoon();
 
     if (terminalId !== null) textareaRef.current?.focus();
@@ -476,7 +498,7 @@ export function Composer({
   useEffect(
     () => () => {
       const current = shown.current;
-      if (current !== null) drafts.put(current, { text: textRef.current, items: itemsRef.current });
+      if (current !== null) drafts.put(current, writtenRef.current);
     },
     [drafts],
   );
@@ -518,6 +540,7 @@ export function Composer({
         const draft = drafts.get(restored);
         if (draft === undefined) return;
         setText(draft.text);
+        setQuote(draft.quote);
         replaceAttachments(draft.items);
         // Sin nada recordado (`restore` lo olvida): el cursor al final y el cuadro abajo.
         restoreViewSoon();
@@ -529,7 +552,8 @@ export function Composer({
     Un texto prellenado (hito 29) va al borrador de su pestana: al cuadro si es
     la que se muestra, y al borrador guardado si no —la pestana nueva de una
     continuacion puede no estar a la vista todavia—. Solo si esta vacio; si no,
-    antes de lo escrito y con una linea en blanco (`mergePrefill`).
+    antes de lo escrito y con una linea en blanco (`mergePrefillDraft`). Un
+    mensaje que vuelve con su cita la deja en el recuadro (hito 67).
 
     Va **despues** del efecto de cambio de pestana, a proposito: si los dos
     corren en la misma pasada, la pestana nueva ya quedo a la vista y el texto
@@ -538,20 +562,25 @@ export function Composer({
   const appliedPrefills = useRef(new Set<number>());
   useEffect(() => {
     if (prefills === undefined || prefills.length === 0) return;
+    const newId = (): string => crypto.randomUUID();
     for (const prefill of prefills) {
       if (appliedPrefills.current.has(prefill.id)) continue;
       appliedPrefills.current.add(prefill.id);
-      if (prefill.terminalId === shown.current && prefill.pasted.length === 0) {
-        setText((current) => mergePrefill(current, prefill.text));
-        if (prefill.focus) textareaRef.current?.focus();
-      } else if (prefill.terminalId === shown.current) {
-        // Con fichas (hito 49): el texto y las fichas juntos, como un borrador entero.
-        const merged = mergePrefillDraft({ text: textRef.current, items: itemsRef.current }, prefill, () => crypto.randomUUID());
-        setText(merged.text);
-        replaceAttachments(merged.items);
-      } else {
-        const draft = drafts.get(prefill.terminalId);
-        drafts.put(prefill.terminalId, mergePrefillDraft({ text: draft?.text ?? '', items: draft?.items ?? [] }, prefill, () => crypto.randomUUID()));
+      // El borrador guardado es el del cuadro tambien para la pestana a la vista: lo anota el efecto de arriba.
+      const draft = drafts.get(prefill.terminalId) ?? EMPTY_LOCAL_DRAFT;
+      const merged = mergePrefillDraft(draft, prefill, newId);
+      drafts.put(prefill.terminalId, merged);
+      if (prefill.terminalId === shown.current) {
+        setQuote(merged.quote);
+        if (prefill.pasted.length === 0) {
+          // Sobre lo que haya en el cuadro en ese instante: una tecla entre el dibujo y este efecto no se pierde.
+          setText((current) => mergePrefillDraft({ ...draft, text: current }, prefill, newId).text);
+          if (prefill.focus) textareaRef.current?.focus();
+        } else {
+          // Con fichas (hito 49): el texto y las fichas juntos, como un borrador entero.
+          setText(merged.text);
+          replaceAttachments(merged.items);
+        }
       }
       onPrefillApplied?.(prefill.id);
     }
@@ -584,9 +613,9 @@ export function Composer({
         setText((current) => `${current}${dictationInsertion(current, current.length, current.length, spoken)}`);
         return;
       }
-      const draft = drafts.get(target);
-      const base = draft?.text ?? '';
-      drafts.put(target, { text: `${base}${dictationInsertion(base, base.length, base.length, spoken)}`, items: draft?.items ?? [] });
+      const draft = drafts.get(target) ?? EMPTY_LOCAL_DRAFT;
+      const base = draft.text;
+      drafts.put(target, { ...draft, text: `${base}${dictationInsertion(base, base.length, base.length, spoken)}` });
     },
     [drafts],
   );
@@ -659,8 +688,9 @@ export function Composer({
       .filter((item): item is Extract<Attachment, { kind: 'file' }> => item.kind === 'file')
       .map((item) => ({ name: item.name, data: item.base64 }));
 
-    const body = assembleMessage(folded, text);
-    if (body.length === 0 && images.length === 0 && files.length === 0) return;
+    // Una cita sola no es un mensaje: hace falta algo escrito o adjunto.
+    if (assembleMessage(folded, text).length === 0 && images.length === 0 && files.length === 0) return;
+    const { body, quoteLeft } = composeSubmission(folded, text, quote);
 
     // `files` solo viaja si hay: sin adjuntos el mensaje es el de siempre. El
     // `requestId` es para saber si llego a la CLI (§6.30).
@@ -674,11 +704,13 @@ export function Composer({
       requestId,
     });
     // Mandado ya no es borrador: el servidor lo borra al recibirlo (§6.29).
-    drafts.submitted(terminalId, sentNow, requestId, { text, items: attachments.items });
+    drafts.submitted(terminalId, sentNow, requestId, { text, items: attachments.items, quote: quoteLeft === null ? quote : null });
     setText('');
+    // Un comando va solo, y la cita se queda para el mensaje que sigue (hito 67, D7).
+    setQuote(quoteLeft);
     attachments.clear();
     onSubmitted?.(terminalId, requestId, !sentNow);
-  }, [connection, drafts, terminalId, text, attachments, blockedReason, onSubmitted, dictating]);
+  }, [connection, drafts, terminalId, text, quote, attachments, blockedReason, onSubmitted, dictating]);
 
   const queueCodex = useCallback(() => {
     if (
@@ -692,8 +724,9 @@ export function Composer({
     const folded = attachments.items
       .filter((item): item is Extract<Attachment, { kind: 'text' }> => item.kind === 'text')
       .map((item) => ({ number: item.number, text: item.text }));
-    const body = assembleMessage(folded, text);
-    if (body.trim().length === 0 || body.length > CODEX_QUEUE_MAX_TEXT_LENGTH) return;
+    if (assembleMessage(folded, text).trim().length === 0) return;
+    const { body, quoteLeft } = composeSubmission(folded, text, quote);
+    if (body.length > CODEX_QUEUE_MAX_TEXT_LENGTH) return;
 
     const requestId = newSubmitRequestId();
     const sentNow = connection.send({
@@ -705,8 +738,9 @@ export function Composer({
     codexQueueRequests.current.set(requestId, terminalId);
     setCodexQueuePending((current) => new Map(current).set(requestId, terminalId));
     setCodexQueueNotice(null);
-    drafts.submitted(terminalId, sentNow, requestId, { text, items: attachments.items });
+    drafts.submitted(terminalId, sentNow, requestId, { text, items: attachments.items, quote: quoteLeft === null ? quote : null });
     setText('');
+    setQuote(quoteLeft);
     attachments.clear();
   }, [
     terminalId,
@@ -715,6 +749,7 @@ export function Composer({
     blockedReason,
     attachments,
     text,
+    quote,
     connection,
     drafts,
   ]);
@@ -733,14 +768,15 @@ export function Composer({
       const folded = attachments.items
         .filter((item): item is Extract<Attachment, { kind: 'text' }> => item.kind === 'text')
         .map((item) => ({ number: item.number, text: item.text }));
-      const body = assembleMessage(folded, text);
-      if (body.trim().length === 0) return;
+      if (assembleMessage(folded, text).trim().length === 0) return;
+      const { body, quoteLeft } = composeSubmission(folded, text, quote);
       const sentNow = onSchedule(terminalId, body, sendAt);
       drafts.submitted(terminalId, sentNow);
       setText('');
+      setQuote(quoteLeft);
       attachments.clear();
     },
-    [terminalId, onSchedule, attachments, text, drafts],
+    [terminalId, onSchedule, attachments, text, quote, drafts],
   );
   const closeSchedule = useCallback(() => setScheduleAnchor(null), []);
   // Otra pestana es otro mensaje: el menu de la anterior no queda abierto.
@@ -981,6 +1017,33 @@ export function Composer({
     };
   }, [noteInsertRef, insertNote]);
 
+  /*
+    "Responder" en un mensaje del hilo (hito 67, §6.42): lo pone como cita y deja
+    el cursor en el cuadro, listo para escribir. Una cita nueva reemplaza a la
+    que habia. Sin CLI el cuadro esta apagado y el foco no entra: la cita queda
+    puesta y espera a que se abra, como una nota.
+  */
+  const reply = useCallback<ComposerReply>((quoted) => {
+    setQuote(quoted);
+    const element = textareaRef.current;
+    if (element === null) return;
+    element.focus();
+    /*
+      Con el foco ya puesto, `focus` no hace nada, y si hay algo seleccionado en
+      el hilo lo que se teclea no entra: el cursor sigue alla. Volver a poner la
+      seleccion del cuadro lo trae.
+    */
+    element.setSelectionRange(element.selectionStart, element.selectionEnd);
+  }, []);
+
+  useEffect(() => {
+    if (replyRef === undefined) return;
+    replyRef.current = reply;
+    return () => {
+      if (replyRef.current === reply) replyRef.current = null;
+    };
+  }, [replyRef, reply]);
+
   const onPaste = useCallback(
     (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
       if (event.clipboardData === null) return;
@@ -1006,7 +1069,7 @@ export function Composer({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Una ficha de texto que se vacio al editarla no se manda: sola, no habilita Enviar.
+  // Una ficha de texto que se vacio al editarla no se manda: sola, no habilita Enviar. Una cita sola, tampoco.
   const hasSomething =
     text.trim().length > 0 ||
     attachments.items.some((item) => item.kind !== 'text' || item.text.trim().length > 0);
@@ -1023,7 +1086,7 @@ export function Composer({
   });
 
   // Pasado el tope, lo escrito no se guarda para el proximo arranque (§6.29), y se dice.
-  const tooLongToKeep = draftTooLong({ text, items: attachments.items });
+  const tooLongToKeep = draftTooLong({ text, items: attachments.items, quote });
   // El reloj (hito 51): solo texto, y algo escrito. El titulo dice por que esta apagado.
   const withFiles = attachments.items.some((item) => item.kind !== 'text');
   const scheduleBlocked = withFiles
@@ -1033,12 +1096,14 @@ export function Composer({
       : null;
   const queuePendingForTab = terminalId !== null && [...codexQueuePending.values()].includes(terminalId);
   const queueTextOnly = attachments.items.some((item) => item.kind !== 'text');
-  const queueBody = assembleMessage(
+  // El tope de la cola de Codex cuenta tambien la cita, que sale con el mensaje.
+  const queueBody = composeSubmission(
     attachments.items
       .filter((item): item is Extract<Attachment, { kind: 'text' }> => item.kind === 'text')
       .map((item) => ({ number: item.number, text: item.text })),
     text,
-  );
+    quote,
+  ).body;
   const queueBlocked = queueTextOnly
     ? t('composer.codexQueue.textOnly')
     : queueBody.length > CODEX_QUEUE_MAX_TEXT_LENGTH
@@ -1321,6 +1386,18 @@ export function Composer({
             ×
           </button>
         </div>
+      )}
+
+      {/* Encima de todo lo que se contesta, como se va a ver en el hilo. */}
+      {quote !== null && (
+        <ComposerQuote
+          who={agentLabel}
+          quote={quote}
+          onRemove={() => {
+            setQuote(null);
+            textareaRef.current?.focus();
+          }}
+        />
       )}
 
       {attachments.items.length > 0 && (

@@ -14,7 +14,8 @@
  *    serian 200 aciertos inutiles y el disco entero para encontrarlos.
  *  - **Un acierto por evento**, el primero de sus partes `text`. Un mensaje que
  *    repite la palabra diez veces son diez fragmentos casi iguales, y el tope de
- *    200 se lo comeria una sola sesion.
+ *    200 se lo comeria una sola sesion. Por lo mismo no cuenta lo que cita una
+ *    respuesta (hito 67, §6.42): es el mensaje del agente, que ya sale.
  *  - **Una linea de mas de 1 MB, o que no decodifica, se salta** sin llevarse la
  *    sesion: la copia guarda textos enteros (hito 28, D4), y una linea rota es
  *    una linea, no el archivo.
@@ -53,6 +54,7 @@ import {
   findFolded,
   foldQuery,
   parseVaultBodyLine,
+  withoutReplyQuotes,
   type ConversationEvent,
   type GlobalSearchHit,
   type GlobalSearchProgress,
@@ -312,9 +314,10 @@ export async function runGlobalSearch(
         if (event === null) continue;
         for (const part of event.parts) {
           if (part.kind !== 'text') continue;
-          const found = findFolded(part.text, needle);
+          const text = event.role === 'user' ? withoutReplyQuotes(part.text) : part.text;
+          const found = findFolded(text, needle);
           if (found === null) continue;
-          if (!add(session, event, part.text, found)) break sessionLoop;
+          if (!add(session, event, text, found)) break sessionLoop;
           break;
         }
       }

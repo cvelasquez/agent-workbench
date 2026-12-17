@@ -29,6 +29,8 @@
   --diff-removed: rgba(224, 108, 117, 0.13);
   --diff-hunk: rgba(124, 134, 155, 0.14);
   --mark: rgba(214, 161, 94, 0.35);
+  /* Lo que dijo el agente, citado en una respuesta (§6.42). */
+  --quote: #82b8f0;
 
   /* Resaltado de sintaxis. Pocos tonos, agrupados por rol. */
   --code-keyword: #c792ea;
@@ -68,6 +70,7 @@
   --diff-removed: rgba(193, 56, 43, 0.11);
   --diff-hunk: rgba(106, 113, 131, 0.13);
   --mark: rgba(214, 161, 94, 0.45);
+  --quote: #2360b4;
 
   --code-keyword: #8250c4;
   --code-string: #2f7d3f;
@@ -1104,6 +1107,72 @@ kbd {
   font-weight: 600;
   text-decoration: underline;
   white-space: nowrap;
+}
+
+/*
+  Un mensaje del agente citado ("Responder", hito 67, §6.42): en el cuadro,
+  encima de lo que se escribe, y en el hilo, encima de lo que se contesto. La
+  barra y el nombre no van en el color de acento, que en un mensaje propio ya
+  dice "Tú": son de otro.
+*/
+.reply-quote {
+  display: flex;
+  align-items: flex-start;
+  max-width: 100%;
+  border-left: 3px solid var(--quote);
+  border-radius: 4px 6px 6px 4px;
+  background: color-mix(in srgb, var(--quote) 9%, transparent);
+  font-size: calc(11.5px * var(--thread-scale, 1));
+  line-height: 1.45;
+}
+
+.reply-quote-head {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 5px 10px;
+  text-align: left;
+}
+
+.reply-quote-who {
+  font-weight: 600;
+  color: var(--quote);
+}
+
+.reply-quote-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-dim);
+}
+
+button.reply-quote-head:hover .reply-quote-text {
+  color: var(--text);
+}
+
+/* En el cuadro, dos lineas: lo que importa ahi es lo que se escribe. */
+.composer-quote .reply-quote-text {
+  -webkit-line-clamp: 2;
+}
+
+.composer-quote > .icon-button {
+  margin: 5px;
+}
+
+/* Desplegada en el hilo, porque el original no esta cargado: la cabecera y lo citado entero. */
+.reply-quote-open {
+  flex-direction: column;
+  align-items: stretch;
+  align-self: stretch;
+}
+
+.reply-quote-body {
+  padding: 0 10px 8px;
+  overflow-wrap: anywhere;
 }
 
 .composer-chips {
@@ -2782,6 +2851,36 @@ kbd {
   outline-offset: 2px;
 }
 
+/*
+  El mensaje al que se llego desde su cita (§6.42): se enciende y se apaga solo.
+  Dura lo que `QUOTED_MARK_MS`, en la vista.
+*/
+.turn-quoted {
+  border-radius: 6px;
+  animation: turn-quoted 1.8s ease-out;
+}
+
+@keyframes turn-quoted {
+  0%,
+  50% {
+    background: color-mix(in srgb, var(--quote) 18%, transparent);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--quote) 18%, transparent);
+  }
+
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 5px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-quoted {
+    animation: none;
+    outline: 1px solid var(--quote);
+    outline-offset: 2px;
+  }
+}
+
 .turn-actions {
   position: absolute;
   /* Por encima de un bloque de codigo al principio del mensaje, que tambien
@@ -2822,6 +2921,39 @@ kbd {
   font-family: "Segoe UI", system-ui, sans-serif;
   font-weight: 600;
   color: var(--accent);
+}
+
+/*
+  "Responder" (hito 67, §6.42), al pie de un mensaje del agente. Aparece con el
+  mouse encima, como los botones de arriba, pero ocupa su lugar siempre; el
+  margen negativo es para que la linea de la hora no crezca por el.
+*/
+.turn-reply {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -4px 0;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-dim);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.turn:hover .turn-reply,
+.turn:focus-within .turn-reply {
+  opacity: 1;
+}
+
+.turn-reply:hover {
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 /* La duracion y el esfuerzo salen del archivo; no se calculan. */
@@ -3203,6 +3335,8 @@ kbd {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* El lenguaje y el boton no son parte del mensaje: ni se copian ni se citan al seleccionarlo. */
+  user-select: none;
 }
 
 /*
@@ -8080,6 +8214,7 @@ kbd {
   .tab-close,
   .chip-remove,
   .turn-actions,
+  .turn-reply,
   .tree-action,
   .md-code-copy {
     opacity: 1;
@@ -8104,6 +8239,18 @@ kbd {
 
   .turn-actions ~ .turn-meta {
     min-height: 26px;
+  }
+
+  /* El alto de esa linea, para el dedo. */
+  .turn-reply {
+    min-height: 26px;
+    margin: 0;
+    padding: 0 12px;
+  }
+
+  .composer-quote > .icon-button {
+    min-width: 36px;
+    height: 36px;
   }
 
   /* Arriba ya no esta el copiar del mensaje: el del bloque de codigo vuelve a su lugar. */

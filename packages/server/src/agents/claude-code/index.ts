@@ -217,7 +217,8 @@ export function claudeCapabilitiesForVersion(version: string | null): AgentCapab
  * Como se le escribe un mensaje: todo en un solo pegado, con las imagenes como
  * `@"ruta"` y el Enter pegado al final (CLAUDE.md 5.3). Una sola pieza, asi que
  * la separacion no se usa: es byte por byte lo que se escribia antes de que
- * existieran las piezas.
+ * existieran las piezas. Una respuesta que cita un mensaje del agente lleva dos
+ * pegados en esa misma pieza, lo escrito y la cita (hito 67, §4.4.2).
  */
 export const CLAUDE_CODE_INPUT: AgentInput = {
   imageReference: 'at-quoted',
@@ -229,6 +230,8 @@ export const CLAUDE_CODE_INPUT: AgentInput = {
   transcriptReference: 'at-quoted',
   // Ctrl+S aparta lo escrito en su caja y lo devuelve despues del envio (§5.3.1).
   draftStash: CLAUDE_CODE_DRAFT_STASH,
+  // Envuelve lo pegado: la cita va aparte, y lo escrito queda como escrito (hito 67, §4.4.2).
+  quoteApart: true,
 };
 
 /**

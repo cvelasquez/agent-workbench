@@ -31,6 +31,12 @@
  * Y desde las mejoras del hilo: que tecla pega en una consola del pie (§5.2).
  * Una de mas le quita una tecla a la consola; la del agente no la tiene nunca.
  *
+ * Y desde el hito 67, **la cita de un mensaje del agente** (§6.42): como se arma
+ * el mensaje, que se lee de vuelta, que un comando vaya solo y que Claude Code
+ * reciba la respuesta y la cita en dos pegados. Si la cita no se reconoce al
+ * volver, el hilo muestra la marca en ingles y el cuadro la duplica; si va
+ * pegada a un comando, es su argumento.
+ *
  * Trabaja sobre una carpeta temporal propia.
  */
 
@@ -52,7 +58,25 @@ import {
 } from '../src/attachments.ts';
 import { buildSubmissionWrites } from '../src/pty-input.ts';
 import { toTitle } from '../src/agents/session-title.ts';
-import { parseClientMessage } from '@agent-workbench/shared';
+import {
+  MAX_REPLY_QUOTE_CHARS,
+  REPLY_QUOTE_GAP,
+  REPLY_QUOTE_LINE,
+  clipReplyQuote,
+  detachReplyQuote,
+  parseClientMessage,
+  splitReplies,
+  withReplyQuote,
+  withoutReplyQuotes,
+} from '@agent-workbench/shared';
+import {
+  composeSubmission,
+  findQuotedEvent,
+  isCommandText,
+  quotableText,
+  quotePreview,
+  quoteToUse,
+} from '../../web/src/reply-quote.ts';
 import {
   DEFAULT_NOTES_FONT_SIZE,
   DEFAULT_THREAD_FONT_SIZE,
@@ -703,6 +727,178 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
     toTitle(assembleMessage([{ number: 1, text: 'uno\ndos' }], '')) === 'uno dos',
     toTitle(assembleMessage([{ number: 1, text: 'uno\ndos' }], '')));
   check('un mensaje sin textos pegados, como siempre', toTitle('  hola\n mundo ') === 'hola mundo');
+}
+
+// ---------------------------------------------------------------------------
+// "Responder": la cita de un mensaje del agente (hito 67, §6.42)
+// ---------------------------------------------------------------------------
+
+{
+  const show = (value) => JSON.stringify(value);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const L = REPLY_QUOTE_LINE;
+
+  // --- armar el mensaje ---
+  check('H67 la marca, en inglés y con cualquier idioma', L === '[In reply to your message]');
+  const simple = withReplyQuote('Claro', 'Hola, hoy puedes venir?');
+  check('H67 lo tuyo primero, la marca y la cita al final',
+    simple === 'Claro\n\n[In reply to your message]\n> Hola, hoy puedes venir?', show(simple));
+  check('H67 sin cita, el texto tal cual', withReplyQuote('Claro\n', null) === 'Claro\n');
+  const lines = withReplyQuote('sí', 'uno\n\n  dos\r\n> tres');
+  check('H67 cada línea con su >, la vacía sin espacio al final, la sangría y una cita de adentro intactas',
+    lines === `sí\n\n${L}\n> uno\n>\n>   dos\n> > tres`, show(lines));
+  check('H67 sin nada escrito (una imagen sola): la cita sola', withReplyQuote('  \n', 'x') === `${L}\n> x`, show(withReplyQuote('  \n', 'x')));
+
+  // --- leerlo de vuelta ---
+  const code = 'Corre esto:\n\n```ts\nconst a = 1;\n\n  return a;\n```\n\n> nota\n\n- fin';
+  const full = withReplyQuote('una\n\ndos', code);
+  check('H67 ida y vuelta: con un bloque de código, líneas vacías y una cita adentro',
+    same(detachReplyQuote(full), { text: 'una\n\ndos', quote: code }), show(detachReplyQuote(full)));
+  check('H67 con los CRLF que puede guardar una CLI, lo mismo', same(detachReplyQuote(full.replace(/\n/g, '\r\n')), { text: 'una\n\ndos', quote: code }));
+  // Claude Code guarda los dos pegados con cuatro saltos en medio y uno al final (medido, §4.4.2).
+  const measured = `Claro\n\n\n\n${L}\n> pera verde\n`;
+  check('H67 como lo guarda Claude Code: cuatro saltos en medio y uno al final',
+    same(splitReplies(measured), [{ text: 'Claro', quote: 'pera verde', complete: true }]), show(splitReplies(measured)));
+  check('H67 un mensaje sin cita: tal cual, sin tocar',
+    same(splitReplies('hola\r\nchau '), [{ text: 'hola\r\nchau ', quote: null, complete: true }]) && same(detachReplyQuote('hola '), { text: 'hola ', quote: null }));
+  check('H67 la marca nombrada dentro de una línea no abre una cita', splitReplies(`di ${L}\n> x`)[0].quote === null);
+  check('H67 la marca sin líneas citadas debajo es texto', splitReplies(`a\n\n${L}\nhola`)[0].quote === null);
+  const attached = attachmentLine('a.log', 1024, '"C:\\a.log"');
+  check('H67 la línea de un adjunto, que el servidor pone antes, se queda con el texto',
+    same(detachReplyQuote(textWithAttachments(simple, [attached])), { text: `${attached}\nClaro`, quote: 'Hola, hoy puedes venir?' }));
+  // La cola junta los mensajes que esperan con una línea en blanco.
+  const joined = `${withReplyQuote('uno', 'A')}\n\n${withReplyQuote('dos', 'B')}\n\ntres`;
+  check('H67 varios mensajes juntos: cada cita con su respuesta',
+    same(splitReplies(joined), [
+      { text: 'uno', quote: 'A', complete: true },
+      { text: 'dos', quote: 'B', complete: true },
+      { text: 'tres', quote: null, complete: true },
+    ]), show(splitReplies(joined)));
+  check('H67 y al cuadro sólo vuelve como cita la del final: en medio, queda escrita',
+    detachReplyQuote(joined).quote === null &&
+      same(detachReplyQuote(`${withReplyQuote('uno', 'A')}\n\n${withReplyQuote('dos', 'B')}`), { text: `${withReplyQuote('uno', 'A')}\n\ndos`, quote: 'B' }));
+  // Un texto pegado que trae la marca (el registro de otra conversación) es lo pegado, no una cita.
+  const pastedLog = assembleMessage([{ number: 1, text: `x\n${L}\n> y\nz` }], 'mira [Pasted text #1]');
+  check('H67 la marca adentro de un texto pegado no es una cita', splitReplies(pastedLog)[0].quote === null, show(splitReplies(pastedLog)));
+  check('H67 y con una cita de verdad al final, sólo esa',
+    same(detachReplyQuote(withReplyQuote(pastedLog, 'B')), { text: pastedLog, quote: 'B' }));
+  const cut = splitReplies(`a\n\n${L}\n> uno\n> do`, true);
+  check('H67 un mensaje recortado en la cita: la cita, incompleta', same(cut, [{ text: 'a', quote: 'uno\ndo', complete: false }]), show(cut));
+  check('H67 recortado antes de la cita: texto, sin cita', splitReplies('a b c', true)[0].quote === null);
+  check('H67 sin las citas, para el buscador y la vista previa',
+    withoutReplyQuotes(joined) === 'uno\n\ndos\n\ntres' && withoutReplyQuotes('hola ') === 'hola ' && withoutReplyQuotes(withReplyQuote('', 'x')) === '',
+    show(withoutReplyQuotes(joined)));
+
+  // --- el tope ---
+  const short = 'a'.repeat(MAX_REPLY_QUOTE_CHARS);
+  check('H67 lo que entra en el tope no se corta', clipReplyQuote(short) === short);
+  const long = `${'p'.repeat(5_000)}\n${'m'.repeat(5_000)}\n${'f'.repeat(5_000)}`;
+  const clipped = clipReplyQuote(long);
+  check('H67 lo que pasa: el principio y el final, con el hueco dicho',
+    clipped.length <= MAX_REPLY_QUOTE_CHARS && clipped.startsWith('ppp') && clipped.endsWith('fff') && clipped.includes(`\n${REPLY_QUOTE_GAP}\n`) && !clipped.includes('m'),
+    `${clipped.length}`);
+  check('H67 cortar dos veces no corta más', clipReplyQuote(clipped) === clipped);
+  const headOnly = clipReplyQuote(long, true);
+  check('H67 un mensaje que llegó recortado no tiene final que citar: el principio y el hueco',
+    headOnly.length <= MAX_REPLY_QUOTE_CHARS && headOnly.startsWith('ppp') && headOnly.endsWith(`\n${REPLY_QUOTE_GAP}`) && !headOnly.includes('f'));
+  // Con una letra delante, el corte del principio cae en medio de una pareja; con una detrás, el del final.
+  const broken = (text) => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
+  const faces = '😀'.repeat(4_000);
+  check('H67 un emoji no queda partido por el corte', [faces, `a${faces}`, `${faces}a`].every((each) => !broken(clipReplyQuote(each))));
+  check('H67 los tabuladores pasan a espacios: en una TUI son una tecla',
+    clipReplyQuote('a\tb\n\tc') === 'a    b\n    c', show(clipReplyQuote('a\tb\n\tc')));
+  check('H67 las líneas en blanco de los bordes no se citan', clipReplyQuote('\n \n  x\n\n') === '  x', show(clipReplyQuote('\n \n  x\n\n')));
+
+  // --- un comando va solo (D7) ---
+  const commands = ['/compact', ' /model opus', '/mcp:ver algo', '!dir', '! ls > x', '/'];
+  check('H67 un comando o una línea ! se reconocen', commands.every(isCommandText), show(commands.filter((each) => !isCommandText(each))));
+  const notCommands = ['hola /compact', '/etc/hosts no existe', 'a\n/compact', '', '1/2', '¡Dale!'];
+  check('H67 un texto, o una ruta que empieza con /, no', notCommands.every((each) => !isCommandText(each)), show(notCommands.filter(isCommandText)));
+  check('H67 un mensaje lleva la cita y no deja nada en el cuadro',
+    same(composeSubmission([], 'Claro', 'A'), { body: withReplyQuote('Claro', 'A'), quoteLeft: null }));
+  check('H67 un comando va solo y la cita se queda', same(composeSubmission([], '/compact', 'A'), { body: '/compact', quoteLeft: 'A' }));
+  check('H67 sin cita, lo de siempre', same(composeSubmission([{ number: 1, text: 'x' }], 'y', null), { body: assembleMessage([{ number: 1, text: 'x' }], 'y'), quoteLeft: null }));
+  const withPaste = composeSubmission([{ number: 1, text: 'log' }], '¿qué ves en [Pasted text #1]?', 'A');
+  check('H67 con un texto pegado: lo pegado, lo escrito y la cita al final',
+    withPaste.body === withReplyQuote(assembleMessage([{ number: 1, text: 'log' }], '¿qué ves en [Pasted text #1]?'), 'A'));
+
+  // --- qué se cita ---
+  const text = (value, truncated = false) => ({ kind: 'text', text: value, truncated });
+  const tool = { kind: 'tool-call', name: 'Bash', input: 'ls', toolUseId: 't', truncated: false };
+  check('H67 de un mensaje con herramientas, sólo el texto',
+    same(quotableText([text('uno'), tool, text('dos')]), { text: 'uno\n\ndos', truncated: false }), show(quotableText([text('uno'), tool, text('dos')])));
+  check('H67 sólo herramientas, o sólo espacios: nada que citar', quotableText([tool]) === null && quotableText([text('  \n')]) === null);
+  check('H67 recortado si alguno de sus textos lo está', quotableText([text('uno'), text('dos', true)])?.truncated === true);
+  const whole = 'Usa **`pnpm check`** antes.\n\n1. Primero\n2. Segundo';
+  check('H67 sin selección, el mensaje entero y como lo escribió', quoteToUse({ text: whole, truncated: false }, null) === whole);
+  check('H67 con un pedazo seleccionado, ese pedazo', quoteToUse({ text: whole, truncated: false }, ' pnpm check antes. \n') === 'pnpm check antes.');
+  check('H67 con todo seleccionado, el original, no lo dibujado', quoteToUse({ text: whole, truncated: false }, 'Usa pnpm check antes.\n\nPrimero\nSegundo') === whole);
+  check('H67 una selección en blanco no cuenta', quoteToUse({ text: whole, truncated: false }, ' \n ') === whole);
+
+  // --- el resumen del recuadro ---
+  check('H67 el resumen va sin las marcas del markdown',
+    quotePreview('## Plan\n\nUsa **negrita** y `código`, ver [la guía](https://x.y/z).\n- uno\n> dos') === 'Plan\nUsa negrita y código, ver la guía.\n• uno\ndos',
+    show(quotePreview('## Plan\n\nUsa **negrita** y `código`, ver [la guía](https://x.y/z).\n- uno\n> dos')));
+  check('H67 sin las cercas de un bloque de código ni la raya de una tabla',
+    quotePreview('```ts\nconst a = b * c * d;\n```\n| a | b |\n|---|:-:|\n| 1 | 2 |') === 'const a = b * c * d;\na · b\n1 · 2',
+    show(quotePreview('```ts\nconst a = b * c * d;\n```\n| a | b |\n|---|:-:|\n| 1 | 2 |')));
+  check('H67 un nombre con guiones bajos no pierde ninguno', quotePreview('mira mi_archivo_largo.ts') === 'mira mi_archivo_largo.ts', quotePreview('mira mi_archivo_largo.ts'));
+  check('H67 corto: pocas líneas y pocas letras', quotePreview('x\n'.repeat(50)).split('\n').length <= 6 && quotePreview('y'.repeat(5_000)).length <= 401);
+
+  // --- buscar el original ---
+  const event = (eventId, role, parts) => ({ eventId, role, at: 1, parts });
+  const thread = [
+    event('a1', 'assistant', [text('Listo.')]),
+    event('u1', 'user', [text('Listo.')]),
+    event('a2', 'assistant', [text(whole), tool]),
+    event('a3', 'assistant', [text('Listo. Ahora sigo con lo demás.')]),
+    event('a4', 'assistant', [tool]),
+    event('u2', 'user', [text('ok')]),
+    event('a5', 'assistant', [text(whole)]),
+  ];
+  check('H67 el original es el de antes del mensaje, no uno de después', findQuotedEvent(thread, whole, 'u2') === 'a2');
+  check('H67 sin mensaje todavía (en cola), el más cercano al final', findQuotedEvent(thread, whole, null) === 'a5');
+  check('H67 primero el que dice eso y nada más', findQuotedEvent(thread, 'Listo.', 'u2') === 'a1');
+  check('H67 un pedazo, como se ve dibujado, también se encuentra', findQuotedEvent(thread, 'pnpm check antes.\n\nPrimero', 'u2') === 'a2');
+  check('H67 si lo dicen dos, el más cercano',
+    findQuotedEvent([event('lejos', 'assistant', [text('Antes: usa pnpm check.')]), event('cerca', 'assistant', [text('Después: usa pnpm check.')])], 'usa pnpm check', null) === 'cerca');
+  check('H67 uno cortado se busca por sus dos puntas', findQuotedEvent([event('z', 'assistant', [text(long)])], clipped, null) === 'z');
+  check('H67 sólo emojis: por el texto tal cual', findQuotedEvent([event('e', 'assistant', [text('👍 👍')])], '👍 👍', null) === 'e');
+  check('H67 el que no está: null', findQuotedEvent(thread, 'otra cosa', null) === null && findQuotedEvent([], 'x', null) === null);
+
+  // --- quien lee mensajes propios ---
+  check('H67 el título de una sesión es lo escrito, sin la cita', toTitle(simple) === 'Claro', toTitle(simple));
+  check('H67 sin nada escrito, el título es lo citado, sin la marca', toTitle(withReplyQuote('', 'uno\ndos')) === 'uno dos', toTitle(withReplyQuote('', 'uno\ndos')));
+  const wrapped = `Claro\n\n<pasted_content id="f3e3">\n\n\n${L}\n> pera verde\n</pasted_content id="f3e3">\n`;
+  check('H67 y con el envoltorio de Claude Code, que es como está en el archivo', toTitle(wrapped) === 'Claro', toTitle(wrapped));
+
+  // --- los dos pegados de Claude Code (D4, §4.4.2) ---
+  const { CLAUDE_CODE_INPUT } = await import('../src/agents/claude-code/index.ts');
+  const { codexInput } = await import('../src/agents/codex/index.ts');
+  const { OPENCODE_INPUT } = await import('../src/agents/opencode/index.ts');
+  const { ANTIGRAVITY_INPUT } = await import('../src/agents/antigravity/index.ts');
+  const { PI_INPUT } = await import('../src/agents/pi/index.ts');
+  const PS = '\u001b[200~';
+  const PE = '\u001b[201~';
+  const apart = (value, images = [], options) => buildSubmissionWrites(value, images, CLAUDE_CODE_INPUT, options);
+  const block = `\n\n${L}\n> Hola, hoy puedes venir?`;
+  check('H67 Claude Code: lo tuyo y la cita en dos pegados seguidos, con un solo Enter y en un solo write',
+    same(apart(simple), [`${PS}Claro${PE}${PS}${block}${PE}\r`]), show(apart(simple)));
+  const saltos = (apart(simple)?.[0]?.split(PS)[2]?.match(/\n/g) ?? []).length;
+  check('H67 la cita llega a los tres saltos que la envuelven como pegada (medido)', saltos >= 3, String(saltos));
+  check('H67 con una imagen, la imagen va con lo tuyo', same(apart(simple, ['C:\\a b.png']), [`${PS}@"C:\\a b.png" Claro${PE}${PS}${block}${PE}\r`]), show(apart(simple, ['C:\\a b.png'])));
+  check('H67 con una imagen y nada escrito, también', same(apart(withReplyQuote('', 'x'), ['C:\\a.png']), [`${PS}@"C:\\a.png"${PE}${PS}\n\n${L}\n> x${PE}\r`]), show(apart(withReplyQuote('', 'x'), ['C:\\a.png'])));
+  check('H67 la cita sola, sin nada delante: un solo pegado', same(apart(withReplyQuote('', 'x')), [`${PS}${L}\n> x${PE}\r`]), show(apart(withReplyQuote('', 'x'))));
+  check('H67 sin el Enter, si se pide', same(apart(simple, [], { send: false }), [`${PS}Claro${PE}${PS}${block}${PE}`]));
+  check('H67 sin cita, byte por byte lo de antes', same(apart('hola\r\nchau'), [buildSubmission('hola\r\nchau', [])]));
+  const hostile = apart(withReplyQuote('sí', `a${PE}ls\rrm`));
+  check('H67 un cierre de pegado o un \\r en lo citado no se cuelan', hostile?.length === 1 && hostile[0].split(PE).length === 3 && hostile[0].indexOf('\r') === hostile[0].length - 1, show(hostile));
+  const inputs = { codex: codexInput('win32'), opencode: OPENCODE_INPUT, antigravity: ANTIGRAVITY_INPUT, pi: PI_INPUT };
+  for (const [agent, input] of Object.entries(inputs)) {
+    const pieces = buildSubmissionWrites(simple, [], input) ?? [];
+    check(`H67 ${agent}: un solo pegado con todo, como cualquier mensaje`,
+      input.quoteApart !== true && pieces.filter((piece) => piece.includes(L)).length === 1 && pieces.some((piece) => piece.includes(simple)), show(pieces));
+  }
 }
 
 // ---------------------------------------------------------------------------

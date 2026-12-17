@@ -200,6 +200,11 @@ The messages as cards, live, with tool calls folded.
 - Older messages load as you scroll up. **↑** jumps to your previous message,
   **↓** to the end.
 - Copy any message or code block.
+- **Reply** to a message of the agent, as in a chat app. The button is at the
+  bottom of the message, next to the time; on a computer it shows when the mouse
+  is over the message. The message goes quoted above what you write. Select part
+  of it first to quote only that part. In a message you sent, a click on the
+  quote takes you to the original.
 - A file of the project that the agent names opens in the Files tab with one
   click, and a folder opens in the system's file explorer.
 - A row at the bottom says when your message reached the CLI and whether the
@@ -228,6 +233,10 @@ When the bar doesn't fit, it drops its less important parts first.
 - **Paste images** with Ctrl+V, or drag them in. **Attach a file** with the
   clip: a log, a PDF, a document or an image.
 - **Long pasted text** is kept as a tidy chip.
+- **The message you're replying to** sits above the text. Its × removes it, and
+  replying to another message replaces it. A quote alone isn't sent: write
+  something, or attach a file. A command, such as `/compact`, goes without the
+  quote, which stays for your next message.
 - **What you're typing survives** closing the app, and shows up live in every
   open window.
 - **Stop** (or Esc) interrupts whatever the CLI is doing.
@@ -335,6 +344,14 @@ the CLI:
 
 - **Force send now** makes the agent read it right away.
 - **Edit** (or ↑ in the empty message box) brings it back to the box to fix it.
+
+When you **reply** to a message, the agent gets your text first and the quoted
+message below it, after the line `[In reply to your message]`. It works with
+every CLI, and the quote comes back with your message when you stop it, edit it
+or go back.
+
+On Windows, Codex and Antigravity drop some symbols from what the app sends
+them, such as arrows, curly quotes and long dashes. The words arrive whole.
 
 A message you send while the agent is free shows as **sent** until the agent
 starts answering. With Claude Code, and with Codex 0.172 or newer, its **Edit**

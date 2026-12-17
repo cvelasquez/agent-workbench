@@ -34,6 +34,8 @@ import {
   parseClientMessage,
   parseComposerDraft,
   parseServerMessage,
+  sameComposerDraft,
+  withReplyQuote,
 } from '@agent-workbench/shared';
 import { DraftStore, DraftTabs, MAX_STORED_DRAFTS, draftEntriesOf, draftOwnerOf, submitClearsDraft, workspaceDraftOwners } from '../src/draft-store.ts';
 import { ComposerDrafts, draftOf, draftTooLong, localDraftOf, mergePrefillDraft, viewToRestore } from '../../web/src/composer-drafts.ts';
@@ -734,6 +736,103 @@ const image = { id: 'img', kind: 'image', mediaType: 'image/png', base64: 'AAAA'
   const plain = mergePrefillDraft({ text: 'hola', items: [] }, { text: 'pedido', pasted: [] }, newId);
   check('11.3 sin fichas, es el prellenado de siempre', plain.text === 'pedido\n\nhola' && plain.items.length === 0, json(plain));
   check('11.4 lo que se guarda lleva las fichas como textos pegados', json(draftOf(empty).pasted) === json([{ number: 1, text: '1. a.ts:3 falla' }]));
+}
+
+// --- 12. La cita de "Responder" (hito 67, §6.42) ----------------------------------------------
+//
+// Es parte del borrador: cambiar de pestaña, recargar o cerrar la app no la
+// pierde, y un mensaje que vuelve al cuadro vuelve con la suya en su lugar.
+{
+  const quoted = (text, quote, pasted = []) => ({ text, pasted, quote });
+  const mine = (text, quote, items = []) => ({ text, items, quote });
+  let ids = 0;
+  const newId = () => `q${++ids}`;
+
+  check('12.1 se lee con su cita', json(parseComposerDraft({ text: 'Claro', pasted: [], quote: 'Hola' })) === json(quoted('Claro', 'Hola')));
+  check('12.2 una cita en blanco o que no es texto se ignora, sin llevarse lo escrito',
+    [' \n', 3, null, {}].every((quote) => json(parseComposerDraft({ text: 'x', pasted: [], quote })) === json(draft('x'))));
+  check('12.3 una cita sola no es un borrador vacío: tiene que sobrevivir a cerrar la app',
+    !isEmptyComposerDraft(quoted('', 'Hola')) && isEmptyComposerDraft({ text: ' ', pasted: [], quote: ' ' }));
+  check('12.4 pesa, y distingue un borrador de otro',
+    composerDraftChars(quoted('abc', 'de')) === 5 && !sameComposerDraft(quoted('a', 'x'), draft('a')) &&
+    !sameComposerDraft(quoted('a', 'x'), quoted('a', 'y')) && sameComposerDraft(quoted('a', 'x'), quoted('a', 'x')));
+
+  const quotesPath = path.join(dir, 'quotes.json');
+  const store = new DraftStore({ statePath: quotesPath });
+  await store.load();
+  store.save(A, quoted('Claro', 'Hola'));
+  await store.flush();
+  const again = new DraftStore({ statePath: quotesPath });
+  await again.load();
+  check('12.5 el servidor la guarda y la devuelve después de reiniciar', json(again.get(A)) === json(quoted('Claro', 'Hola')), json(again.get(A)));
+
+  check('12.6 lo que se guarda de la página la lleva; sin cita, lo de siempre',
+    json(draftOf(mine('Claro', 'Hola'))) === json(quoted('Claro', 'Hola')) && json(draftOf(mine('Claro', null))) === json(draft('Claro')));
+  check('12.7 y de vuelta al cuadro', localDraftOf(quoted('Claro', 'Hola'), newId).quote === 'Hola' && localDraftOf(draft('x'), newId).quote === null);
+
+  {
+    const { drafts, time, sent } = make();
+    drafts.restore([]);
+    drafts.put('t1', mine('', 'Hola'));
+    time.advance(800);
+    check('12.8 poner la cita la guarda, aunque no se haya escrito nada', json(sent) === json([{ terminalId: 't1', draft: quoted('', 'Hola') }]), json(sent));
+    drafts.restore([{ terminalId: 't1', draft: quoted('', 'Hola') }]);
+    drafts.restore([{ terminalId: 't1', draft: quoted('desde el teléfono', 'Otra') }]);
+    check('12.9 la de otra ventana llega al cuadro, con su texto',
+      drafts.get('t1')?.quote === 'Otra' && drafts.get('t1')?.text === 'desde el teléfono', json(drafts.get('t1')));
+    drafts.restore([{ terminalId: 't1', draft: draft('desde el teléfono') }]);
+    check('12.10 y quitarla allá la quita acá', drafts.get('t1')?.quote === null && drafts.get('t1')?.text === 'desde el teléfono');
+  }
+  {
+    // Un comando va solo (D7): lo mandado se fue, y la cita sigue en el cuadro.
+    const { drafts, time, sent } = make();
+    drafts.restore([]);
+    drafts.put('t1', mine('/compact', 'Hola'));
+    time.advance(800);
+    drafts.submitted('t1', true, 'cmd', mine('/compact', null));
+    drafts.put('t1', mine('', 'Hola'));
+    drafts.restore([{ terminalId: 't1', draft: draft('') }]);
+    check('12.11 el vaciado del servidor no se lleva la cita que quedó en el cuadro', drafts.get('t1')?.quote === 'Hola', json(drafts.get('t1')));
+    time.advance(800);
+    check('12.12 y se vuelve a guardar, sin el comando', json(sent.at(-1)) === json({ terminalId: 't1', draft: quoted('', 'Hola') }), json(sent));
+    drafts.submittedAck('t1', 'cmd', false);
+    check('12.13 si el comando no llegó, vuelve escrito y la cita sigue',
+      drafts.get('t1')?.text === '/compact' && drafts.get('t1')?.quote === 'Hola', json(drafts.get('t1')));
+  }
+  {
+    const { drafts } = make();
+    const original = mine('Claro', 'Hola', [image]);
+    drafts.submitted('t1', true, 'r1', original);
+    drafts.submittedAck('t1', 'r1', false);
+    check('12.14 un envío rechazado vuelve con su cita', json(drafts.get('t1')) === json(original));
+    drafts.submitted('t1', true, 'r2', original);
+    drafts.put('t1', mine('algo nuevo', null));
+    drafts.submittedAck('t1', 'r2', false);
+    check('12.15 y con algo escrito después, también',
+      drafts.get('t1')?.text === 'Claro\n\nalgo nuevo' && drafts.get('t1')?.quote === 'Hola' && drafts.get('t1')?.items[0] === image, json(drafts.get('t1')));
+    drafts.submitted('t1', true, 'r3', original);
+    drafts.put('t1', mine('', 'Otra'));
+    drafts.submittedAck('t1', 'r3', false);
+    check('12.16 con otra cita ya puesta no se pierde ninguna: la que vuelve queda escrita en su mensaje',
+      drafts.get('t1')?.text === withReplyQuote('Claro', 'Hola') && drafts.get('t1')?.quote === 'Otra', json(drafts.get('t1')));
+  }
+
+  const back = withReplyQuote('Claro', 'Hola\n\nchau');
+  const merge = (current, text, pasted = []) => mergePrefillDraft(current, { text, pasted }, newId);
+  check('12.17 un mensaje que vuelve (Detener, Editar, Volver aquí, la cola, un programado): su cita, en su recuadro',
+    json(merge(mine('', null), back)) === json(mine('Claro', 'Hola\n\nchau')), json(merge(mine('', null), back)));
+  const over = merge(mine('lo mío', null), back);
+  check('12.18 con algo escrito: antes de lo escrito, y la cita en su recuadro', over.text === 'Claro\n\nlo mío' && over.quote === 'Hola\n\nchau', json(over));
+  const both = merge(mine('lo mío', 'Otra'), back);
+  check('12.19 con otra cita puesta, esa se queda y la que vuelve va escrita', both.text === `${back}\n\nlo mío` && both.quote === 'Otra', json(both));
+  const onlyImage = merge(mine('', null), withReplyQuote('', 'Hola'));
+  check('12.20 si sólo llevaba una imagen, vuelve la cita y el cuadro queda vacío', onlyImage.text === '' && onlyImage.quote === 'Hola', json(onlyImage));
+  const onlyImageOver = merge(mine('lo mío', null), withReplyQuote('', 'Hola'));
+  check('12.21 sin dejar renglones de más sobre lo escrito', onlyImageOver.text === 'lo mío' && onlyImageOver.quote === 'Hola', json(onlyImageOver));
+  const plain = merge(mine('lo mío', 'Otra'), 'pedido');
+  check('12.22 un texto sin cita no toca la que hay', plain.text === 'pedido\n\nlo mío' && plain.quote === 'Otra');
+  const withChips = merge(mine('', null), back, ['uno']);
+  check('12.23 con fichas, la marca queda en lo escrito y no adentro de la cita', withChips.text === 'Claro\n\n[Pasted text #1]' && withChips.quote === 'Hola\n\nchau', json(withChips));
 }
 
 await rm(dir, { recursive: true, force: true });

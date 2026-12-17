@@ -1409,6 +1409,23 @@ const event = (eventId, role, text, at, parts = [{ kind: 'text', text, truncated
   sent.note('t', { text: '', images: 2, at: t0 });
   const onlyImages = event('u5', 'user', '', t0 + 100, [{ kind: 'image' }, { kind: 'image' }]);
   check('13.12 solo imagenes: se reconoce por la cantidad', sent.settle('t', [onlyImages]) && sent.list('t', true)[0]?.eventId === 'u5');
+
+  // Hito 67: en Windows, Codex y Antigravity pierden flechas, comillas curvas y guiones de lo pegado (§10.11).
+  const recognizes = (text, arrived) => {
+    const store = new SentPrompts();
+    store.note('t', { text, images: 0, at: t0 });
+    store.settle('t', [event('u6', 'user', arrived, t0 + 500)]);
+    return store.list('t', true)[0]?.eventId === 'u6';
+  };
+  const quote = shared.withReplyQuote('dale', 'Riesgo → “bajo”… y después \u2014 sigue');
+  check('13.13 el mensaje que llego sin sus simbolos es el mismo, tambien uno corto',
+    recognizes(quote, quote.replace(/[→“”…\u2014]/g, '')) && recognizes('ok → si', 'ok  si'));
+  check('13.14 y el que perdio los saltos de antes de la cita', recognizes(quote, quote.replace('dale\n\n', 'dale')));
+  check('13.15 con lo que la CLI le agrega, tambien', recognizes(quote, `"D:\\captura.png"\n${quote.replace('→', '')}`));
+  check('13.16 recortado por el tope, alcanza con el principio',
+    recognizes(`${quote}\n> ${'palabra → '.repeat(60)}`, `${quote}\n> ${'palabra → '.repeat(60)}`.replaceAll('→', '').slice(0, 400)));
+  check('13.17 otro mensaje que contiene el texto corto no es este, y uno sin letras solo es el suyo',
+    !recognizes('ok → si', 'ok, si, pero despues') && !recognizes('→', '…') && recognizes('→', '→'));
   sent.clear('t');
 }
 
@@ -1626,11 +1643,16 @@ const event = (eventId, role, text, at, parts = [{ kind: 'text', text, truncated
     searchableText([{ kind: 'thinking' }, { kind: 'image', index: 0, mediaType: 'image/png', source: { kind: 'file' } }]) === '');
   check('15.6 sin distinguir mayusculas, y una busqueda vacia no coincide',
     matchesThreadSearch([text('Hola Mundo')], 'MUNDO') && !matchesThreadSearch([text('Hola Mundo')], ''));
+  const { withReplyQuote } = await import('@agent-workbench/shared');
+  const reply = [text(withReplyQuote('Claro', 'corre npm test'))];
+  check('15.9 lo que cita una respuesta no cuenta: ya se encuentra en el mensaje del agente (hito 67)',
+    !matchesThreadSearch(reply, 'npm', true) && matchesThreadSearch(reply, 'claro', true) && searchableText(reply, true) === 'Claro');
+  check('15.10 en un mensaje del agente, la misma forma es texto suyo y se encuentra', matchesThreadSearch(reply, 'npm'));
 
   const view = readFileSync(new URL('../../web/src/ConversationView.tsx', import.meta.url), 'utf8');
   const matchesMemo = view.slice(view.indexOf('const matches = useMemo('), view.indexOf('const matches = useMemo(') + 400);
   check('15.7 la vista busca con esto, y copiar sigue llevando las herramientas',
-    /\.filter\(\(card\) => matchesThreadSearch\(card\.parts, needle\)\)/.test(matchesMemo) &&
+    /\.filter\(\(card\) => matchesThreadSearch\(card\.parts, needle, card\.event\.role === 'user'\)\)/.test(matchesMemo) &&
       !matchesMemo.includes('cardText(') &&
       /const text = cardText\(card, results\);/.test(view));
   check('15.8 una herramienta no se abre ni se resalta por la busqueda',

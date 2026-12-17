@@ -180,11 +180,24 @@ function editorLine(lines: readonly string[]): string | null {
   return null;
 }
 
-/** true si la caja de la CLI tiene ese mensaje (o el pegado largo que lo representa). */
+/** Como dibuja la CLI en su caja un pegado que no escribe entero. */
+const PASTED_CHIP = '[Pasted text #';
+
+/**
+ * true si la caja de la CLI tiene ese mensaje (o el pegado largo que lo
+ * representa). La cita de una respuesta es un segundo pegado (§6.42), que la
+ * caja dibuja detras de lo escrito y en la misma linea, cortado donde no entra:
+ * `Claro[Pasted text #2 +3 lines]` (medido con la 2.1.351).
+ */
 function editorHolds(lines: readonly string[], firstLine: string): boolean {
   const text = editorLine(lines);
   if (text === null || text.length === 0) return false;
-  return shownMatches(text.endsWith('…') ? text : `${text}…`, firstLine) || /^\[Pasted text #\d+/.test(text);
+  if (text.startsWith(PASTED_CHIP) || shownMatches(text.endsWith('…') ? text : `${text}…`, firstLine)) return true;
+  const shown = comparable(text);
+  const written = comparable(firstLine);
+  if (written.length === 0 || !shown.startsWith(written)) return false;
+  const rest = shown.slice(written.length).trim();
+  return rest.startsWith(PASTED_CHIP) || PASTED_CHIP.startsWith(rest);
 }
 
 export interface RewindTiming {
