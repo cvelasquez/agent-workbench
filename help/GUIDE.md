@@ -547,10 +547,11 @@ button, and closes by itself when everything went as planned.
   wrote their own: there's no original to compare them with. **Ask the agent
   to combine them** leaves that request in the branch's tab, for you to send;
   **Remove and lose those changes** keeps the main folder's version.
-- **Conversations:** **Keep in the main folder** moves the checked
-  conversations whole to the main folder, and their CLI opens again there
-  (Claude Code, Codex and OpenCode). It's checked when the branch is merged.
-  The others close, and can still be reopened from the sidebar.
+- **Conversations:** under **Keep in the main folder**, each conversation open
+  on the branch has its own checkbox, with its name. The checked ones move whole
+  to the main folder, and their CLI opens again there (Claude Code, Codex and
+  OpenCode); the others close, and can still be reopened from the sidebar. They
+  come checked when the branch is merged, except a review's.
 - **The branch itself** is deleted if it's merged or has no commits of its own;
   otherwise it stays saved in Changes, to merge it or open it again.
 - Scheduled messages in its tabs are cancelled, and the dialog says so.

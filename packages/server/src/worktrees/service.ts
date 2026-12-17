@@ -227,7 +227,7 @@ export interface WorktreeServiceDeps {
   sessionMover?: (agent: AgentId) => WorktreeSessionMover | null;
   /** La carpeta de un proyecto de la barra, por su `key`; null si la barra no lo tiene. */
   projectCwd(projectKey: string): string | null;
-  /** Una sesión de la barra, para volver a abrir su rama. */
+  /** Una sesión de la barra, para volver a abrir su rama y para nombrar su pestaña. */
   findSession(agent: AgentId, sessionId: string): SessionSummary | null;
   /** Hito 49. Las sesiones de la barra que trabajaron dentro de `folder`, de todas las CLIs. */
   sessionsUnder?(folder: string): SessionSummary[];
@@ -966,11 +966,22 @@ export class WorktreeService extends EventEmitter {
       .map((tab) => ({
         terminalId: tab.terminalId,
         kind: tab.kind,
-        // Una pestaña sin nombre propio se reconoce por su carpeta.
-        label: tab.label || path.basename(tab.cwd),
+        label: this.tabName(tab),
         canReturn: this.canReturn(tab),
         review: tab.review,
       }));
+  }
+
+  /**
+   * El nombre de una pestaña en los diálogos, como en la barra: el que le puso
+   * el usuario o el título de su conversación. Sin ninguno, y en una consola, su
+   * carpeta: hasta el 17-12-2026 iba siempre ésa, y dos conversaciones de la
+   * misma rama no se distinguían.
+   */
+  private tabName(tab: TerminalDescriptor): string {
+    if (tab.label.length > 0) return tab.label;
+    const session = tab.agent === null || tab.sessionId.length === 0 ? null : this.deps.findSession(tab.agent, tab.sessionId);
+    return session === null || session.titleSource === 'none' ? path.basename(tab.cwd) : session.title;
   }
 
   /**

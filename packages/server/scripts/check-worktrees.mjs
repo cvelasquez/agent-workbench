@@ -3605,6 +3605,34 @@ let reviewSession = '';
   check('VP2 vuelven a la principal; sin integrar, ninguna casilla viene marcada',
     before.returnTo === backMain && before.integrated === false && defaults(before) === '',
     `${before.returnTo} ${before.integrated} [${defaults(before)}]`);
+
+  // 17-12-2026: con el nombre que tiene en la barra. Antes, sin uno propio, todas decían la carpeta de la rama.
+  const inside = tabs.splice(0);
+  tabs.push(
+    tabOf('n1', { cwd: folder, label: '' }),
+    tabOf('n2', { cwd: path.join(folder, 'docs'), label: '', agent: 'codex' }),
+    tabOf('n3', { cwd: folder, label: 'nombre propio' }),
+    tabOf('n4', { cwd: folder, label: '' }),
+    tabOf('n5', { cwd: folder, label: '' }),
+    tabOf('n6', { cwd: folder, label: '', kind: 'shell', agent: null, sessionId: '' }),
+    tabOf('n7', { cwd: backMain, label: '' }),
+  );
+  for (const [key, title, titleSource] of [
+    ['claude-code:conv-n1', 'Arregla el scroll de la lista', 'first-message'],
+    ['codex:conv-n2', 'Revisa los avisos', 'first-message'],
+    ['claude-code:conv-n3', 'su título', 'ai'],
+    ['claude-code:conv-n4', 'Sesion sin titulo', 'none'],
+    ['claude-code:conv-n7', 'La de la principal', 'custom'],
+  ]) sessions.set(key, { title, titleSource });
+  const namesOf = (from) => JSON.stringify(from.tabs.map((tab) => tab.label));
+  const [removeNames, integrateNames] = [namesOf(await backService.planRemove(record.id)), namesOf(await backService.planIntegrate(record.id))];
+  check('VP1 cada conversación se nombra como en la barra: el nombre que le puso el usuario o su título; sin ninguno, y una consola, la carpeta',
+    removeNames === JSON.stringify(['Arregla el scroll de la lista', 'Revisa los avisos', 'nombre propio', 'vuelve', 'vuelve', 'vuelve']) &&
+      integrateNames === JSON.stringify(['La de la principal']),
+    `${removeNames} ${integrateNames}`);
+  tabs.splice(0, tabs.length, ...inside);
+  sessions.clear();
+
   git(backRepo, 'merge', '-q', '--ff-only', 'vuelve');
   const plan = await backService.planRemove(record.id);
   check('VP2 integrada, vienen marcadas las que pueden volver, menos la de una revisión',
