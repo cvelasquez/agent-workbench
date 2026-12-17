@@ -1906,6 +1906,12 @@ let reviewSession = '';
   */
   const byHand = [
     ['a-mano', false, 'main', async () => {}],
+    ['a-mano-deshecho', false, 'main', async (cwd) => {
+      await commitIn(cwd, 'wip');
+      await commitIn(day, 'otra tarea');
+      step(cwd, 'rebase', '-q', 'main');
+      step(cwd, 'reset', '-q', 'HEAD~1');
+    }],
     ['a-mano-con-commit', true, 'main', async (cwd) => {
       await commitIn(cwd, 'trabajo');
       follow(day, 'a-mano-con-commit');
@@ -1929,7 +1935,7 @@ let reviewSession = '';
   const dayRows = await rowsNow();
   for (const [branch, integrated] of [...arrivals, ...byHand]) {
     const row = dayRows.get(branch);
-    const rest = branch === 'deshecho' ? ['1 sin commit'] : integrated ? [] : ['sin cambios'];
+    const rest = branch.endsWith('deshecho') ? ['1 sin commit'] : integrated ? [] : ['sin cambios'];
     check(`PD1 ${branch}: ${integrated ? 'integrada' : 'no trajo nada, y no dice integrada'}`,
       row?.ahead === 0 && row.integrated === integrated && (ui.rowIntegrated(row)?.text ?? null) === (integrated ? 'Integrada en main' : null) &&
         JSON.stringify(ui.rowStatusParts(row)) === JSON.stringify(rest),
