@@ -756,10 +756,13 @@ function cxReplace(base, from, to) {
  * Un Codex de mentira: un estado por pantalla, y cada tecla lleva a otro (o
  * deja el mismo). Cuenta lo que se le escribio. Con `torn`, la primera lectura
  * despues de cada tecla es una pantalla en blanco, como un redibujo a medias.
+ * Con `lag`, las tres primeras despues de una flecha son todavia el mensaje de
+ * antes, corrido una fila: lo que se leia con la PC cargada.
  */
-function fakeCodex({ states, start, torn = false }) {
+function fakeCodex({ states, start, torn = false, lag = false }) {
   let state = start;
   let tearNext = false;
+  let late = { reads: 0, screen: null };
   let clock = 0;
   const writes = [];
   const read = () => {
@@ -768,6 +771,10 @@ function fakeCodex({ states, start, torn = false }) {
       const blank = states[state].screen.lines.map(() => '');
       return { lines: blank, inverse: blank };
     }
+    if (late.reads > 0) {
+      late.reads -= 1;
+      return late.screen;
+    }
     const screen = states[state].screen;
     return { lines: [...screen.lines], inverse: [...screen.inverse] };
   };
@@ -775,8 +782,17 @@ function fakeCodex({ states, start, torn = false }) {
     write(data) {
       writes.push(data);
       tearNext = torn;
-      const next = states[state].keys?.[data];
-      if (next !== undefined) state = next;
+      if (lag && data === CX_LEFT) {
+        const { lines, inverse } = states[state].screen;
+        const box = lines.findLastIndex((line) => /^\s*›(?:\s|$)/.test(line));
+        const down = (rows) => ['', ...rows.slice(0, box - 1), ...rows.slice(box)];
+        late = { reads: 3, screen: { lines: down(lines), inverse: down(inverse) } };
+      }
+      // Los Ctrl+U de la caja van juntos: Codex los toma de a uno.
+      for (const key of /^\x15+$/.test(data) ? data : [data]) {
+        const next = states[state].keys?.[key];
+        if (next !== undefined) state = next;
+      }
       return true;
     },
     async screen() {
@@ -798,10 +814,8 @@ const cxRequest = (text, over = {}) => ({
   occurrence: 1,
   maxSteps: 10,
   restoreCode: false,
-  text,
   textTruncated: false,
-  textOccurrence: 1,
-  promptKeysFromHere: [promptKey(text)],
+  textsFromHere: [text],
   ...over,
 });
 const LAST_74 = 'mensaje a 74 columnas para la prueba del ancho';
@@ -819,7 +833,7 @@ function codex74({ rewoundPrev = null, enterTakes = true, opens = true } = {}) {
     cleared: { screen: CX['cleared-74x35'], keys: {} },
   };
 }
-const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
+const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1, settleMs: 60 };
 {
   const read = (name) => codexRewind.readCodexRewindScreen(CX[name].lines, CX[name].inverse);
   const expected = {
@@ -843,7 +857,7 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
   };
   const wrong = Object.entries(expected).filter(([name, [mode, box, selected]]) => {
     const screen = read(name);
-    return screen.mode !== mode || screen.box !== box || screen.selected !== selected || screen.cut;
+    return screen.mode !== mode || screen.box !== box || screen.selected !== selected || screen.whole !== (mode === 'browsing');
   });
   check('I1 las pantallas medidas a 120, 74 y 45 columnas: el momento, la caja y el mensaje elegido (lo que esta en inverso)',
     wrong.length === 0, json(wrong.map(([name]) => ({ name, ...read(name) }))));
@@ -854,7 +868,7 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
   const long = read('browse-long-120x32');
   const longBox = read('rewound-long-120x32').box ?? '';
   check('I3 un mensaje de 1500 caracteres: se ve entero, partido donde cabe, y vuelve entero a la caja',
-    long.selected !== null && !long.cut && promptKey(long.selected).length > 1200 && promptKey(longBox) === promptKey(long.selected),
+    long.selected !== null && long.whole && promptKey(long.selected).length > 1200 && promptKey(longBox) === promptKey(long.selected),
     json({ selected: long.selected?.length, box: longBox.length }));
   check('I4 sin nada en inverso fuera de la conversacion abierta',
     ['idle-74-74x35', 'esc-hint-74x35', 'rewound-74x35', 'cleared-74x35'].every((name) => read(name).selected === null));
@@ -868,7 +882,7 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
 }
 {
   const cli = fakeCodex({ states: codex74(), start: 'idle' });
-  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(PREV_74, { promptKeysFromHere: [promptKey(PREV_74), promptKey(LAST_74)] }), CX_FAST);
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(PREV_74, { textsFromHere: [PREV_74, LAST_74] }), CX_FAST);
   check('I6 el anterior: una flecha, comprobando que el elegido es ese antes de Enter (la caja con el mensaje, armada)',
     outcome.kind === 'done' && cli.state() === 'cleared' && same(cli.writes, [CX_ESC, CX_ESC, CX_LEFT, CX_ENTER, CX_CLEAR]),
     json({ outcome, writes: cli.writes }));
@@ -917,11 +931,10 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
   states.prev.screen = twin('browse-prev-74x35');
   const fixture = codexRewind.readCodexRewindScreen(states.prev.screen.lines, states.prev.screen.inverse);
   check('I11 (control del armado) el de arriba dice lo mismo que el ultimo, elegido', fixture.selected === LAST_74, json(fixture));
-  const keys = [promptKey(LAST_74), promptKey(LAST_74)];
   const first = fakeCodex({ states, start: 'idle' });
-  const toFirst = await codexRewind.runCodexRewind(first.io, cxRequest(LAST_74, { textOccurrence: 2, promptKeysFromHere: keys }), CX_FAST);
+  const toFirst = await codexRewind.runCodexRewind(first.io, cxRequest(LAST_74, { textsFromHere: [LAST_74, LAST_74] }), CX_FAST);
   const last = fakeCodex({ states, start: 'idle' });
-  const toLast = await codexRewind.runCodexRewind(last.io, cxRequest(LAST_74, { textOccurrence: 1, promptKeysFromHere: [keys[0]] }), CX_FAST);
+  const toLast = await codexRewind.runCodexRewind(last.io, cxRequest(LAST_74), CX_FAST);
   check('I11 dos mensajes iguales: el segundo contando desde abajo es el de arriba, y el primero es el ultimo',
     toFirst.kind === 'done' && same(first.writes, [CX_ESC, CX_ESC, CX_LEFT, CX_ENTER, CX_CLEAR]) &&
       toLast.kind === 'done' && same(last.writes, [CX_ESC, CX_ESC, CX_ENTER, CX_CLEAR]),
@@ -929,7 +942,7 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
 }
 {
   const cli = fakeCodex({ states: codex74(), start: 'idle', torn: true });
-  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(PREV_74, { promptKeysFromHere: [promptKey(PREV_74), promptKey(LAST_74)] }), CX_FAST);
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(PREV_74, { textsFromHere: [PREV_74, LAST_74] }), CX_FAST);
   check('I12 con un redibujo en blanco despues de cada tecla, llega igual y al mismo mensaje',
     outcome.kind === 'done' && same(cli.writes, [CX_ESC, CX_ESC, CX_LEFT, CX_ENTER, CX_CLEAR]), json({ outcome, writes: cli.writes }));
 }
@@ -947,7 +960,7 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
     json({ outcome, writes: cli.writes }));
 }
 {
-  // La caja con tres lineas, vaciada de a una: 2n-1 Ctrl+U, como se midio. Las intermedias, armadas.
+  // La caja con tres lineas, vaciada con 2n-1 Ctrl+U, como se midio. Las intermedias, armadas.
   const lines = ['linea uno del mensaje de tres', 'linea dos del mensaje de tres', 'linea tres del mensaje de tres'];
   const base = CX['rewound-multiline-120x32'];
   const steps = [
@@ -970,9 +983,15 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
   check('I15 (control del armado) borrar el salto de linea deja el mismo texto en la caja', sameText);
   const cli = fakeCodex({ states, start: 'hint' });
   const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(lines.join('\n')), CX_FAST);
-  check('I15 tres lineas en la caja: cinco Ctrl+U, mirando que cada uno cambie algo, tambien el que solo borra el salto',
-    outcome.kind === 'done' && outcome.editorCleared && cli.state() === 's5' &&
-      same(cli.writes.filter((key) => key === CX_CLEAR).length, 5), json({ outcome, writes: cli.writes }));
+  check('I15 tres lineas en la caja: cinco Ctrl+U en una sola escritura, tambien los que solo borran el salto',
+    outcome.kind === 'done' && outcome.editorCleared && cli.state() === 's5' && cli.writes.at(-1) === CX_CLEAR.repeat(5) &&
+      cli.writes.filter((data) => data.includes(CX_CLEAR)).length === 1, json({ outcome, writes: cli.writes }));
+  // La caja tiene una linea mas que el mensaje del hilo (la ruta de un adjunto): una tanda no alcanza.
+  const extra = fakeCodex({ states, start: 'hint' });
+  const twice = await codexRewind.runCodexRewind(extra.io, cxRequest(lines.slice(0, 2).join('\n'), { textsFromHere: [`${lines[0]} ${lines[1]}\n${lines[2]}`] }), CX_FAST);
+  check('I15 con mas lineas en la caja que en el mensaje del hilo, va otra tanda hasta que queda vacia',
+    twice.kind === 'done' && twice.editorCleared && extra.state() === 's5' && same(extra.writes.slice(-2), [CX_CLEAR.repeat(3), CX_CLEAR.repeat(3)]),
+    json({ twice, writes: extra.writes }));
 }
 {
   const states = codex74();
@@ -983,29 +1002,115 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
     outcome.kind === 'done' && !outcome.editorCleared && same(cli.writes, [CX_ESC, CX_ESC, CX_ENTER, CX_CLEAR]), json({ outcome, writes: cli.writes }));
 }
 {
-  // El elegido mas alto que la vista: se ve solo su principio, hasta la caja. Armado con el de 1500 caracteres.
-  const long = CX['browse-long-120x32'];
-  const full = codexRewind.readCodexRewindScreen(long.lines, long.inverse).selected ?? '';
-  const longText = full.replace(/\n/g, ' ');
-  const top = long.inverse.findIndex((line) => line.trim().length > 0);
-  const boxRow = long.lines.findLastIndex((line) => /^\s*›(?:\s|$)/.test(line));
-  const hide = (rows) => rows.map((line, index) => (index >= top + 3 && index < boxRow ? '' : line));
-  const tall = { lines: hide(long.lines), inverse: hide(long.inverse) };
-  const tallRead = codexRewind.readCodexRewindScreen(tall.lines, tall.inverse);
-  check('I17 (control del armado) el elegido llega hasta la caja: se ve solo su principio',
-    tallRead.cut && tallRead.selected !== null && promptKey(tallRead.selected).length < promptKey(longText).length,
-    json({ cut: tallRead.cut, shown: tallRead.selected?.length }));
-  const alone = codexRewind.selectedMatches(tallRead.selected ?? '', true, cxRequest(longText, { promptKeysFromHere: [promptKey(longText)] }));
-  const twins = codexRewind.selectedMatches(tallRead.selected ?? '', true,
-    cxRequest(longText, { promptKeysFromHere: [promptKey(longText), promptKey(`${longText} y algo mas`)] }));
-  check('I17 se ve solo su principio: vale si ningun mensaje de ahi en adelante empieza igual, y si otro empieza igual no se elige',
-    alone && !twins, json({ alone, twins }));
-  check('I18 una imagen en el mensaje: `[Image #1]` en pantalla y no en el hilo, es el mismo',
-    codexRewind.selectedMatches('[Image #1] mensaje con imagen para la captura', false, cxRequest('mensaje con imagen para la captura')));
+  const compare = (selected, text, { whole = true, truncated = false } = {}) => codexRewind.likeness({ selected, whole }, text, truncated);
+  check('I17 se ve una parte: alcanza con que este en el mensaje; entero a la vista, no puede faltar nada de el',
+    compare('hola', 'hola mundo', { whole: false }) === 'alike' && compare('hola', 'hola mundo') === 'other' &&
+      compare('chau', 'hola mundo', { whole: false }) === 'other');
+  check('I18 una imagen en el mensaje: `[Image #1]` en pantalla y no en el hilo, es el mismo, tambien con la etiqueta partida',
+    compare('[Image #1] mensaje con imagen para la captura', 'mensaje con imagen para la captura') === 'same' &&
+      compare('[Image\n#1] mensaje **con** imagen', 'mensaje con imagen') !== 'other');
   check('I18 recortado en el hilo: alcanza con que empiece igual; sin recortar, tiene que ser igual',
-    codexRewind.selectedMatches('hola mundo y mas', false, cxRequest('hola mundo', { textTruncated: true })) &&
-      !codexRewind.selectedMatches('hola mundo y mas', false, cxRequest('hola mundo')) &&
-      !codexRewind.selectedMatches('hola', false, cxRequest('hola mundo')));
+    compare('hola mundo y mas', 'hola mundo', { truncated: true }) === 'same' && compare('hola mundo y mas', 'hola mundo') === 'other');
+  check('I18 sin letras a la vista se comparan los simbolos', compare('\u{1F44D}', '\u{1F44D} ') === 'same' &&
+    compare('\u{1F44D}', '?!') === 'other' && compare('}', 'codigo {\n}', { whole: false }) === 'alike');
+}
+
+/*
+  17-12-2026: un mensaje con parrafos o con Markdown (una cita, una lista, una
+  tabla), o mas alto que la vista. Las pantallas son las medidas
+  (`capturas-67.mjs`), de una conversacion de seis mensajes; lo que se arma, lo
+  dice cada caso.
+*/
+{
+  const quoted = (text, quote) => `${text}\n\n[In reply to your message]\n${quote.split('\n').map((line) => (line === '' ? '>' : `> ${line}`)).join('\n')}`;
+  const tall = (word) => Array.from({ length: 20 }, (_, i) => `${word} ${i + 1}\n`).join('\n').trimEnd();
+  const FIRST = quoted('La primera', tall('renglon'));
+  const PARAGRAPHS = 'primer parrafo\n\nsegundo parrafo';
+  const MARKDOWN = quoted('Claro', 'Con **negrita** y `codigo`:\n\n1. uno\n2. dos\n\nLee [la guia](https://example.com/una/guia)');
+  const TABLE = quoted('Claro', '| Archivo | Que cambia en ese archivo con este arreglo | Riesgo |\n|---|---|---|\n| server/src/agents/codex/rewind.ts | Compara por palabras el mensaje elegido | Bajo |');
+  const LAST = quoted('La ultima', tall('linea'));
+  const TEXTS = [FIRST, PARAGRAPHS, MARKDOWN, TABLE, '1.', LAST];
+  const VIEWS = ['browse-tall-start', 'browse-paragraphs', 'browse-markdown', 'browse-table', 'browse-bare-number', 'browse-tall-end'].map((name) => CX[`${name}-74x35`]);
+  const read = (screen) => codexRewind.readCodexRewindScreen(screen.lines, screen.inverse);
+
+  const parts = VIEWS.map((view) => read(view)).map(({ selected, whole }) => [selected?.split('\n')[0], selected?.split('\n').at(-1), whole]);
+  check('I19 lo elegido son todas sus filas, con las que estan en blanco en el medio, y se sabe si se ve entero',
+    same(parts, [['La primera', 'renglon 12', false], ['primer parrafo', 'segundo parrafo', true], ['Claro', 'Lee la guia', true],
+      ['Claro', 'rewind.ts', true], ['', '', true], ['linea 9', 'linea 20', false]]), json(parts));
+  const table = TEXTS.map((text) => VIEWS.map((view) => codexRewind.likeness(read(view), text)));
+  check('I20 cada vista se parece a su mensaje y a ningun otro: negrita, lista, enlace, tabla partida, "1." y las dos mas altas que la vista',
+    table.every((row, text) => row.every((found, view) => (found !== 'other') === (text === view))), json(table));
+  // Armado: el corte cae en un renglon en blanco de la cita, que Codex dibuja con su marca y sin inverso.
+  const cutAtBlank = cxScreen(CX['browse-tall-start-74x35']);
+  cutAtBlank.lines[28] = '  >';
+  check('I20 el ultimo renglon a la vista es uno en blanco de la cita: sigue sin verse entero', !read(cutAtBlank).whole);
+
+  const tallBox = read(CX['rewound-tall-74x35']);
+  check('I21 la caja con un mensaje largo tapa su pie, y sigue siendo la caja', tallBox.mode === 'normal' && (tallBox.box ?? '').includes('linea 20'), json(tallBox.mode));
+  const shortBox = cxScreen(CX['rewound-tall-74x35']);
+  shortBox.lines = shortBox.lines.map((line, row) => (row >= 13 && row < 25 ? '' : line));
+  shortBox.lines[26] = '› linea 16';
+  check('I21 una marca sin pie y sin ocupar media pantalla no es la caja: es un redibujo a medias', read(shortBox).mode === 'other');
+  const working = cxScreen(CX['rewound-tall-74x35']);
+  working.lines[10] = '• Working (3s • esc to interrupt)';
+  check('I21 con la caja alta, el estado del agente se busca encima de ella', read(working).mode === 'other');
+  const named = cxScreen(CX['rewound-tall-74x35']);
+  named.lines[33] = '  > esc to interrupt';
+  check('I21 y lo que dice el mensaje no es el estado del agente', read(named).mode === 'normal');
+  check('I21 un mensaje que empieza con "1." no es una opcion de menu', read(CX['rewound-bare-number-74x35']).box === '1.');
+
+  /** La conversacion de seis, desde la caja vacia. Enter lleva a la caja con ese mensaje. */
+  const six = () => {
+    const states = {
+      idle: { screen: CX['idle-74-74x35'], keys: { [CX_ESC]: 'hint' } },
+      hint: { screen: CX['esc-hint-74x35'], keys: { [CX_ESC]: 'view5' } },
+      cleared: { screen: CX['cleared-74x35'], keys: {} },
+    };
+    VIEWS.forEach((view, index) => {
+      states[`view${index}`] = { screen: view, keys: { [CX_LEFT]: `view${Math.max(0, index - 1)}`, [CX_ENTER]: `box${index}`, [CX_ESC]: 'idle' } };
+      const box = index === 5 ? CX['rewound-tall-74x35'] : index === 4 ? CX['rewound-bare-number-74x35'] : cxWithBox(CX['rewound-74x35'], TEXTS[index].split('\n').slice(0, 8));
+      states[`box${index}`] = { screen: box, keys: { [CX_CLEAR]: 'cleared' } };
+    });
+    return states;
+  };
+  const runs = [];
+  for (const lag of [false, true]) {
+    for (let index = 0; index < TEXTS.length; index += 1) {
+      const cli = fakeCodex({ states: six(), start: 'idle', lag });
+      const boxes = [];
+      const write = cli.io.write;
+      cli.io.write = (data) => {
+        const done = write(data);
+        if (data === CX_ENTER) boxes.push(cli.state());
+        return done;
+      };
+      const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(TEXTS[index], { textsFromHere: TEXTS.slice(index) }), CX_FAST);
+      runs.push({ lag, index, outcome, boxes, lefts: cli.writes.filter((key) => key === CX_LEFT).length, clear: cli.writes.at(-1).length });
+    }
+  }
+  const right = (run) => run.outcome.kind === 'done' && run.outcome.editorCleared && same(run.boxes, [`box${run.index}`]) &&
+    run.lefts === TEXTS.length - 1 - run.index && run.clear === 2 * TEXTS[run.index].split('\n').length - 1;
+  check('I22 volver a cada uno de los seis: el que se pidio, y la caja vacia con una tanda de Ctrl+U a su medida',
+    runs.filter((run) => !run.lag).length === 6 && runs.filter((run) => !run.lag).every(right), json(runs.filter((run) => !run.lag && !right(run))));
+  check('I23 y con lecturas atrasadas, que muestran todavia el paso anterior, tambien',
+    runs.filter((run) => run.lag).length === 6 && runs.filter((run) => run.lag).every(right), json(runs.filter((run) => run.lag && !right(run))));
+
+  const wrongPlace = fakeCodex({ states: six(), start: 'idle' });
+  const refused = await codexRewind.runCodexRewind(wrongPlace.io, cxRequest(MARKDOWN, { textsFromHere: [MARKDOWN, LAST] }), CX_FAST);
+  check('I24 dibujado distinto y fuera del lugar que tiene en el hilo: no se elige',
+    refused.kind === 'failed' && refused.reason === 'message-not-found' && !wrongPlace.writes.includes(CX_ENTER), json({ refused, writes: wrongPlace.writes }));
+
+  // Dos mensajes que Codex dibuja igual, con las pantallas de siempre y su texto cambiado.
+  const alikePair = async (texts) => {
+    const states = codex74({ rewoundPrev: cxWithBox(CX['rewound-74x35'], [texts[0]]) });
+    for (const key of ['idle', 'hint', 'last', 'prev']) {
+      states[key].screen = cxReplace(cxReplace(states[key].screen, PREV_74, 'si'), LAST_74, 'si');
+    }
+    const cli = fakeCodex({ states, start: 'idle' });
+    const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(texts[0], { textsFromHere: texts }), CX_FAST);
+    return outcome.kind === 'done' && cli.writes.filter((key) => key === CX_LEFT).length === 1;
+  };
+  check('I25 "si" y "**si**" se ven iguales: se vuelve al de arriba, sea cual sea', (await alikePair(['si', '**si**'])) && (await alikePair(['**si**', 'si'])));
 }
 
 // --- J. El cableado de volver atras con Codex (hito 64), contra el fuente -----
@@ -1020,14 +1125,14 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
   check('J1 la pantalla que se le presta al conductor reenvia lo que esta en inverso',
     /splitByInverse: \(\) => \{[^}]*screen\.splitByInverse/.test(watch));
   const rewindJob = socketSource.slice(socketSource.indexOf('const rewindAndPrefill'), socketSource.indexOf('const waitForIdle'));
-  check('J2 el socket le pasa al conductor el inverso, el texto entero y los mensajes que vienen despues',
-    rewindJob.includes('screenWithInverse:') && rewindJob.includes('text: target.text') &&
-      rewindJob.includes('textOccurrence:') && rewindJob.includes('promptKeysFromHere: target.promptKeysFromHere'));
+  check('J2 el socket le pasa al conductor el inverso, el mensaje y los que vienen despues, y si estaba recortado',
+    rewindJob.includes('screenWithInverse:') && rewindJob.includes('textTruncated: target.truncated') &&
+      rewindJob.includes('textsFromHere: target.textsFromHere'));
   check('J3 despues de volver, el hilo mira otra vez: Codex sigue en una pagina nueva',
     /conversations\.withdraw\(terminalId, eventId\);\s*\/\/[^\n]*\n\s*await conversations\.lookAgain\(terminalId\);/.test(rewindJob));
   const editCase = socketSource.slice(socketSource.indexOf("case 'agent.editSent'"), socketSource.indexOf("case 'resize'"));
   check('J4 "Editar" con Codex: con su capacidad, solo el ultimo mensaje, detiene, espera a que quede libre y vuelve con el motivo de Detener',
-    editCase.includes('capabilities.editSentByRewind === true') && editCase.includes('target.promptsFromHere !== 1') &&
+    editCase.includes('capabilities.editSentByRewind === true') && editCase.includes('target.textsFromHere.length !== 1') &&
       editCase.includes('interruptAgent(') && editCase.includes('waitForIdle(') &&
       editCase.includes("prefillReason: 'stopped-early'") && editCase.includes('restoreCode: false'));
 }
@@ -1067,7 +1172,7 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
   ];
   const target = rewindTargetFrom(events, 'u1');
   check('F1 la primera linea, cuantas iguales hay hasta el final y cuantos mensajes',
-    target !== null && target.firstLine === 'sigue' && target.occurrence === 2 && target.promptsFromHere === 3, json(target));
+    target !== null && target.firstLine === 'sigue' && target.occurrence === 2 && target.textsFromHere.length === 3, json(target));
   const long = rewindTargetFrom(events, 'u2');
   check('F2 un texto recortado se marca, para leerlo entero', long?.truncated === true && long.firstLine === 'Haz esto:', json(long));
   check('F3 un resultado de herramienta no es un mensaje', rewindTargetFrom(events, 'r1') === null && rewindTargetFrom(events, 'a1') === null);
@@ -1083,9 +1188,8 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
   const files = rewindUi.changedFilesAfter([...events.slice(0, 1), ...calls], 'u1', 'D:\\Mi App');
   check('F5 los archivos tocados desde ahi: relativos al proyecto, sin repetir, sin los leidos, y aunque la entrada llegue recortada',
     same(files, ['src\\a.ts', 'notas.md', 'C:\\fuera\\b.ts']), json(files));
-  check('F7 el texto entero se cuenta aparte, y lo que viene desde ahi (hito 64)',
-    target.textOccurrence === 2 && same(target.promptKeysFromHere, ['sigue', 'Hazesto:lineados', 'sigue']) &&
-      promptKey('[Image #1] hola  mundo\n') === 'holamundo', json(target));
+  check('F7 el texto de cada mensaje desde ahi, y como se compara (hito 64)',
+    same(target.textsFromHere, ['sigue', 'Haz esto:\nlinea dos', 'sigue']) && promptKey('[Image #1] hola  mundo\n') === 'holamundo', json(target));
   const patches = [
     event('p1', 'assistant', [{ kind: 'tool-call', toolUseId: 'p1', name: 'apply_patch', truncated: false,
       input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-x\n+y\n*** Add File: docs/nuevo.md\n+hola\n*** Delete File: viejo.txt\n*** Update File: src/b.ts\n*** Move to: src/c.ts\n*** End Patch' }]),
@@ -1134,7 +1238,7 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1 };
   const first = await hub.subscribe('t');
   check('G1 antes de retirar, el hilo tiene el mensaje', ids(first).includes('x'), json(ids(first)));
   const target = hub.rewindTarget('t', 'p1');
-  check('G2 lo que el menu necesita sale del hilo', target?.firstLine === 'hola' && target.occurrence === 1 && target.promptsFromHere === 2, json(target));
+  check('G2 lo que el menu necesita sale del hilo', target?.firstLine === 'hola' && target.occurrence === 1 && target.textsFromHere.length === 2, json(target));
   hub.withdraw('t', 'x');
   check('G3 retirar avisa un reinicio y el hilo deja de tenerlo', same(resets, ['t']) && !ids(hub.getSnapshot('t')).includes('x'));
   hub.unsubscribe('t');

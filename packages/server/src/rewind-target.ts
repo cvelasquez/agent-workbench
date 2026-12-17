@@ -18,14 +18,11 @@ export interface RewindTarget {
   /** Cuantos mensajes con esa misma primera linea hay desde este hasta el final, contandolo. */
   occurrence: number;
   /**
-   * Hito 64: cuantos con el mismo texto entero (`promptKey`), para la CLI que
-   * muestra el mensaje elegido entero (Codex, §10.26).
+   * El texto de cada mensaje del usuario desde este hasta el final, este
+   * primero: cuantos hay, y para la CLI que muestra entero el elegido (Codex,
+   * §10.26).
    */
-  textOccurrence: number;
-  /** Hito 64: el `promptKey` de cada mensaje desde este hasta el final, este primero. */
-  promptKeysFromHere: string[];
-  /** Cuantos mensajes del usuario hay desde este hasta el final, contandolo. */
-  promptsFromHere: number;
+  textsFromHere: string[];
 }
 
 /** El texto de un mensaje que escribio el usuario, o null si el evento no es uno. */
@@ -64,19 +61,13 @@ export function rewindTargetFrom(events: readonly ConversationEvent[], eventId: 
   const prompt = event === undefined ? null : promptTextOf(event);
   if (prompt === null) return null;
   const firstLine = firstLineOf(prompt.text);
-  const key = promptKey(prompt.text);
   let occurrence = 0;
-  let textOccurrence = 0;
-  let promptsFromHere = 0;
-  const promptKeysFromHere: string[] = [];
+  const textsFromHere: string[] = [];
   for (const later of events.slice(index)) {
     const text = promptTextOf(later);
     if (text === null) continue;
-    promptsFromHere += 1;
+    textsFromHere.push(text.text);
     if (comparable(firstLineOf(text.text)) === comparable(firstLine)) occurrence += 1;
-    const laterKey = promptKey(text.text);
-    if (laterKey === key) textOccurrence += 1;
-    promptKeysFromHere.push(laterKey);
   }
-  return { text: prompt.text, truncated: prompt.truncated, firstLine, occurrence, textOccurrence, promptKeysFromHere, promptsFromHere };
+  return { text: prompt.text, truncated: prompt.truncated, firstLine, occurrence, textsFromHere };
 }

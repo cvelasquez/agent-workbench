@@ -916,12 +916,10 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
         {
           firstLine: target.firstLine,
           occurrence: Math.max(1, target.occurrence),
-          maxSteps: target.promptsFromHere + REWIND_EXTRA_STEPS,
+          maxSteps: target.textsFromHere.length + REWIND_EXTRA_STEPS,
           restoreCode,
-          text: target.text,
+          textsFromHere: target.textsFromHere,
           textTruncated: target.truncated,
-          textOccurrence: Math.max(1, target.textOccurrence),
-          promptKeysFromHere: target.promptKeysFromHere,
         },
       );
     } catch (error) {
@@ -2866,7 +2864,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           // La burbuja es el ultimo mensaje: con algo suyo despues, el agente ya empezo.
           const target = conversations.rewindTarget(terminalId, eventId);
           // Una pregunta o un permiso esperando no se contestan con Esc.
-          if (target === null || target.promptsFromHere !== 1 || registry.activityOf(terminalId) === 'waiting') {
+          if (target === null || target.textsFromHere.length !== 1 || registry.activityOf(terminalId) === 'waiting') {
             sendError(socket, 'edit-failed', serverText('editSentFailed'), undefined, requestId);
             break;
           }

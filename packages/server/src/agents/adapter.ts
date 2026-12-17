@@ -801,20 +801,13 @@ export interface RewindRequest {
   /** true: deshacer tambien los cambios de archivos. */
   restoreCode: boolean;
   /**
-   * Hito 64: el texto entero del mensaje, para la CLI que muestra el mensaje
-   * elegido entero y no solo su primera linea (Codex, §10.26). Con
-   * `textTruncated`, el hilo lo tenia recortado y es solo el principio.
+   * Hito 64: el texto de cada mensaje desde este hasta el final, este primero,
+   * para la CLI que muestra el mensaje elegido entero y no solo su primera linea
+   * (Codex, §10.26). Con `textTruncated`, el hilo tenia recortado el de este y
+   * es solo el principio.
    */
-  text?: string;
+  textsFromHere?: readonly string[];
   textTruncated?: boolean;
-  /** Como `occurrence`, pero contando los mensajes con el mismo texto entero. */
-  textOccurrence?: number;
-  /**
-   * El texto de cada mensaje desde este hasta el final, este primero, sin
-   * espacios ni marcas de imagen (`promptKey`): para saber si un mensaje que se
-   * ve solo en parte es este y no otro que empieza igual.
-   */
-  promptKeysFromHere?: readonly string[];
 }
 
 /** Como el menu habla con la pty de la pestana. */
