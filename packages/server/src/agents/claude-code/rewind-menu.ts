@@ -36,6 +36,11 @@
  * su pantalla desde ese mensaje y lo deja en su caja; con el codigo, ademas
  * revierte los archivos. No escribe nada en el JSONL hasta el mensaje siguiente.
  *
+ * La 2.1.351 cambio los textos (medido el 17-12-2026, c11): la
+ * confirmacion empieza con "Restore to the point before you sent this
+ * message:", la lista termina en "enter to continue", y las opciones se llaman
+ * igual. Por eso la confirmacion se reconoce por lo que trae y no por su titulo.
+ *
  * Cada paso se comprueba en la pantalla antes del siguiente: el mensaje
  * marcado por su texto, la confirmacion por el mensaje que cita, y la opcion
  * por su nombre, nunca por su numero. Si algo no coincide se cierra el menu con
@@ -99,7 +104,7 @@ export function readRewindScreen(lines: readonly string[]): RewindScreen {
     let selected: string | null | undefined;
     for (const raw of rest.slice(1)) {
       const line = raw.trim();
-      if (line.startsWith('Enter to continue')) break;
+      if (/\benter to continue\b/i.test(line)) break;
       block.push(line);
       if (selected === undefined && line.startsWith(MARKER)) {
         const text = line.slice(MARKER.length).trim();
@@ -110,29 +115,39 @@ export function readRewindScreen(lines: readonly string[]): RewindScreen {
     return { kind: 'list', selected, block: block.join('\n') };
   }
 
-  if (intro.startsWith('Confirm you want to restore')) {
-    const quoted: string[] = [];
-    const options: { number: number; label: string; selected: boolean }[] = [];
-    const block: string[] = [];
-    for (const raw of rest.slice(1)) {
-      const line = raw.trim();
-      if (line.length === 0) continue;
-      block.push(line);
-      if (line.startsWith('│')) {
-        const text = line.slice(1).trim();
-        if (!/^\(.*\bago\)$/.test(text)) quoted.push(text);
-        continue;
-      }
-      const selected = line.startsWith(MARKER);
-      const option = /^(\d+)\.\s+(.+)$/.exec(line.replace(MARKER, '').replace(ARROWS, '').trim());
-      if (option !== null) {
-        options.push({ number: Number(option[1]), label: (option[2] ?? '').trim(), selected });
-      }
+  /*
+    La confirmacion: el mensaje citado y opciones numeradas. Su titulo no se
+    mira, porque cambio con una version y sin reconocerla no se volvia a ningun
+    mensaje; lo que decide es a quien cita y como se llama la opcion.
+  */
+  const quoted: string[] = [];
+  const options: { number: number; label: string; selected: boolean }[] = [];
+  const block: string[] = [];
+  for (const raw of rest.slice(1)) {
+    const line = raw.trim();
+    block.push(line);
+    if (line.startsWith('│')) {
+      const text = line.slice(1).trim();
+      if (!/^\(.*\bago\)$/.test(text)) quoted.push(text);
+      continue;
     }
-    return { kind: 'confirm', quoted, options, block: block.join('\n') };
+    const selected = line.startsWith(MARKER);
+    const option = /^(\d+)\.\s+(.+)$/.exec(line.replace(MARKER, '').replace(ARROWS, '').trim());
+    if (option !== null) {
+      options.push({ number: Number(option[1]), label: (option[2] ?? '').trim(), selected });
+    }
   }
+  if (quoted.length === 0 || options.length === 0) return { kind: 'none' };
+  return { kind: 'confirm', quoted, options, block: block.join('\n') };
+}
 
-  return { kind: 'none' };
+/**
+ * Si el menu esta abierto, aunque no se lo sepa leer: su titulo esta debajo de
+ * la ultima raya, y con la caja de la CLI a la vista la raya es la de la caja.
+ */
+function menuIsOpen(lines: readonly string[]): boolean {
+  const title = lines.map((line) => line.trim()).lastIndexOf('Rewind');
+  return title !== -1 && !lines.slice(title + 1).some((line) => /^─{8,}/.test(line.trim()));
 }
 
 /** Sin imagenes ni espacios de mas: como se compara lo que muestra la CLI con lo que se escribio. */
@@ -213,12 +228,15 @@ async function waitForScreen(
   }
 }
 
-/** Cierra el menu sin elegir nada. */
+/**
+ * Cierra el menu sin elegir nada, tambien uno que no se supo leer: abierto, el
+ * Enter del mensaje siguiente elegiria su primera opcion, que deshace archivos.
+ */
 async function closeMenu(io: RewindIo, timing: RewindTiming): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (readRewindScreen(await io.screen()).kind === 'none') return;
+    if (!menuIsOpen(await io.screen())) return;
     if (!io.write(ESC)) return;
-    await waitForScreen(io, timing, (screen) => screen.kind === 'none');
+    await waitForScreen(io, timing, (_screen, lines) => !menuIsOpen(lines));
   }
 }
 

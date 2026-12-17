@@ -439,6 +439,62 @@ const LIST_SPACED = [
   '',
   '   Enter to continue \u00b7 Esc to cancel',
 ];
+/** Los mismos menus en la 2.1.351 (medidos el 17-12-2026 a 120 columnas): otro titulo y otros pies. */
+const RULE = '\u2500'.repeat(40);
+const LIST_351 = [
+  '\u273b Baked for 0s \u00b7 done 11:21 a.m.',
+  '\u2594'.repeat(40),
+  '  Rewind',
+  '',
+  '  Restore the code and/or conversation to the point before\u2026',
+  '',
+  `  ${M} Prueba: crea un archivo nota.txt con el texto uno. No hagas nada m\u00e1s.`,
+  '    nota.txt +1',
+  '',
+  '    Prueba: no hagas nada. Responde solo: pera verde',
+  '    No code changes',
+  '',
+  '    (current)',
+  '',
+  '  \u2191/\u2193 to navigate \u00b7 enter to continue \u00b7 esc to cancel',
+];
+const CONFIRM_351_CODE = [
+  '\u2594'.repeat(40),
+  '  Rewind',
+  '',
+  '  Restore to the point before you sent this message:',
+  '',
+  '  \u2502 Prueba: crea un archivo nota.txt con el texto uno. No hagas nada m\u00e1s.',
+  '  \u2502 (19s ago)',
+  '',
+  '  The conversation goes back to before this message.',
+  '  The code will be restored -1 in nota.txt.',
+  '',
+  `  ${M} 1. Restore code and conversation`,
+  '    2. Restore conversation',
+  '    3. Restore code',
+  '    4. Summarize from here',
+  '    5. Summarize up to here',
+  '    6. Never mind',
+  '',
+  '  \u26a0 Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone.',
+  '',
+  '  enter to confirm \u00b7 esc to go back',
+];
+{
+  const list = rewindMenu.readRewindScreen(LIST_351);
+  check('D2b la lista de la 2.1.351: el mensaje marcado, y el pie no es parte del bloque',
+    list.kind === 'list' && list.selected === 'Prueba: crea un archivo nota.txt con el texto uno. No hagas nada m\u00e1s.' && !list.block.includes('to navigate'), json(list));
+  const confirm = rewindMenu.readRewindScreen(CONFIRM_351_CODE);
+  check('D2c la confirmacion de la 2.1.351, con su titulo nuevo: el mensaje citado y las seis opciones',
+    confirm.kind === 'confirm' && same(confirm.quoted, ['Prueba: crea un archivo nota.txt con el texto uno. No hagas nada m\u00e1s.']) &&
+      same(confirm.options.map((option) => `${option.number}${option.selected ? '*' : ''} ${option.label}`), [
+        '1* Restore code and conversation', '2 Restore conversation', '3 Restore code', '4 Summarize from here', '5 Summarize up to here', '6 Never mind',
+      ]), json(confirm));
+  check('D2d sin el mensaje citado o sin opciones no es una confirmacion',
+    rewindMenu.readRewindScreen(CONFIRM_351_CODE.filter((line) => !line.includes('\u2502'))).kind === 'none' &&
+      rewindMenu.readRewindScreen(CONFIRM_351_CODE.filter((line) => !/\d\. /.test(line))).kind === 'none');
+}
 {
   const spaced = rewindMenu.readRewindScreen(LIST_SPACED);
   check('D0 con lineas en blanco entre titulo, explicacion y lista (la terminal de la app): se lee igual',
@@ -464,9 +520,9 @@ const LIST_SPACED = [
  * Una CLI de mentira con el menu medido: lista, confirmacion y la caja. Cuenta
  * lo que se le escribio y que opcion se ejecuto. Con `torn`, despues de cada
  * tecla la primera lectura es un redibujo a medias: la marca no esta en ningun
- * lado.
+ * lado. Con `confirmAs`, la confirmacion se dibuja con esas lineas.
  */
-function fakeCli({ items, opens = true, quote = null, torn = false }) {
+function fakeCli({ items, opens = true, quote = null, torn = false, confirmAs = null, title = 'Confirm you want to restore to the point before you sent this message:' }) {
   let state = 'prompt';
   let selected = items.length;
   let option = 0;
@@ -494,11 +550,12 @@ function fakeCli({ items, opens = true, quote = null, torn = false }) {
         '   Enter to continue \u00b7 Esc to cancel',
       ];
     }
+    if (state === 'confirm' && confirmAs !== null) return [...confirmAs];
     if (state === 'confirm') {
       const quoted = quote ?? items[selected].text.split('\n')[0];
       return [
         '   Rewind',
-        '   Confirm you want to restore to the point before you sent this message:',
+        `   ${title}`,
         `   \u2502 ${quoted}`,
         '   \u2502 (12s ago)',
         '   The conversation will be forked.',
@@ -627,6 +684,32 @@ const request = (over = {}) => ({ firstLine: 'Crea un archivo nota.txt con el te
   const cli = fakeCli({ items });
   const outcome = await rewindMenu.runRewind(cli.io, request({ firstLine: 'Necesito que revises esto:' }), FAST);
   check('D13 un mensaje de varias lineas se encuentra por su primera linea', outcome.kind === 'done' && cli.result.restoredIndex === 0);
+}
+
+{
+  const cli = fakeCli({ items: ITEMS, title: 'Restore to the point before you sent this message:' });
+  const outcome = await rewindMenu.runRewind(cli.io, request(), FAST);
+  check('D14 con el titulo de la 2.1.351 vuelve igual: el mensaje, la opcion y la caja vacia',
+    outcome.kind === 'done' && outcome.codeRestored && outcome.editorCleared && cli.result.restoredWith === 'Restore code and conversation' && cli.result.restoredIndex === 0,
+    json({ outcome, result: cli.result }));
+}
+{
+  // Un menu que la app no sabe leer, con el cursor en la opcion que deshace archivos.
+  const cli = fakeCli({ items: ITEMS, confirmAs: ['   Rewind', '   A screen nobody has seen yet', `   ${M} Undo everything`] });
+  const outcome = await rewindMenu.runRewind(cli.io, request(), FAST);
+  check('D15 una confirmacion desconocida no queda abierta: el Enter del mensaje siguiente la elegiria',
+    outcome.kind === 'failed' && outcome.reason === 'not-confirmed' && cli.state() === 'prompt' && cli.result.restoredWith === null, json({ outcome, state: cli.state() }));
+}
+{
+  // Lo que dijo el agente tiene una linea "Rewind": con la caja a la vista, no hay menu que cerrar.
+  const writes = [];
+  const lines = ['\u25cf Las opciones son:', '  Rewind', '  Exit', RULE, `${M} `, RULE, '  auto mode on'];
+  let clock = 0;
+  const outcome = await rewindMenu.runRewind(
+    { write: (data) => { writes.push(data); return true; }, screen: async () => lines, wait: async (ms) => { clock += ms; }, now: () => (clock += 1) },
+    request(), FAST);
+  check('D16 una linea "Rewind" en la conversacion no es el menu: ningun Esc de mas, que lo abriria',
+    outcome.kind === 'failed' && outcome.reason === 'menu-not-open' && same(writes, ['\x1b', '\x1b']), json({ outcome, writes }));
 }
 
 // --- I. Volver atras con Codex, con sus pantallas medidas (hito 64) ---------
