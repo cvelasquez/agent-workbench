@@ -941,6 +941,17 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1, settleMs: 60 };
     json({ first: first.writes, last: last.writes }));
 }
 {
+  // Dos que empiezan igual y siguen distinto: la vista medida de uno con dos parrafos, y la misma con otro final.
+  const above = 'primer parrafo\n\nsegundo parrafo';
+  const states = codex74({ rewoundPrev: cxWithBox(CX['rewound-74x35'], above.split('\n')) });
+  states.prev.screen = CX['browse-paragraphs-74x35'];
+  states.last.screen = cxReplace(CX['browse-paragraphs-74x35'], 'segundo parrafo', 'otro parrafo');
+  const cli = fakeCodex({ states, start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(above, { textsFromHere: [above, 'primer parrafo\n\notro parrafo'] }), CX_FAST);
+  check('I11 dos que empiezan igual y siguen distinto no son el mismo: se cuentan por el texto entero',
+    outcome.kind === 'done' && same(cli.writes, [CX_ESC, CX_ESC, CX_LEFT, CX_ENTER, CX_CLEAR.repeat(5)]), json({ outcome, writes: cli.writes }));
+}
+{
   const cli = fakeCodex({ states: codex74(), start: 'idle', torn: true });
   const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(PREV_74, { textsFromHere: [PREV_74, LAST_74] }), CX_FAST);
   check('I12 con un redibujo en blanco despues de cada tecla, llega igual y al mismo mensaje',
@@ -992,6 +1003,12 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1, settleMs: 60 };
   check('I15 con mas lineas en la caja que en el mensaje del hilo, va otra tanda hasta que queda vacia',
     twice.kind === 'done' && twice.editorCleared && extra.state() === 's5' && same(extra.writes.slice(-2), [CX_CLEAR.repeat(3), CX_CLEAR.repeat(3)]),
     json({ twice, writes: extra.writes }));
+  // Y si el hilo lo tiene en una sola linea, cada tanda es un Ctrl+U: el que solo borra un salto tambien cuenta.
+  const single = fakeCodex({ states, start: 'hint' });
+  const byOne = await codexRewind.runCodexRewind(single.io, cxRequest(lines.join(' ')), CX_FAST);
+  check('I15 una tanda que solo borra un salto de linea no es una caja que no se vacia',
+    byOne.kind === 'done' && byOne.editorCleared && single.state() === 's5' && same(single.writes.slice(-5), Array(5).fill(CX_CLEAR)),
+    json({ byOne, writes: single.writes }));
 }
 {
   const states = codex74();
@@ -1006,6 +1023,9 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1, settleMs: 60 };
   check('I17 se ve una parte: alcanza con que este en el mensaje; entero a la vista, no puede faltar nada de el',
     compare('hola', 'hola mundo', { whole: false }) === 'alike' && compare('hola', 'hola mundo') === 'other' &&
       compare('chau', 'hola mundo', { whole: false }) === 'other');
+  const long = 'El arreglo compara el mensaje elegido con el que el hilo tiene en ese lugar, palabra por palabra';
+  check('I17 de uno largo puede faltar hasta una de cada diez letras, por lo que Codex no dibuje; de uno corto, ninguna',
+    compare(long.replace(' arreglo', ''), long) === 'alike' && compare(long.slice(0, 60), long) === 'other' && compare('uno dos', 'uno dos tres') === 'other');
   check('I18 una imagen en el mensaje: `[Image #1]` en pantalla y no en el hilo, es el mismo, tambien con la etiqueta partida',
     compare('[Image #1] mensaje con imagen para la captura', 'mensaje con imagen para la captura') === 'same' &&
       compare('[Image\n#1] mensaje **con** imagen', 'mensaje con imagen') !== 'other');
@@ -1040,6 +1060,13 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1, settleMs: 60 };
   const table = TEXTS.map((text) => VIEWS.map((view) => codexRewind.likeness(read(view), text)));
   check('I20 cada vista se parece a su mensaje y a ningun otro: negrita, lista, enlace, tabla partida, "1." y las dos mas altas que la vista',
     table.every((row, text) => row.every((found, view) => (found !== 'other') === (text === view))), json(table));
+  // Una palabra mas larga que su columna: Codex la parte en tres renglones, con las otras celdas en medio.
+  const name = 'reconoceElMensajeElegidoPorSusPalabras';
+  const split = quoted('Claro', `| Funcion | Que hace con el mensaje que se eligio en la pantalla | Riesgo |\n|---|---|---|\n| ${name} | Compara las palabras que se ven con las del hilo | Bajo |`);
+  const splitView = read(CX['browse-split-word-74x35']);
+  check('I20 una tabla que parte un nombre largo en tres renglones es su mensaje, y con otro nombre no',
+    splitView.whole && !(splitView.selected ?? '').includes(name) && codexRewind.likeness(splitView, split) === 'alike' &&
+      codexRewind.likeness(splitView, split.replace(name, 'reconoceElMensajeElegidoPorSusLetras')) === 'other', json(splitView.selected));
   // Armado: el corte cae en un renglon en blanco de la cita, que Codex dibuja con su marca y sin inverso.
   const cutAtBlank = cxScreen(CX['browse-tall-start-74x35']);
   cutAtBlank.lines[28] = '  >';

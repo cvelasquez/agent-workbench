@@ -185,20 +185,40 @@ const MAYBE_HIDDEN = /^[\s>]*(?:```|~~~).*$|^[\s>]*(?:[-*+]|\d{1,9}[.)])(?:\s+\[
 const WORDS = /[\p{L}\p{N}]+/gu;
 
 /**
- * true si casi todas las palabras de `part` estan en `text`: todas, si son
- * pocas letras, y si no, hasta una de cada diez puede faltar (la que una tabla
- * partio entre dos filas). Sin espacios, porque Codex corta una palabra larga
- * donde no entra.
+ * true si `word` es la suma de palabras de `pieces`: la que no entra en su
+ * columna, una tabla la parte en renglones, con las otras celdas en medio.
  */
-function wordsAreIn(part: string, text: string): boolean {
-  const letters = (text.match(WORDS) ?? []).join('');
-  let total = 0;
-  let missing = 0;
-  for (const word of part.match(WORDS) ?? []) {
-    total += word.length;
-    if (!letters.includes(word)) missing += word.length;
+function isSplitInto(word: string, pieces: ReadonlySet<string>): boolean {
+  const reached = new Set([0]);
+  for (let at = 0; at < word.length; at += 1) {
+    if (!reached.has(at)) continue;
+    for (const piece of pieces) if (word.startsWith(piece, at)) reached.add(at + piece.length);
   }
-  return missing <= (total < 40 ? 0 : total / 10);
+  return reached.has(word.length);
+}
+
+/**
+ * true si casi todas las palabras de `part` estan en `text`: todas, si son
+ * pocas letras, y si no, hasta una de cada diez puede faltar, por lo que Codex
+ * no dibuje y no se haya medido. Sin espacios, porque corta una palabra larga
+ * donde no entra. Con `split`, vale tambien la que esta en pedazos.
+ *
+ * Deja de mirar en cuanto falta de mas: un mensaje puede tener cien mil letras,
+ * y esto corre en cada lectura de la pantalla.
+ */
+function wordsAreIn(part: string, text: string, split = false): boolean {
+  const words = part.match(WORDS) ?? [];
+  const there = text.match(WORDS) ?? [];
+  const letters = there.join('');
+  const pieces = new Set(split ? there : []);
+  const total = words.reduce((sum, word) => sum + word.length, 0);
+  let spare = total < 40 ? 0 : total / 10;
+  for (const word of words) {
+    if (letters.includes(word) || (split && word.length <= letters.length && isSplitInto(word, pieces))) continue;
+    spare -= word.length;
+    if (spare < 0) return false;
+  }
+  return true;
 }
 
 /**
@@ -220,7 +240,7 @@ export function likeness(
   const drawn = wordsAreIn(screen.selected.replace(/\[Image\s#\d+\]/g, ''), text);
   // Sin ninguna palabra a la vista no hay con que comparar: los simbolos, tal cual.
   const symbols = screen.selected.search(/[\p{L}\p{N}]/u) !== -1 || wanted.includes(shown);
-  return drawn && symbols && (!screen.whole || wordsAreIn(text.replace(MAYBE_HIDDEN, ' '), screen.selected)) ? 'alike' : 'other';
+  return drawn && symbols && (!screen.whole || wordsAreIn(text.replace(MAYBE_HIDDEN, ' '), screen.selected, true)) ? 'alike' : 'other';
 }
 
 export interface CodexRewindTiming {
