@@ -3,6 +3,39 @@
 All notable changes to Agent Workbench. Versions follow
 [semantic versioning](https://semver.org).
 
+## 1.3.1 - 2026-12-17
+
+### Changed
+
+- **Tabs show the conversation's title first**, then its branch and folder, so
+  several tabs of one project can be told apart. The name uses the same font as
+  the folder path in the header, and the tooltip lists the title, the folder,
+  the branch and the state, one per line. The phone's list of tabs follows the
+  same order.
+- **The CLI badge shows on the tabs only when the open ones use more than one
+  CLI.** With a mouse, the close button no longer takes room from the name: it
+  shows over its end.
+- **Removing or merging a separate branch names each conversation** by its
+  title, or by the name you gave its tab, instead of repeating the branch's
+  folder. With several open, you can tell which one you're keeping in the main
+  folder.
+- **When a command window keeps a branch's folder open, the remove dialog says
+  what it's running**, such as "(cmd.exe, PID 23012 - postgres.exe)", so you can
+  tell whether it's safe to end.
+
+### Fixed
+
+- **A branch says ✓ Merged into main only when it brought commits of its own.**
+  One that had just caught up with main said so too, with all its work still
+  uncommitted. Its row now says how many files are uncommitted, or **no
+  changes**, and the remove dialog says it has no commits of its own. Branches
+  an agent creates with git said it from the start; that's fixed too.
+- **Going back to a message works again with Claude Code 2.1.351**, which
+  renamed a title in its menu: **↩** failed on every message. A menu the app
+  can't read is now closed too. It used to stay open, and your next message
+  would have picked its first option, which restores files.
+- Tabs no longer read "CC …" when there was room for their name.
+
 ## 1.3.0 - 2026-12-14
 
 ### Added
