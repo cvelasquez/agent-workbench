@@ -1309,6 +1309,26 @@ const clearPairs = (data) => (data.length > 0 && data.replaceAll(CLEAR_LINE, '')
     const outcome = await runAntigravityQueueEdit(io, { target: null, queued: [long], lastClearKeyAt: null }, timing);
     check('11.34 un mensaje largo cortado en un espacio o en medio de una palabra se reconoce igual', outcome.kind === 'done', json(outcome));
   }
+  {
+    // 17-12-2026 (§10.11): con una consola de Windows que los pierde, la caja no tiene los simbolos del mensaje.
+    const first = '“Uno” → dos\u2026 y 👍 tres';
+    for (const [name, shows] of [['enteros', [first]], ['perdidos', ['Uno  dos y  tres']]]) {
+      const { io } = cli({ shows });
+      const outcome = await runAntigravityQueueEdit(io, { target: null, queued: [first], lastClearKeyAt: null }, timing);
+      check(`11.35 un mensaje que empieza con simbolos vuelve al cuadro: ${name}`, outcome.kind === 'done', json(outcome));
+    }
+    const { io } = cli({ shows: ['Otro mensaje de antes'] });
+    const other = await runAntigravityQueueEdit(io, { target: null, queued: [first], lastClearKeyAt: null }, timing);
+    check('11.35 y si la flecha trajo otro, sigue siendo otro', other.kind === 'failed' && other.reason === 'delivered', json(other));
+    const bare = cli({ shows: ['\u2192 \u2705'] });
+    const symbolsOnly = await runAntigravityQueueEdit(bare.io, { target: null, queued: [first], lastClearKeyAt: null }, timing);
+    check('11.35 y uno que es solo simbolos tambien es otro', symbolsOnly.kind === 'failed' && symbolsOnly.reason === 'delivered', json(symbolsOnly));
+    const symbols = cli({ shows: ['→ ✅'] });
+    const only = await runAntigravityQueueEdit(symbols.io, { target: null, queued: ['→ ✅'], lastClearKeyAt: null }, timing);
+    const wrong = cli({ shows: ['Otro mensaje de antes'] });
+    const not = await runAntigravityQueueEdit(wrong.io, { target: null, queued: ['→ ✅'], lastClearKeyAt: null }, timing);
+    check('11.35 uno sin ninguna letra se compara tal cual', only.kind === 'done' && not.kind === 'failed', json([only, not]));
+  }
 }
 
 // La cola de la app da los textos enteros, y el protocolo.

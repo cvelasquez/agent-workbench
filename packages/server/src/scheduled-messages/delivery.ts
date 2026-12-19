@@ -24,6 +24,7 @@
 
 import type { ConversationEvent, TerminalActivity, TerminalId } from '@agent-workbench/shared';
 import type { ScheduledSendSupport, SessionFollower } from '../agents/adapter.js';
+import { matches } from '../app-prompt-queue.js';
 import type { DeliverOutcome } from '../deliver-when-ready.js';
 import type { SubmitResult } from '../submit-message.js';
 
@@ -84,7 +85,9 @@ export function isUserMessageWith(event: ConversationEvent, text: string): boole
   if (said.length === 0 || sent.length === 0) return false;
   // Un mensaje largo puede llegar recortado al hilo (§4.11): alcanza con el principio.
   const head = sent.slice(0, 200);
-  return said === sent || said.includes(head) || (said.length >= 40 && sent.startsWith(said.slice(0, 200)));
+  if (said === sent || said.includes(head) || (said.length >= 40 && sent.startsWith(said.slice(0, 200)))) return true;
+  // O sin sus simbolos, en una consola de Windows que los pierde (§10.11): se reconoce como en la cola.
+  return matches({ text, images: 0 }, { text: said, images: 0 });
 }
 
 type Freeness = 'idle' | 'busy' | 'waiting' | 'unknown';

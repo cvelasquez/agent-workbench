@@ -28,6 +28,7 @@
  */
 
 import type { QueueEditContext, QueueEditDriver, QueueEditOutcome, RewindIo } from '../adapter.js';
+import { lettersOf } from '../../app-prompt-queue.js';
 import { waitForStableScreen, type ScreenWaitTiming } from '../screen-wait.js';
 
 const UP = '\x1b[A';
@@ -65,11 +66,16 @@ function squash(text: string): string {
   return text.replace(/\s+/g, '');
 }
 
-/** true si el editor empieza con el primer mensaje de la cola. */
+/**
+ * true si el editor empieza con el primer mensaje de la cola. Por sus letras: una
+ * consola de Windows puede haberle quitado los simbolos (§10.11), y tomarlo por
+ * ya entregado lo perdia. Uno que no tiene ninguna letra, tal cual.
+ */
 function holdsQueue(editor: readonly string[], firstQueued: string): boolean {
-  const shown = squash(editor.join(''));
-  const wanted = squash(firstQueued).slice(0, 40);
-  return wanted.length > 0 && shown.startsWith(wanted.slice(0, Math.min(wanted.length, shown.length)));
+  const key = lettersOf(firstQueued).length > 0 ? lettersOf : squash;
+  const shown = key(editor.join(''));
+  const wanted = key(firstQueued).slice(0, 40);
+  return wanted.length > 0 && shown.length > 0 && shown.startsWith(wanted.slice(0, shown.length));
 }
 
 export async function runAntigravityQueueEdit(

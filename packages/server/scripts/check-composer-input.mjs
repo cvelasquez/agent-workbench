@@ -37,6 +37,11 @@
  * volver, el hilo muestra la marca en ingles y el cuadro la duplica; si va
  * pegada a un comando, es su argumento.
  *
+ * Y con el, **lo que la consola de Windows le entrega a cada CLI** (§10.11): los
+ * simbolos que Codex y Antigravity perdian van como teclas. Se comprueba leyendo
+ * las secuencias como la consola y esas CLIs: un caracter que falta, repetido o
+ * partido no da ningun error, se ve recien en el mensaje que ya llego mal.
+ *
  * Trabaja sobre una carpeta temporal propia.
  */
 
@@ -899,6 +904,222 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
     check(`H67 ${agent}: un solo pegado con todo, como cualquier mensaje`,
       input.quoteApart !== true && pieces.filter((piece) => piece.includes(L)).length === 1 && pieces.some((piece) => piece.includes(simple)), show(pieces));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Lo que en Windows va como teclas: símbolos, emojis y, en Codex, los saltos (§10.11)
+// ---------------------------------------------------------------------------
+
+{
+  const { WindowsKeyboard, asWindowsKeys } = await import('../src/windows-keys.ts');
+  const { CODEX_INPUT } = await import('../src/agents/codex/index.ts');
+  const { CLAUDE_CODE_INPUT } = await import('../src/agents/claude-code/index.ts');
+  const { ANTIGRAVITY_INPUT } = await import('../src/agents/antigravity/index.ts');
+  const { OPENCODE_INPUT } = await import('../src/agents/opencode/index.ts');
+  const { PI_INPUT } = await import('../src/agents/pi/index.ts');
+  const show = (value) => JSON.stringify(value);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const PS = '\u001b[200~';
+  const PE = '\u001b[201~';
+  // Lo que la consola de Windows escribe al arrancar cuando acepta teclas con su carácter (medido).
+  const ACCEPTS = '\u001b[?9001h\u001b[?1004h\u001b[?25l\u001b[2J\u001b[m\u001b[H';
+
+  /**
+   * Las teclas que la consola entrega de lo que se le escribe, como se midieron
+   * (§10.11). Se come los marcadores, junta en una dos teclas iguales que bajan
+   * seguidas, y un símbolo lo da al soltar Alt; una letra, como una tecla normal.
+   * Un ESC al final de una escritura (o con el principio de otra secuencia) es
+   * esa tecla, pero **desde la primera tecla con su carácter lo retiene** y lo
+   * junta con lo que siga: un Esc seguido de una `a` sale como Alt+a.
+   */
+  function consoleKeys(writes) {
+    const keys = [];
+    let held = '';
+    let seen = false;
+    for (const data of writes) {
+      const text = held + data;
+      held = '';
+      for (const [piece, vk, scan, unit, down, state, repeat] of text.matchAll(/\x1b\[(\d+);(\d+);(\d+);([01]);(\d+);(\d+)_|\x1b\[20[01]~|\x1b\[[ABCDFHZ]|\x1b[\x1b[OPX\]^_\x7f]?$|\x1b[^]|[^]/gu)) {
+        if (piece === PS || piece === PE) continue;
+        if (vk === undefined && piece[0] === '\x1b') {
+          if (seen && /^\x1b[\x1b[OPX\]^_\x7f]?$/.test(piece)) {
+            held = piece;
+            continue;
+          }
+          // Un ESC con otra tecla es Alt con ella (con Borrar, la tecla 8); con una secuencia entera, esa tecla: una flecha.
+          const alt = piece.length === 2;
+          const unitOf = piece.length === 1 ? 27 : !alt ? 0 : piece[1] === '\x7f' ? 8 : piece.charCodeAt(1);
+          const name = piece.length > 2 ? piece.slice(1) : undefined;
+          keys.push({ name, vk: 1, scan: 1, unit: unitOf, down: true, state: alt ? 2 : 0, repeat: 1 }, { vk: 1, scan: 1, unit: unitOf, down: false, state: 0, repeat: 1 });
+          continue;
+        }
+        if (vk !== undefined) {
+          seen = true;
+          const next = { vk: Number(vk), scan: Number(scan), unit: Number(unit), down: down === '1', state: Number(state), repeat: Number(repeat) };
+          const last = keys.at(-1);
+          if (next.down && last?.down && ['vk', 'scan', 'unit', 'state'].every((field) => last[field] === next[field])) last.repeat += 1;
+          else keys.push(next);
+          continue;
+        }
+        if (!/[\x00-\x7f\p{Ll}\p{Lu}\p{Lt}\p{Lo}]/u.test(piece) || piece.length === 2) {
+          for (let i = 0; i < piece.length; i += 1) keys.push({ alt: true, vk: 18, scan: 56, unit: piece.charCodeAt(i), down: false, state: 0, repeat: 1 });
+          continue;
+        }
+        // Un salto llega como Ctrl+Enter, y Borrar como la tecla 8 (medido).
+        const unitOf = piece === '\n' ? 0x0d : piece === '\x7f' ? 8 : piece.charCodeAt(0);
+        for (const isDown of [true, false]) keys.push({ vk: 1, scan: 1, unit: unitOf, down: isDown, state: piece === '\n' ? 8 : 0, repeat: 1 });
+      }
+    }
+    return keys;
+  }
+
+  /** Las teclas con nombre, para las que no son texto: Esc, Alt+algo, una flecha, o la letra. */
+  const pressed = (writes) => consoleKeys(writes).filter((key) => key.down && (key.unit !== 0 || key.name !== undefined)).map((key) => {
+    if (key.name !== undefined) return key.name;
+    const letter = key.unit === 27 ? 'Esc' : key.unit === 8 ? 'Borrar' : String.fromCharCode(key.unit);
+    return key.state === 2 ? `Alt+${letter}` : letter;
+  }).join(' ');
+
+  /**
+   * El texto que junta una CLI que lee tecla por tecla: la que baja, y la mitad
+   * de un emoji también al subir; al soltar Alt, Codex lee solo esas mitades y
+   * Antigravity nada. Un `\n` llega como Ctrl+Enter: un salto para Antigravity;
+   * para Codex, solo a mitad de una ráfaga, que acá son tres caracteres seguidos.
+   */
+  function received(data, { codex }) {
+    const keys = consoleKeys([data].flat());
+    let text = '';
+    let half = null;
+    let burst = 0;
+    for (const key of keys) {
+      if (key.alt && !codex) continue;
+      if (key.unit >= 0xd800 && key.unit <= 0xdfff) {
+        if (half === null) { half = key.unit; continue; }
+        const char = String.fromCharCode(half, key.unit);
+        half = null;
+        if (char.codePointAt(0) > 0xffff) { text += char; burst += 1; }
+        continue;
+      }
+      if (!key.down || key.unit === 0 || key.unit === 0x1b || key.state === 2) continue;
+      half = null;
+      if (key.unit !== 0x0d) { text += String.fromCharCode(key.unit); burst += 1; continue; }
+      // Shift+Enter siempre salta; Ctrl+Enter, en Codex, solo a mitad de una ráfaga.
+      if (key.state === 16 || !codex || burst >= 3) text += '\n';
+      else burst = 0;
+    }
+    return text;
+  }
+
+  const on = (input) => {
+    const keyboard = new WindowsKeyboard(input.windowsKeys, 'win32');
+    keyboard.watch(ACCEPTS);
+    return keyboard;
+  };
+  const DASH = '\u2014';
+  const texts = {
+    'flechas, comillas curvas, guiones y monedas': `→ ← “hola” ‘chau’ «sí» \u2013 ${DASH} … • € £ ½ © ™`,
+    'cajas y marcas': '┌──┐ │ok│ └──┘ ✓ ✗ ★ ☐ ✅ ❌ ⚠️ 1️⃣',
+    'iguales seguidos': '──── ………… ““”” →→→ éé ññ 好好 。。 👍👍 ✅✅',
+    'emojis, familias y banderas': '👍 🎉 👍🏽 👨‍👩‍👧 🇪🇨 🏴‍☠️ 𝒜𠮷',
+    'letras con y sin acento suelto': 'ñandú é ï e\u0301 n\u0303 Привет 你好 한국어 हिन्दी ไทย עִברִית',
+    'espacios que no se ven': 'a\u00a0b c\u202fd e\u200bf',
+    'una lista': '• uno\n• dos →\n\n• tres',
+    'una cita con su respuesta corta': `sí\n\n[In reply to your message]\n> **Dos** ${DASH} elige:\n>\n> 1. “A” → b`,
+    'un símbolo por renglón': '✓\n✓\n→\n\nñ\nfin',
+  };
+  const paste = (text, input) => buildSubmissionWrites(text, [], input)[0];
+  for (const [name, text] of Object.entries(texts)) {
+    const codexRaw = received(paste(text, CODEX_INPUT), { codex: true });
+    check(`TK control: pegado tal cual, Codex no recibe entero: ${name}`, codexRaw !== text, show(codexRaw));
+    const codex = received(on(CODEX_INPUT).encode(paste(text, CODEX_INPUT)), { codex: true });
+    check(`TK Codex recibe entero: ${name}`, codex === text, show([codex, text]));
+    const agy = received(on(ANTIGRAVITY_INPUT).encode(paste(text, ANTIGRAVITY_INPUT)), { codex: false });
+    check(`TK Antigravity recibe entero: ${name}`, agy === text, show([agy, text]));
+  }
+  check('TK control: en Codex, una respuesta de dos letras quedaba pegada a su cita',
+    received(paste('sí\n\n> cita', CODEX_INPUT), { codex: true }) === 'sí> cita', show(received(paste('sí\n\n> cita', CODEX_INPUT), { codex: true })));
+
+  // --- la forma, que es la medida ---
+  const key = (unit, down) => `\u001b[0;0;${unit};${down};0;1_`;
+  const OPENER = key(0, 0);
+  const SHIFT_ENTER = '\u001b[13;28;13;1;16;1_\u001b[13;28;13;0;16;1_';
+  const plain = { newlines: false };
+  check('TK un símbolo: la tecla baja con su carácter y sube, con una vacía delante',
+    asWindowsKeys('a→b', plain) === `${OPENER}a${key(0x2192, 1)}${key(0x2192, 0)}b`, show(asWindowsKeys('a→b', plain)));
+  check('TK un emoji: sus dos mitades bajan y ninguna sube, o saldría dos veces',
+    asWindowsKeys('👍', plain) === `${OPENER}${key(0xd83d, 1)}${key(0xdc4d, 1)}`, show(asWindowsKeys('👍', plain)));
+  check('TK un salto es Shift+Enter solo en la CLI que lo pide',
+    asWindowsKeys('a\nb', { newlines: true }) === `${OPENER}a${SHIFT_ENTER}b` && asWindowsKeys('a\nb', plain) === 'a\nb');
+  check('TK la mitad suelta de un emoji no se manda como tecla: se juntaría con la de otro',
+    asWindowsKeys('a\ud83d b', plain) === 'a\ud83d b', show(asWindowsKeys('a\ud83d b', plain)));
+
+  // --- lo que no cambia, byte por byte ---
+  const untouched = ['', 'hola', 'a\tb', '\r', '\u0003', '\u001b[A', '\u001b[F\r', '\u001b[Z', '\u001b[<0;10;20M', '\u001b[I', '\u001b[?1;2c', `${PS}git status${PE}`, '\u001bm', '\u001b\r', '\u007f', '\u0018\u0013'];
+  check('TK lo que es ASCII sale igual: teclas, Enter, el mouse, lo que contesta la terminal y un pegado sin símbolos',
+    untouched.every((data) => on(CODEX_INPUT).encode(data) === data && on(ANTIGRAVITY_INPUT).encode(data) === data),
+    show(untouched.filter((data) => on(CODEX_INPUT).encode(data) !== data)));
+  const pieces = buildSubmissionWrites('→', ['C:\\a b\\p.png'], CODEX_INPUT);
+  check('TK el Enter que envía y una ruta sin símbolos siguen siendo los mismos',
+    same([pieces[0], pieces.at(-1)].map((piece) => on(CODEX_INPUT).encode(piece)), [pieces[0], pieces.at(-1)]), show(pieces));
+  const wrapped = on(CODEX_INPUT).encode(`${PS}→${PE}`);
+  check('TK los marcadores del pegado quedan afuera, en su lugar', wrapped.startsWith(`${OPENER}${PS}`) && wrapped.endsWith(PE), show(wrapped));
+  const hostile = paste(`a\u001b[0;0;13;1;0;1_\u001b[13;28;13;1;0;1_b →`, CODEX_INPUT);
+  check('TK una tecla escrita en el texto del usuario no es una tecla: llega como letras',
+    received(on(CODEX_INPUT).encode(hostile), { codex: true }) === 'a[0;0;13;1;0;1_[13;28;13;1;0;1_b →', show(hostile));
+
+  // --- el Esc, que la consola retiene desde la primera de estas teclas: Detener, "Volver aquí" y la solapa CLI ---
+  check('TK control: después de un símbolo, un Esc tal cual no llega, y la tecla que sigue sale con Alt',
+    pressed([key(0x2192, 1) + key(0x2192, 0), '\u001b']) === '→' && pressed([key(0x2192, 1) + key(0x2192, 0), '\u001b', 'a']) === '→ Alt+a' &&
+      pressed(['\u001b', 'a']) === 'Esc a', show(pressed([key(0x2192, 1) + key(0x2192, 0), '\u001b', 'a'])));
+  const loose = {
+    Esc: '\u001b', 'Alt+Esc': '\u001b\u001b', Borrar: '\u007f', 'Alt+Borrar': '\u001b\u007f', 'Alt+[': '\u001b[', 'Alt+O': '\u001bO', 'Alt+]': '\u001b]',
+    'Alt+X': '\u001bX', 'Alt+m': '\u001bm', 'Alt+ñ': '\u001bñ', '[A': '\u001b[A',
+  };
+  for (const [agent, input] of Object.entries({ Codex: CODEX_INPUT, Antigravity: ANTIGRAVITY_INPUT })) {
+    const wrong = Object.entries(loose).filter(([name, data]) => {
+      const keyboard = on(input);
+      return pressed([data, '→', data, 'a', data, data, 'b'].map((each) => keyboard.encode(each))) !== `${name} → ${name} a ${name} ${name} b`;
+    });
+    check(`TK ${agent}: Esc, Alt con una tecla y las flechas llegan igual antes y después de un símbolo`, wrong.length === 0, show(wrong));
+  }
+  // Como los da la consola de lo escrito tal cual, sin ninguna de estas teclas antes (medido el 19-12-2026). Alt+Esc
+  // va como la manda Windows Terminal, y la consola no la entrega (es un atajo de Windows): nada la manda.
+  const measured = { Esc: ['\u001b', '27;1;27', 0], 'Alt+Esc': ['\u001b\u001b', '27;1;27', 2], 'Alt+Borrar': ['\u001b\u007f', '8;14;8', 2], 'Alt+[': ['\u001b[', '0;0;91', 2] };
+  const unlike = Object.entries(measured).filter(([, [data, id, state]]) =>
+    on(CODEX_INPUT).encode(data) !== `${OPENER}\u001b[${id};1;${state};1_\u001b[${id};0;${state};1_`);
+  check('TK Esc, Alt+Esc y Alt+Borrar son las teclas de siempre, con su código y su posición (medido)', unlike.length === 0,
+    show(unlike.map(([name, [data]]) => [name, on(CODEX_INPUT).encode(data)])));
+
+  // --- cuándo: la consola tiene que avisar que las acepta ---
+  const sent = `${PS}→\n✓${PE}`;
+  const quiet = new WindowsKeyboard(CODEX_INPUT.windowsKeys, 'win32');
+  check('TK antes del aviso de la consola, todo como siempre', quiet.encode(sent) === sent && quiet.encode('\u001b') === '\u001b');
+  quiet.watch('\u001b[?25l\u001b[2J\u001b[m\u001b[Halgo \u001b[?1004h\u001b[?2004h');
+  check('TK una consola que no avisa (las de antes) no recibe teclas: las escribiría como texto', quiet.encode(sent) === sent);
+  quiet.watch('mas\u001b[?90');
+  check('TK control: el aviso partido todavía no cuenta', quiet.encode(sent) === sent);
+  quiet.watch('01h y sigue');
+  check('TK el aviso partido entre dos trozos de salida se reconoce', quiet.encode(sent) !== sent);
+  quiet.watch('\u001b[2J mucho mas texto');
+  check('TK y queda para todo el proceso', quiet.encode(sent) !== sent);
+  for (const platform of ['darwin', 'linux']) {
+    const elsewhere = new WindowsKeyboard(CODEX_INPUT.windowsKeys, platform);
+    elsewhere.watch(ACCEPTS);
+    check(`TK en ${platform} no se toca nada, aunque una CLI escriba ese aviso`, elsewhere.encode(sent) === sent && elsewhere.encode('\u001b') === '\u001b');
+  }
+
+  // --- quién ---
+  check('TK lo piden Codex, con los saltos, y Antigravity, sin ellos',
+    same(CODEX_INPUT.windowsKeys, { newlines: true }) && same(ANTIGRAVITY_INPUT.windowsKeys, { newlines: false }));
+  check('TK Claude Code, OpenCode y Pi, que ya reciben todo, no: byte por byte lo de siempre',
+    [CLAUDE_CODE_INPUT, OPENCODE_INPUT, PI_INPUT].every((input) => input.windowsKeys === undefined && on(input).encode(sent) === sent && on(input).encode('\u001b') === '\u001b'));
+  // Este chequeo no carga node-pty: que la pty pase por aquí se mira en el fuente.
+  const source = async (file) => (await readFile(path.join(import.meta.dirname, '..', 'src', file), 'utf8')).replace(/\r/g, '').replace(/\/\*[^]*?\*\/|\/\/.*/g, '');
+  const pty = await source('pty-session.ts');
+  check('TK la pty mira su salida y convierte todo lo que escribe',
+    /onData\(\(chunk\) => \{\s*this\.keyboard\.watch\(chunk\);/.test(pty) && same(pty.match(/this\.pty\.write\([^\n]*/g), ['this.pty.write(this.keyboard.encode(data));']) &&
+      /new WindowsKeyboard\(options\.windowsKeys, process\.platform\)/.test(pty), show(pty.match(/this\.pty\.write\([^\n]*/g)));
+  check('TK y el registro le pasa lo que declara la CLI de la pestaña', /windowsKeys: adapter\?\.input\.windowsKeys,/.test(await source('terminal-registry.ts')));
 }
 
 // ---------------------------------------------------------------------------

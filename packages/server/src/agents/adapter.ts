@@ -989,6 +989,15 @@ export interface AgentInput {
    */
   readonly quoteApart?: boolean;
   /**
+   * Lo que en Windows se le escribe como teclas y no como texto (17-12-2026).
+   * Ausente: todo como texto, igual que siempre.
+   *
+   * Existe por las CLIs que leen la consola tecla por tecla: la de Windows les
+   * entrega un simbolo o un emoji de una forma que no leen, y se pierde
+   * (`windows-keys.ts`, §10.11). En macOS y Linux no cambia nada.
+   */
+  readonly windowsKeys?: WindowsKeys;
+  /**
    * Cuanto despues del lanzamiento se le puede escribir un mensaje (hito 35).
    * Ausente es 0.
    *
@@ -1041,6 +1050,15 @@ export interface AgentInput {
    * una, y lo que se pega se junta con lo que hubiera en su caja, como siempre.
    */
   readonly draftStash?: DraftStash;
+}
+
+/** Que se escribe como teclas en Windows (`AgentInput.windowsKeys`): siempre lo que no es ASCII. */
+export interface WindowsKeys {
+  /**
+   * Tambien los saltos de linea, como Shift+Enter. Para la CLI que pierde un
+   * salto si la primera linea es muy corta: "sí" y su cita llegaban juntos.
+   */
+  readonly newlines: boolean;
 }
 
 /** Lo que el envio necesita saber para apartar lo escrito en la caja de la CLI (§5.3.1). */

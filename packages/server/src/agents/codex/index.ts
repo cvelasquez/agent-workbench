@@ -198,6 +198,8 @@ export function codexInput(platform: NodeJS.Platform): AgentInput {
     transcriptReference: 'quoted-path',
     endBeforeSubmit: windows,
     readyAfterLaunchMs: windows ? 3000 : 0,
+    // Sin esto pierde los simbolos, y el salto de una primera linea de una o dos letras (§10.11).
+    windowsKeys: { newlines: true },
     // Evita que el primer envio conteste el dialogo de confianza de la CLI.
     startupDialog: /trust this folder|do you trust|allow Codex to work/i,
     // Codex no publica una tecla segura para apartar texto; AWB conserva el borrador y rechaza el envío.

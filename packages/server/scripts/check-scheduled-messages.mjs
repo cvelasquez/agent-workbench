@@ -771,6 +771,18 @@ function deliveryWorld({ hasStatus = true } = {}) {
   check('6.7 un mensaje del usuario con otro texto no confirma', outcome.kind === 'unconfirmed', json(outcome));
 }
 {
+  // 17-12-2026 (§10.11): Codex en una consola de Windows que pierde los simbolos, y a veces un salto.
+  const w = deliveryWorld();
+  w.state.screen = ['listo'];
+  w.state.echoText = 'sírevisa los PR  los de hoy';
+  const outcome = await w.run('sí\n\n“revisa” los PR \u2192 los de hoy\u2026');
+  check('6.7 el mismo mensaje sin sus simbolos confirma: llego', outcome.kind === 'sent', json(outcome));
+  const other = deliveryWorld();
+  other.state.screen = ['listo'];
+  other.state.echoText = '\u2192';
+  check('6.7 pero uno sin ninguna letra no confirma a cualquiera', (await other.run('\u2026')).kind === 'unconfirmed');
+}
+{
   const w = deliveryWorld();
   w.state.screen = ['listo'];
   w.state.submitResult = { kind: 'refusal' };

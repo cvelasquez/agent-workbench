@@ -16,7 +16,9 @@
  */
 
 import { spawn, type IPty } from 'node-pty';
+import type { WindowsKeys } from './agents/adapter.js';
 import { TERMINAL_TYPE, withTerminalType } from './terminal-type.js';
+import { WindowsKeyboard } from './windows-keys.js';
 
 /** Cuanto esperamos a que el proceso ceda ante SIGTERM antes de matarlo. */
 const GRACEFUL_KILL_TIMEOUT_MS = 3_000;
@@ -45,12 +47,15 @@ export interface PtySessionOptions {
   env: Record<string, string>;
   cols: number;
   rows: number;
+  /** Lo que la CLI recibe como teclas en Windows (`AgentInput.windowsKeys`). Ausente: todo como texto. */
+  windowsKeys?: WindowsKeys | undefined;
   onData: (chunk: string) => void;
   onExit: (exitCode: number, signal: number | null) => void;
 }
 
 export class PtySession {
   private readonly pty: IPty;
+  private readonly keyboard: WindowsKeyboard;
   private killTimer: NodeJS.Timeout | null = null;
   private disposed = false;
 
@@ -60,6 +65,7 @@ export class PtySession {
 
   constructor(private readonly options: PtySessionOptions) {
     this.cwd = options.cwd;
+    this.keyboard = new WindowsKeyboard(options.windowsKeys, process.platform);
     let markExited: () => void = () => undefined;
     this.exited = new Promise((resolve) => {
       markExited = resolve;
@@ -84,6 +90,7 @@ export class PtySession {
     );
 
     this.pty.onData((chunk) => {
+      this.keyboard.watch(chunk);
       if (!this.disposed) this.options.onData(chunk);
     });
 
@@ -99,10 +106,14 @@ export class PtySession {
     return this.pty.pid;
   }
 
-  /** Teclas del usuario, sin filtrar. */
+  /**
+   * Teclas del usuario y mensajes de la app, sin filtrar. Es el unico lugar que
+   * escribe en la pty: lo que una CLI recibe como teclas en Windows se convierte
+   * aca, venga del cuadro o de la solapa CLI (`windows-keys.ts`).
+   */
   write(data: string): void {
     if (this.disposed) return;
-    this.pty.write(data);
+    this.pty.write(this.keyboard.encode(data));
   }
 
   /**

@@ -228,6 +228,8 @@ export const ANTIGRAVITY_INPUT: AgentInput = {
   interruptPresses: 1,
   // `@ruta` no esta medido (M10): el transcript va entre comillas.
   transcriptReference: 'quoted-path',
+  // Sin esto pierde los simbolos y los emojis; los saltos de linea los recibe bien (§10.11).
+  windowsKeys: { newlines: false },
   // La confianza de una carpeta nueva, medida con la 1.4.3 (§12.14): con ella abierta, lo pegado se pierde.
   startupDialog: ANTIGRAVITY_TRUST_DIALOG,
 };

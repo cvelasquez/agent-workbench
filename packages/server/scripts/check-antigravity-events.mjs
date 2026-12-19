@@ -2032,7 +2032,7 @@ const statusRecord = (id, over = {}) => ({
     fresh.args[fresh.args.indexOf('--mode') + 1] === 'accept-edits' && adapter.capabilities.permissionCycle.launchMode === 'acceptEdits');
   const { startupDialog, ...inputShape } = adapter.input;
   check('9 envio (P0-16): imagenes por ruta, marcadores, Enter aparte a 400 ms, un Esc',
-    same(inputShape, { imageReference: 'quoted-path-line', pieceGapMs: 400, pasteMarkers: true, enterSeparately: true, interruptPresses: 1, transcriptReference: 'quoted-path' }) && adapter.input === ANTIGRAVITY_INPUT &&
+    same(inputShape, { imageReference: 'quoted-path-line', pieceGapMs: 400, pasteMarkers: true, enterSeparately: true, interruptPresses: 1, transcriptReference: 'quoted-path', windowsKeys: { newlines: false } }) && adapter.input === ANTIGRAVITY_INPUT &&
     adapter.input.imageReference === adapter.capabilities.imagesByPath);
 
   // 20-10-2026 (§12.14): la confianza de una carpeta nueva se come lo pegado y su Enter la acepta. Pantallas medidas con la 1.4.3.

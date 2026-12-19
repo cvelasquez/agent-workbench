@@ -3952,6 +3952,8 @@ const rejectsOn = async (run) => {
     same(adapter.input, {
       imageReference: 'bare-path-paste', pieceGapMs: 400, pasteMarkers: true, enterSeparately: true, interruptPresses: 1,
       transcriptReference: 'quoted-path', endBeforeSubmit: onWindows, readyAfterLaunchMs: onWindows ? 3000 : 0,
+      // 17-12-2026: los simbolos y los saltos, como teclas (§10.11).
+      windowsKeys: { newlines: true },
       startupDialog: /trust this folder|do you trust|allow Codex to work/i, draftStash: {}, requireKnownActivity: true,
       startupPendingScreen: /Waiting for startup/i,
     }),

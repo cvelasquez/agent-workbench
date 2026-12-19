@@ -723,6 +723,8 @@ export class TerminalRegistry extends EventEmitter {
         env,
         cols: entry.size.cols,
         rows: entry.size.rows,
+        // Los simbolos que esa CLI pierde en Windows (§10.11). Una consola no tiene adaptador: todo como siempre.
+        windowsKeys: adapter?.input.windowsKeys,
         onData: (chunk) => {
           buffer.push(chunk);
           const target = this.terminals.get(terminalId);

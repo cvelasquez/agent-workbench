@@ -68,11 +68,12 @@ export function userTextOf(event: ConversationEvent): { text: string; images: nu
 }
 
 /**
- * Lo mismo, contando solo letras y numeros. En Windows, Codex y Antigravity
- * pierden de lo pegado las flechas, las comillas curvas y los guiones largos, y
- * Codex a veces un salto de linea (§10.11): su mensaje llega al hilo sin ellos.
+ * Lo mismo, contando solo letras y numeros. En una consola de Windows que no
+ * acepta teclas con su caracter, Codex y Antigravity pierden las flechas, las
+ * comillas curvas y los guiones largos, y Codex a veces un salto de linea
+ * (§10.11): su mensaje llega al hilo sin ellos.
  */
-function lettersOf(text: string): string {
+export function lettersOf(text: string): string {
   return text.replace(/\[Image #\d+\]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
 }
 

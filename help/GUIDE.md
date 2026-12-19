@@ -350,8 +350,9 @@ message below it, after the line `[In reply to your message]`. It works with
 every CLI, and the quote comes back with your message when you stop it, edit it
 or go back.
 
-On Windows, Codex and Antigravity drop some symbols from what the app sends
-them, such as arrows, curly quotes and long dashes. The words arrive whole.
+On older versions of Windows, Codex and Antigravity may drop some symbols
+from what the app sends them, such as arrows, curly quotes and long dashes.
+The words arrive whole.
 
 A message you send while the agent is free shows as **sent** until the agent
 starts answering. With Claude Code, and with Codex 0.172 or newer, its **Edit**
