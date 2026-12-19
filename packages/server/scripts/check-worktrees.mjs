@@ -649,14 +649,13 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
     return (await serviceWith(emptyStore, otherPcs, registryA).rows(tab.terminalId)).find((row) => row.branch === 'feat/notas');
   };
   const unknown = await rowOf([]);
-  check('A6 (control) sin saber de otra PC, una rama sin commits propios cuenta como integrada, contra la rama de la principal',
-    unknown?.id === null && unknown.integrated === true && unknown.base === 'main', JSON.stringify(unknown));
+  check('A6 (control) sin saber de otra PC, contra la rama de la principal; tampoco dice integrada: no trajo nada, y lo dice el registro de git',
+    unknown?.id === null && unknown.integrated === false && unknown.base === 'main', JSON.stringify(unknown));
   const known = await rowOf([[peer({ base: 'vieja', startCommit: tip })]]);
   check('A6 sabiéndolo, no dice integrada: no trajo nada; y se compara con la rama de la que salió',
     known?.id === null && known.integrated === false && known.base === 'vieja', JSON.stringify(known));
   const noBase = await rowOf([[peer({ base: 'no-esta', startCommit: tip })]]);
   check('A6 si esa rama no está acá, con la de la carpeta principal', noBase?.base === 'main' && noBase.integrated === false, JSON.stringify(noBase));
-  git(repo, 'branch', '-D', 'vieja');
 
   // Llegó algo de otra PC: las filas guardadas no valen, y la barra, las pestañas y los + se enteran.
   const late = new WorktreePeers();
@@ -668,11 +667,12 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
   lateService.on('changed', () => {
     fired += 1;
   });
-  late.set([[peer({ startCommit: tip })]]);
+  late.set([[peer({ base: 'vieja', startCommit: tip })]]);
   lateService.peersChanged();
   const after = (await lateService.rows(lateTab.terminalId)).find((row) => row.branch === 'feat/notas');
   check('A7 al llegar la lista de otra PC se avisa una vez y las filas se vuelven a leer',
-    fired === 1 && before?.integrated === true && after?.integrated === false, JSON.stringify({ fired, before: before?.integrated, after: after?.integrated }));
+    fired === 1 && before?.base === 'main' && after?.base === 'vieja', JSON.stringify({ fired, before: before?.base, after: after?.base }));
+  git(repo, 'branch', '-D', 'vieja');
 
   // El cableado, contra el fuente: el respaldo publica lo de acá, y lo de otra PC entra por un solo camino.
   const indexSource = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
@@ -971,13 +971,13 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
   check('V5 una rama integrada se borra, y el plan lo muestra', plainPlan.deletesBranch === true && plainPlan.commands.some((command) => command.includes('branch -d')));
   check('V5b el plan dice que no tiene commits propios, no que está integrada',
     plainPlan.branchUnused === true && shared.parseWorktreeRemovePlan(JSON.parse(JSON.stringify(plainPlan)))?.branchUnused === true);
-  // Un registro de antes del arreglo no sabe de dónde salió la rama: queda como antes.
+  // Un registro de antes del arreglo no anotó de dónde salió la rama: lo dice el de git (17-12-2026).
   await store.update(plainRecord.id, { startCommit: null });
   service.changed();
   const legacyRow = (await service.rows(plain.terminalId)).find((candidate) => candidate.branch === 'limpia');
   const legacyPlan = await service.planRemove(plainRecord.id);
-  check('V5c sin el commit de salida, como antes: integrada, y se borra al quitarla',
-    legacyRow?.integrated === true && legacyPlan.deletesBranch === true && legacyPlan.branchUnused === false, JSON.stringify(legacyRow));
+  check('V5c sin el commit de salida anotado, tampoco se da por integrada, y se borra igual al quitarla',
+    legacyRow?.integrated === false && legacyPlan.deletesBranch === true && legacyPlan.branchUnused === true, JSON.stringify(legacyRow));
   for (const opened of registry.tabs.filter((candidate) => candidate.cwd === plain.cwd)) registry.tabs.splice(registry.tabs.indexOf(opened), 1);
   const plainOutcome = await service.remove(plainRecord.id, false, () => {});
   check('V6 y se borró con -d', plainOutcome.branchDeleted === true && git(repo, 'branch', '--list', 'limpia').trim() === '');
@@ -1758,6 +1758,290 @@ let reviewSession = '';
       ui.keptIntegratedText({ ...kept, ahead: 3 }) === null && ui.keptStatusText({ ...kept, ahead: 3 }) === '3 commits sin integrar' &&
       ui.keptIntegratedText({ ...kept, ahead: null }) === null && ui.keptStatusText({ ...kept, ahead: null }) === null,
     JSON.stringify([ui.keptIntegratedText(kept), ui.keptStatusText({ ...kept, ahead: 3 })]));
+}
+
+// ---------------------------------------------------------------------------
+// PD. "Integrada" sólo si la rama trajo algo (17-12-2026). Una que sólo se puso
+//     al día queda en el mismo commit que su base, igual que una integrada, y
+//     decía "✓ Integrada" con todo su trabajo todavía sin commit
+// ---------------------------------------------------------------------------
+
+{
+  const day = await makeRepo('al-dia');
+  const dayMain = path.resolve(day);
+  const dayStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-al-dia.json'));
+  await dayStore.load();
+  const dayRegistry = fakeTeamRegistry();
+  const daySessions = new Map();
+  const serviceWith = (from, peers) =>
+    new WorktreeService({
+      store: from,
+      registry: dayRegistry,
+      projectCwd: (key) => (key === 'al-dia' ? day : null),
+      findSession: (agent, sessionId) => daySessions.get(`${agent}:${sessionId}`) ?? null,
+      now: () => clock,
+      ...(peers !== undefined ? { peers } : {}),
+    });
+  const dayService = serviceWith(dayStore);
+  const dayTab = await dayRegistry.open({ cwd: day });
+  const folderOf = (branch) => worktreeFolderFor(dayMain, branch);
+
+  /*
+    La hora de cada movimiento la pone la prueba (git la toma de
+    GIT_COMMITTER_DATE): la regla mira dónde estaba la base en ese momento.
+    `step` corre un rato después de lo anterior; `at`, en el mismo segundo.
+  */
+  let second = Math.floor(Date.now() / 1000) + 60;
+  const at = (cwd, ...args) =>
+    execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_COMMITTER_DATE: `${second} +0000` },
+    });
+  const step = (cwd, ...args) => {
+    second += 10;
+    return at(cwd, ...args);
+  };
+  let files = 0;
+  const commitIn = async (cwd, subject) => {
+    files += 1;
+    await writeFile(path.join(cwd, `f${files}.txt`), `${files}\n`);
+    git(cwd, 'add', `f${files}.txt`);
+    step(cwd, 'commit', '-q', '-m', subject);
+  };
+  /** Un commit encima de otro sin sacarlo en ninguna carpeta: lo de otra rama, o lo que llegó de una remota. */
+  const putCommit = (ref, subject) =>
+    step(day, 'update-ref', ref, at(day, 'commit-tree', 'main^{tree}', '-p', 'main', '-m', subject).trim());
+  const follow = (cwd, ref) => step(cwd, 'merge', '-q', '--ff-only', ref);
+  const logOf = (ref) => path.join(day, '.git', 'logs', 'refs', ...ref.split('/'));
+  git(day, 'remote', 'add', 'origin', path.join(root, 'al-dia-remota.git'));
+  git(day, 'update-ref', 'refs/remotes/origin/main', 'main');
+  git(day, 'branch', '-q', '--set-upstream-to=origin/main', 'main');
+
+  let lostLog = null;
+  // La rama, si está integrada, y cómo llegó a no tener nada que la base no tenga.
+  const arrivals = [
+    ['dia-merge', false, async (cwd) => {
+      await commitIn(day, 'otra tarea');
+      follow(cwd, 'main');
+    }],
+    ['dia-rebase', false, async (cwd) => {
+      await commitIn(day, 'otra tarea');
+      step(cwd, 'rebase', '-q', 'main');
+    }],
+    // Lo que pasó: el agente guardó lo suyo en un commit de paso, trajo la base y deshizo ese commit.
+    ['deshecho', false, async (cwd) => {
+      await commitIn(cwd, 'wip');
+      await commitIn(day, 'otra tarea');
+      step(cwd, 'rebase', '-q', 'main');
+      step(cwd, 'reset', '-q', 'HEAD~1');
+    }],
+    // La rama va adelante de la base de esta PC, y lo que tomó es de la remota de la base: tampoco es suyo.
+    ['dia-remota', false, async (cwd) => {
+      putCommit('refs/remotes/origin/main', 'de otra persona');
+      follow(cwd, 'origin/main');
+      follow(day, 'origin/main');
+    }],
+    ['dia-otra-remota', false, async (cwd) => {
+      putCommit('refs/remotes/otra/main', 'de una remota que la base no sigue');
+      step(cwd, 'rebase', '-q', 'otra/main');
+      follow(day, 'otra/main');
+    }],
+    // Al ponerse al día se saltó su commit, que chocaba: lo suyo no está en ningún lado, y menos en la base.
+    ['saltado', false, async (cwd) => {
+      await writeFile(path.join(cwd, 'README.md'), '# lo de la rama\n');
+      step(cwd, 'commit', '-q', '-am', 'trabajo');
+      await writeFile(path.join(day, 'README.md'), '# otra tarea\n');
+      step(day, 'commit', '-q', '-am', 'otra tarea');
+      try {
+        step(cwd, 'rebase', '-q', 'main');
+      } catch {
+        step(cwd, 'rebase', '--skip');
+      }
+    }],
+    ['con-commit', true, async (cwd) => {
+      await commitIn(cwd, 'trabajo');
+      follow(day, 'con-commit');
+    }],
+    // Un agente hace las dos cosas en una línea: la base ya lo tiene en el mismo segundo en que nació.
+    ['mismo-segundo', true, async (cwd) => {
+      await commitIn(cwd, 'trabajo');
+      at(day, 'merge', '-q', '--ff-only', 'mismo-segundo');
+    }],
+    ['rebase-mismo-segundo', true, async (cwd) => {
+      await commitIn(cwd, 'trabajo');
+      await commitIn(day, 'otra tarea');
+      step(cwd, 'rebase', '-q', 'main');
+      at(day, 'merge', '-q', '--ff-only', 'rebase-mismo-segundo');
+    }],
+    ['integrada-y-al-dia', true, async (cwd) => {
+      await commitIn(cwd, 'trabajo');
+      follow(day, 'integrada-y-al-dia');
+      await commitIn(day, 'otra tarea');
+      follow(cwd, 'main');
+    }],
+    // Otra rama que ésta se llevó entera: no hizo ningún commit, pero la base los tiene por ella.
+    ['con-otra-adentro', true, async (cwd) => {
+      putCommit('refs/heads/parte', 'una parte');
+      follow(cwd, 'parte');
+      follow(day, 'con-otra-adentro');
+    }],
+    // Sin el registro de git no se sabe cómo llegó: como antes.
+    ['sin-registro', true, async (cwd) => {
+      await commitIn(day, 'otra tarea');
+      follow(cwd, 'main');
+      lostLog = await readFile(logOf('heads/sin-registro'));
+      await rm(logOf('heads/sin-registro'));
+    }],
+  ];
+  for (const [branch, , arrive] of arrivals) {
+    const opened = await dayService.create({ source: { kind: 'project', projectKey: 'al-dia' }, branch, base: 'main', mode: 'new', copyNotes: false });
+    await arrive(opened.cwd);
+  }
+  /*
+    Las que crea un agente con git, sin pasar por la app: dónde nacieron lo dice
+    el registro de git. Las dos últimas nacen con un commit de otra rama.
+  */
+  const byHand = [
+    ['a-mano', false, 'main', async () => {}],
+    ['a-mano-deshecho', false, 'main', async (cwd) => {
+      await commitIn(cwd, 'wip');
+      await commitIn(day, 'otra tarea');
+      step(cwd, 'rebase', '-q', 'main');
+      step(cwd, 'reset', '-q', 'HEAD~1');
+    }],
+    ['a-mano-con-commit', true, 'main', async (cwd) => {
+      await commitIn(cwd, 'trabajo');
+      follow(day, 'a-mano-con-commit');
+    }],
+    ['a-mano-ajena', true, 'otra/tarea', async () => {
+      follow(day, 'a-mano-ajena');
+    }],
+    ['a-mano-soltada', false, 'otra/tarea', async (cwd) => {
+      step(cwd, 'reset', '-q', '--hard', 'main');
+    }],
+  ];
+  for (const [branch, , from, arrive] of byHand) {
+    putCommit('refs/remotes/otra/tarea', 'de otra rama');
+    step(day, 'worktree', 'add', '-q', '-b', branch, folderOf(branch), from);
+    await arrive(folderOf(branch));
+  }
+  const rowsNow = async (from = dayService) => {
+    tick();
+    return new Map((await from.rows(dayTab.terminalId)).map((row) => [row.branch, row]));
+  };
+  const dayRows = await rowsNow();
+  for (const [branch, integrated] of [...arrivals, ...byHand]) {
+    const row = dayRows.get(branch);
+    const rest = branch.endsWith('deshecho') ? ['1 sin commit'] : integrated ? [] : ['sin cambios'];
+    check(`PD1 ${branch}: ${integrated ? 'integrada' : 'no trajo nada, y no dice integrada'}`,
+      row?.ahead === 0 && row.integrated === integrated && (ui.rowIntegrated(row)?.text ?? null) === (integrated ? 'Integrada en main' : null) &&
+        JSON.stringify(ui.rowStatusParts(row)) === JSON.stringify(rest),
+      JSON.stringify(row));
+  }
+
+  await writeFile(logOf('heads/sin-registro'), lostLog);
+  check('PD1 sin-registro: no saberlo no se recuerda, y la lectura siguiente lo vuelve a preguntar',
+    (await rowsNow()).get('sin-registro')?.integrated === false);
+
+  // La ventana de quitar: la rama se borra igual, porque no pierde ningún commit, pero no porque esté integrada.
+  const planOf = (branch) => dayService.planRemove(dayStore.byPath(folderOf(branch)).id);
+  const caughtUp = await planOf('dia-merge');
+  check('PD2 quitar una que sólo se puso al día: dice que no tiene commits propios, y las casillas vienen marcadas como siempre',
+    caughtUp.deletesBranch === true && caughtUp.branchUnused === true && caughtUp.integrated === true &&
+      ui.removeFateText(caughtUp).startsWith('No tiene commits propios'),
+    ui.removeFateText(caughtUp));
+  const undone = await planOf('deshecho');
+  check('PD3 con sólo archivos nuevos se pueden perder: tampoco ahí dice que ya está integrada',
+    undone.uncommittedCount === 1 && undone.untracked !== null && undone.untracked.stamp !== null && undone.branchUnused === true &&
+      ui.removeFateText(undone).startsWith('No tiene commits propios'),
+    `${ui.removeFateText(undone)} ${JSON.stringify(undone.untracked)}`);
+  const withWork = await planOf('con-commit');
+  check('PD4 una que trajo commits, lo de siempre',
+    withWork.deletesBranch === true && withWork.branchUnused === false && ui.removeFateText(withWork).startsWith('Ya está integrada'),
+    ui.removeFateText(withWork));
+
+  // El registro de git se va con la rama: que no trajo nada queda anotado para cuando se vuelva a abrir.
+  for (const branch of ['dia-merge', 'con-commit']) {
+    const folder = folderOf(branch);
+    const outcome = await dayService.remove(dayStore.byPath(folder).id, false, () => {});
+    check(`PD5 ${branch}: al quitarla, la rama se borró`, outcome.branchDeleted === true && git(day, 'branch', '--list', branch).trim() === '');
+    daySessions.set(`claude-code:${branch}`, { agent: 'claude-code', sessionId: branch, cwd: folder });
+    await dayService.reopen('claude-code', branch);
+  }
+  // Como al arrancar la app otra vez: con lo que quedó en disco, sin lo que el servicio ya había averiguado.
+  const savedStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-al-dia.json'));
+  await savedStore.load();
+  const reopened = await rowsNow(serviceWith(savedStore));
+  check('PD5 vueltas a abrir y con la app reiniciada, cada una dice lo mismo que antes de quitarla',
+    reopened.get('dia-merge')?.integrated === false && reopened.get('con-commit')?.integrated === true,
+    JSON.stringify([reopened.get('dia-merge'), reopened.get('con-commit')]));
+
+  // La que creó la app en otra PC (§13.17), con la carpeta y el repo acá.
+  const start = git(day, 'rev-parse', 'main').trim();
+  at(day, 'worktree', 'add', '-q', '-b', 'de-otra-pc', folderOf('de-otra-pc'), 'main');
+  await commitIn(day, 'otra tarea');
+  follow(folderOf('de-otra-pc'), 'main');
+  const emptyStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-al-dia-vacio.json'));
+  await emptyStore.load();
+  const peerRow = async (startCommit) => {
+    const peers = new WorktreePeers();
+    peers.set([[{
+      mainRoot: dayMain, path: folderOf('de-otra-pc'), branch: 'de-otra-pc', base: 'main', startCommit, removed: false, movedSessions: [], returnedSessions: [],
+    }]]);
+    return (await rowsNow(serviceWith(emptyStore, peers))).get('de-otra-pc');
+  };
+  const [known, unknown] = [await peerRow(start), await peerRow(null)];
+  check('PD6 la de otra PC que sólo se puso al día tampoco dice integrada, se haya anotado allá de dónde salió o no',
+    known?.id === null && known.ahead === 0 && known.integrated === false && unknown?.integrated === false, JSON.stringify([known, unknown]));
+  await rm(logOf('heads/de-otra-pc'));
+  const [told, untold] = [await peerRow(git(day, 'rev-parse', 'de-otra-pc').trim()), await peerRow(null)];
+  check('PD6 sin el registro de git, lo dice lo que anotó la otra PC; si tampoco, como antes',
+    told?.ahead === 0 && told.integrated === false && untold?.integrated === true, JSON.stringify([told, untold]));
+
+  // Recién clonada, la remota todavía no tiene registro: no se movió, y cuenta donde está.
+  const startOf = (branch) => dayStore.byPath(folderOf(branch)).startCommit;
+  const brought = async (branch, from = startOf(branch)) => wtGit.branchBroughtCommits(day, 'main', branch, from, await wtGit.refTips(day));
+  const bothNow = async () => JSON.stringify([await brought('con-otra-adentro'), await brought('dia-remota')]);
+  const withLog = await bothNow();
+  await rm(logOf('remotes/origin/main'));
+  const withoutLog = await bothNow();
+  check('PD7 con la remota de la base recién clonada, sin registro, también se sabe',
+    withLog === '[true,false]' && withoutLog === '[true,false]', `${withLog} ${withoutLog}`);
+  check('PD8 null si no se sabe: el registro no empieza donde nació la rama, la rama no existe o el commit no está en este repo',
+    (await brought('dia-rebase', start)) === null && (await brought('no-existe', start)) === null && (await brought('dia-rebase', 'f'.repeat(40))) === null);
+  // Pasados unos meses git borra lo más viejo del registro: ya no se ve dónde nació la que creó otro.
+  const whole = await brought('a-mano-con-commit', null);
+  const handLog = logOf('heads/a-mano-con-commit');
+  const handLines = (await readFile(handLog, 'utf8')).split('\n');
+  await writeFile(handLog, handLines.slice(1).join('\n'));
+  check('PD8 tampoco se sabe de una que creó otro si su registro ya no llega hasta donde nació',
+    handLines.length > 2 && whole === true && (await brought('a-mano-con-commit', null)) === null, String(whole));
+
+  // Lo que git escribe de cada movimiento (medido con 2.56), con el commit al que fue la rama.
+  const [here, there] = ['a'.repeat(40), 'b'.repeat(40)];
+  const kinds = [
+    ['commit: trabajo', 'made'],
+    ['commit (amend): merge x: Fast-forward', 'made'],
+    ["merge parte: Merge made by the 'ort' strategy.", 'made'],
+    ['cherry-pick: un arreglo', 'made'],
+    ['revert: Revert "trabajo"', 'made'],
+    ['am: un parche', 'made'],
+    [`rebase (finish): refs/heads/x onto ${there}`, 'made'],
+    [`rebase (finish): refs/heads/x onto ${here}`, 'caught-up'],
+    [`pull --rebase origin main (finish): refs/heads/x onto ${here}`, 'caught-up'],
+    ['merge main: Fast-forward', 'moved'],
+    ['pull origin main: Fast-forward', 'moved'],
+    ['cherry-pick: fast-forward', 'moved'],
+    ['reset: moving to HEAD~1', 'moved'],
+    ['branch: Created from main', 'moved'],
+    ['branch: Reset to main', 'moved'],
+    ['', 'moved'],
+  ];
+  const misread = kinds.filter(([text, kind]) => wtGit.moveKind({ commit: here, text }) !== kind);
+  check('PD9 qué hizo cada movimiento, por lo que git escribe de él', misread.length === 0, JSON.stringify(misread));
 }
 
 // ---------------------------------------------------------------------------
@@ -3327,6 +3611,34 @@ let reviewSession = '';
   check('VP2 vuelven a la principal; sin integrar, ninguna casilla viene marcada',
     before.returnTo === backMain && before.integrated === false && defaults(before) === '',
     `${before.returnTo} ${before.integrated} [${defaults(before)}]`);
+
+  // 17-12-2026: con el nombre que tiene en la barra. Antes, sin uno propio, todas decían la carpeta de la rama.
+  const inside = tabs.splice(0);
+  tabs.push(
+    tabOf('n1', { cwd: folder, label: '' }),
+    tabOf('n2', { cwd: path.join(folder, 'docs'), label: '', agent: 'codex' }),
+    tabOf('n3', { cwd: folder, label: 'nombre propio' }),
+    tabOf('n4', { cwd: folder, label: '' }),
+    tabOf('n5', { cwd: folder, label: '' }),
+    tabOf('n6', { cwd: folder, label: '', kind: 'shell', agent: null, sessionId: '' }),
+    tabOf('n7', { cwd: backMain, label: '' }),
+  );
+  for (const [key, title, titleSource] of [
+    ['claude-code:conv-n1', 'Arregla el scroll de la lista', 'first-message'],
+    ['codex:conv-n2', 'Revisa los avisos', 'first-message'],
+    ['claude-code:conv-n3', 'su título', 'ai'],
+    ['claude-code:conv-n4', 'Sesion sin titulo', 'none'],
+    ['claude-code:conv-n7', 'La de la principal', 'custom'],
+  ]) sessions.set(key, { title, titleSource });
+  const namesOf = (from) => JSON.stringify(from.tabs.map((tab) => tab.label));
+  const [removeNames, integrateNames] = [namesOf(await backService.planRemove(record.id)), namesOf(await backService.planIntegrate(record.id))];
+  check('VP1 cada conversación se nombra como en la barra: el nombre que le puso el usuario o su título; sin ninguno, y una consola, la carpeta',
+    removeNames === JSON.stringify(['Arregla el scroll de la lista', 'Revisa los avisos', 'nombre propio', 'vuelve', 'vuelve', 'vuelve']) &&
+      integrateNames === JSON.stringify(['La de la principal']),
+    `${removeNames} ${integrateNames}`);
+  tabs.splice(0, tabs.length, ...inside);
+  sessions.clear();
+
   git(backRepo, 'merge', '-q', '--ff-only', 'vuelve');
   const plan = await backService.planRemove(record.id);
   check('VP2 integrada, vienen marcadas las que pueden volver, menos la de una revisión',
@@ -3471,6 +3783,23 @@ let reviewSession = '';
       afterRefusal === null && viaApi?.terminal.cwd === backMain && moves.length === 1 && moves[0].target.cwd === folder &&
       moves[0].to === backMain && backStore.movedTo('opencode', 'ses_fila') === backMain && backRegistry.opened.length === 2,
     `${JSON.stringify(refused)} / ${JSON.stringify(moves)}`);
+
+  // Una que sólo se puso al día, sin ningún commit suyo: no hay nada que se haya integrado (17-12-2026).
+  const caughtUp = await branchOf('sin-commits');
+  await writeFile(path.join(backRepo, 'otra-tarea.ts'), 'export {};\n');
+  git(backRepo, 'add', 'otra-tarea.ts');
+  git(backRepo, 'commit', '-q', '-m', 'otra tarea');
+  git(caughtUp.folder, 'merge', '-q', '--ff-only', 'main');
+  reset();
+  tabs.push(tabOf('s1', { cwd: caughtUp.folder }));
+  await backService.remove(caughtUp.record.id, false, closeTab, null, returning(['s1']));
+  sessions.set('claude-code:conv-s2', { agent: 'claude-code', sessionId: 'conv-s2', cwd: caughtUp.folder });
+  const later = await backService.returnSession('claude-code', 'conv-s2');
+  const plainNotice =
+    `You were moved to \`${backMain}\`, the project's main folder, from the separate branch folder \`${caughtUp.folder}\`. ` +
+    "Don't use paths under that folder from now on.\n\n";
+  check('VP12b una rama que no trajo commits: ni al quitarla ni al continuarla después, el aviso dice que se integró',
+    notices.length === 1 && notices[0].text === plainNotice && later?.text === plainNotice, JSON.stringify([notices[0]?.text, later?.text]));
 
   // Si la base está sacada en otra rama aparte, vuelven a esa carpeta.
   const baseX = await branchOf('base-x');

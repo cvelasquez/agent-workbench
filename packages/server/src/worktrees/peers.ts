@@ -53,7 +53,7 @@ export interface PeerWorktree {
   branch: string;
   /** La rama de la que salió. */
   base: string;
-  /** El commit del que salió una rama nueva: mientras siga ahí no trajo nada (`WorktreeRecord.startCommit`). */
+  /** El commit del que salió una rama nueva, para saber si trajo algo (`WorktreeRecord.startCommit`). */
   startCommit: string | null;
   /** true si esa PC ya quitó su carpeta: no se ofrece, pero sus conversaciones siguen siendo de ahí. */
   removed: boolean;

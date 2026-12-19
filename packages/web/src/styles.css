@@ -5845,6 +5845,13 @@ button.reply-quote-head:hover .reply-quote-text {
   color: var(--danger, var(--warning));
 }
 
+/* 17-12-2026: un titulo de conversacion o una ruta sin espacios se parte, en vez de salirse de la ventana. */
+.worktree-dialog .modal-hint,
+.worktree-check,
+.worktree-problem {
+  overflow-wrap: anywhere;
+}
+
 /* 12-12-2026: lo que ya se integro, arriba de lo que frena quitar, para que no se lea como un fallo. */
 .worktree-done {
   color: var(--accent);
