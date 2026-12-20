@@ -214,6 +214,17 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
     link('mailto:alguien') === null && link('file:///etc/passwd') === null && link('C%3A/Windows/win.ini') === null &&
       link('#arriba') === null && link('..%2F..%2Fafuera.md') === null && link('%E0%A4%A') === null);
 
+  check('6.31 un file:/// de adentro del proyecto es ese archivo: asi los nombra Antigravity (§12.21)',
+    link('file:///D:/Mi%20Proyecto/docs/guia.md') === 'docs/guia.md' && link('file:///d:/mi proyecto/src/app.ts#L3-L9') === 'src/app.ts' &&
+      link('file:///d%3A/Mi%20Proyecto/docs/guia.md') === 'docs/guia.md' && link('file://D:/Mi%20Proyecto/docs/guia.md') === 'docs/guia.md' &&
+      link('file:///home/ana/proyecto/src/a.ts', posix) === 'src/a.ts', json(link('file:///D:/Mi%20Proyecto/docs/guia.md')));
+  check('6.32 y uno de afuera, de otra maquina o que sale con .. no se pregunta',
+    link('file:///C:/Users/ana/.cli/brain/1/plan.md') === null && link('file:///D:/Mi%20Proyecto%20Dos/x.md') === null && link('file://servidor/Mi%20Proyecto/x.md') === null &&
+      link('file:///D:/Mi%20Proyecto/../x.md') === null && link('file:///D:/Mi%20Proyecto') === null && link('file:///etc/passwd', posix) === null &&
+      link('file:docs/guia.md') === null && link('file:///C:/proyecto/a.ts', posix) === null);
+  check('6.33 los candidatos de un mensaje de Antigravity, con los espacios sin codificar',
+    json(paths.pathCandidates('Creé [guia.md](file:///D:/Mi Proyecto/docs/guia.md) y **[app.ts](file:///D:/Mi%20Proyecto/src/app.ts#L1)**.', win)) === json(['docs/guia.md', 'src/app.ts']));
+
   const text = [
     'Los pasos estan en `docs/guia.md` y en [la lista](apps/mobile/notes.md#L3).',
     'Corre `pnpm build`, mira `src/app.ts:12` y otra vez `docs/guia.md`.',

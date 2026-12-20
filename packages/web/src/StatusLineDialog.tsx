@@ -29,7 +29,8 @@
  * pegue la linea por el usuario (`statusLineAgentPrompt`): la app sigue sin
  * escribir el archivo. Desde el 21-11-2026, ademas, "Pedirle a <CLI> que lo
  * configure" abre una pestana de esa CLI con ese pedido ya mandado: lo edita
- * el agente, no la app.
+ * el agente, no la app. Si la CLI no deja que su agente toque ese archivo, en
+ * vez del boton se dice eso (`statusLineAskOffer`, 20-12-2026).
  *
  * "Comprobar" pide que el servidor relea la configuracion; igual se entera solo
  * en un par de segundos. `Escape` cierra sin llegar a la terminal, como el
@@ -38,7 +39,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { StatusLineSetupInfo } from '@agent-workbench/shared';
-import { statusLineAgentPrompt, statusLineNoFragmentText, statusLineStateText } from './agent-ui.js';
+import { statusLineAgentPrompt, statusLineAskOffer, statusLineNoFragmentText, statusLineStateText } from './agent-ui.js';
 import { t } from './i18n/index.js';
 import { tRich } from './i18n/rich.js';
 
@@ -131,6 +132,7 @@ export function StatusLineDialog({
   const title = t('statusLine.title', { agent: agentLabel });
   const planLimits = purpose === 'plan-limits';
   const agentPrompt = statusLineAgentPrompt(info, agentLabel);
+  const ask = statusLineAskOffer(info, onAskAgent !== undefined);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -159,14 +161,15 @@ export function StatusLineDialog({
             El camino corto (21-11-2026): que lo haga el agente. La app sigue
             sin escribir el archivo; lo edita la CLI, como cualquier pedido.
           */}
-          {!active && agentPrompt !== null && onAskAgent !== undefined && (
+          {ask === 'ask' && agentPrompt !== null && (
             <div className="status-line-ask">
-              <button className="primary-button" onClick={() => onAskAgent(agentPrompt)}>
+              <button className="primary-button" onClick={() => onAskAgent?.(agentPrompt)}>
                 {t('statusLine.askAgent')}
               </button>
               <span className="modal-hint">{t('statusLine.askAgentHint', { agent: agentLabel })}</span>
             </div>
           )}
+          {ask === 'blocked' && <p className="modal-hint">{t('statusLine.agentBlocked', { agent: agentLabel })}</p>}
 
           <h3 className="modal-section">{t('statusLine.lineSection')}</h3>
           {info.fragment === null ? (

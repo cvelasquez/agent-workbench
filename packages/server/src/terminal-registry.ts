@@ -130,6 +130,12 @@ interface TerminalEntry {
    */
   launchedAt: number | null;
   /**
+   * Por que la CLI de este lanzamiento no puede seguir, si el adaptador lo aviso
+   * (`reportOffline`, §12.21); null si nada. Manda sobre el estado que publica
+   * la CLI hasta el lanzamiento siguiente.
+   */
+  launchProblem: TerminalOfflineReason | null;
+  /**
    * true mientras se prepara un lanzamiento (hito 29, D23).
    *
    * `launch()` de un adaptador puede ser asincrono, y entre el pedido y la pty
@@ -425,6 +431,7 @@ export class TerminalRegistry extends EventEmitter {
       size: { cols: options.cols ?? DEFAULT_COLS, rows: options.rows ?? DEFAULT_ROWS },
       launchHook: new LaunchHookSlot(),
       launchedAt: null,
+      launchProblem: null,
       stopWatchingActivity: null,
       launching: true,
     };
@@ -616,7 +623,7 @@ export class TerminalRegistry extends EventEmitter {
         resolve(entry.session !== session);
       }, RESTART_EXIT_TIMEOUT_MS);
       this.on('exit', onExit);
-      debugLog('registry', `relaunching ${terminalId.slice(0, 8)}: its server closed`);
+      debugLog('registry', `relaunching ${terminalId.slice(0, 8)}: ${this.activity.offlineReasonOf(terminalId) ?? 'its server closed'}`);
       session.dispose();
     });
   }
@@ -791,6 +798,7 @@ export class TerminalRegistry extends EventEmitter {
       // Hito 61: y con que modelo empezo su conversacion, si la empezo la app con uno.
       launchModel,
     };
+    entry.launchProblem = null;
     this.watchActivity(entry);
 
     /*
@@ -830,6 +838,7 @@ export class TerminalRegistry extends EventEmitter {
           debugLog('registry', `resume dialog in ${terminalId.slice(0, 8)}: ${outcome}`);
         },
         reportSessionId: (discovered) => this.reportSessionId(terminalId, discovered),
+        reportOffline: (reason) => this.reportLaunchProblem(terminalId, launchedAt, reason),
       });
       entry.launchHook.set(finished ? null : hook);
     }
@@ -863,6 +872,17 @@ export class TerminalRegistry extends EventEmitter {
     this.emit('changed');
     this.emit('session', terminalId, sessionId);
     if (entry.session !== null) this.watchActivity(entry);
+  }
+
+  /**
+   * La CLI de un lanzamiento avisa que no puede seguir (`reportOffline`). Un
+   * aviso de un lanzamiento anterior, o sin proceso, no cuenta.
+   */
+  private reportLaunchProblem(terminalId: TerminalId, launchedAt: number, reason: TerminalOfflineReason): void {
+    const entry = this.terminals.get(terminalId);
+    if (entry === undefined || entry.session === null || entry.launchedAt !== launchedAt) return;
+    entry.launchProblem = reason;
+    this.watchActivity(entry);
   }
 
   /**
@@ -922,6 +942,12 @@ export class TerminalRegistry extends EventEmitter {
 
     const { terminalId, kind, agent, sessionId } = entry.descriptor;
     if (kind !== 'agent' || agent === null) return;
+
+    // La CLI no puede seguir aunque publique que esta libre: lo que diga no cuenta hasta relanzarla.
+    if (entry.launchProblem !== null) {
+      this.setActivity(terminalId, 'offline', entry.launchProblem);
+      return;
+    }
 
     /*
       Una CLI que no publica su estado no tiene nada que seguir: se dice una
@@ -1036,6 +1062,7 @@ export class TerminalRegistry extends EventEmitter {
         size: { cols: DEFAULT_COLS, rows: DEFAULT_ROWS },
         launchHook: new LaunchHookSlot(),
         launchedAt: null,
+        launchProblem: null,
         stopWatchingActivity: null,
         launching: false,
       });

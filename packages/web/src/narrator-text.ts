@@ -9,6 +9,7 @@
  */
 
 import type { ConversationEvent } from '@agent-workbench/shared';
+import { FILE_TARGET_SOURCE } from './inline-markup.js';
 
 /** Las frases que reemplazan lo que no se lee tal cual, en el idioma de la interfaz. */
 export interface NarratorPhrases {
@@ -34,7 +35,8 @@ const FENCE = /^\s*(```|~~~)/;
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const URL = /\bhttps?:\/\/[^\s<>()[\]`'"]+[^\s<>()[\]`'".,;:!?]/g;
-const MD_LINK = /!?\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+/** El destino puede ser un `file:///…` con espacios, como los escribe Antigravity (§12.21). */
+const MD_LINK = new RegExp(String.raw`!?\[([^\]]*)\]\((${FILE_TARGET_SOURCE}|[^)\s]+)(?:\s+"[^"]*")?\)`, 'g');
 const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s`'"<>|*?]+/g;
 /** `docs\ref-interfaz.md`: una relativa con barras de Windows. */
 const BACKSLASH_PATH = /(?:[\w.@-]+\\)+[\w.@-]+/g;

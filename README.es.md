@@ -373,9 +373,9 @@ el estado es desconocido y los medidores quedan vacíos. Para activarla:
    medidor.
 2. Copia la línea que aparece y agrégala a lo que ya tiene
    `~/.gemini/antigravity-cli/settings.json`. La app no edita ese archivo: lo
-   editas tú, o un agente de IA lo hace por ti. **Pedirle al agente que lo
-   configure** abre una pestaña nueva de Antigravity y le manda el pedido;
-   **Copiar pedido para tu agente** lo copia para cualquier otro agente.
+   editas tú, o un agente de IA lo hace por ti: **Copiar pedido para tu
+   agente** copia el pedido. Desde la versión 1.5.24, el agente de Antigravity
+   no puede editar esa carpeta: dáselo a otro agente.
 3. En un par de segundos, o con **Comprobar**, el diálogo dice **Configurada**.
 
 La línea corre un pequeño script guardado en la carpeta propia de la app. Guarda

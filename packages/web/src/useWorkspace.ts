@@ -228,12 +228,16 @@ export interface Workspace {
   /** Que esta haciendo la CLI de cada pestana. Ausente = sin proceso. */
   activity: ReadonlyMap<TerminalId, TerminalActivity>;
   /**
-   * Por que una pestana con proceso quedo `offline` (hito 29, M2): hoy solo
-   * `server-closed`. Ausente = sin motivo.
+   * Por que una pestana con proceso quedo `offline` (hito 29, M2): su servidor
+   * se cerro, o la CLI no pudo validar la cuenta al abrir (§12.21). Ausente =
+   * sin motivo.
    */
   offlineReasons: ReadonlyMap<TerminalId, TerminalOfflineReason>;
-  /** Pestanas cuyo servidor se cerro y que se estan relanzando. */
-  relaunching: ReadonlySet<TerminalId>;
+  /**
+   * Pestanas que se estan relanzando, con el motivo que tenian al pedirlo: el
+   * motivo se borra en cuanto sale la CLI vieja, y la barra lo sigue diciendo.
+   */
+  relaunching: ReadonlyMap<TerminalId, TerminalOfflineReason>;
   renameTerminal: (terminalId: TerminalId, label: string) => void;
   reorderTabs: (terminalIds: TerminalId[]) => void;
   refreshIndex: () => void;
@@ -386,7 +390,15 @@ export function useWorkspace(): Workspace {
   const [offlineReasons, setOfflineReasons] = useState<Map<TerminalId, TerminalOfflineReason>>(new Map());
   const offlineReasonsRef = useRef<ReadonlyMap<TerminalId, TerminalOfflineReason>>(new Map());
   const relaunchPhases = useRef<Map<TerminalId, RelaunchPhase>>(new Map());
-  const [relaunching, setRelaunching] = useState<ReadonlySet<TerminalId>>(new Set());
+  const relaunchReasons = useRef<Map<TerminalId, TerminalOfflineReason>>(new Map());
+  const [relaunching, setRelaunching] = useState<ReadonlyMap<TerminalId, TerminalOfflineReason>>(new Map());
+  /** Las pestanas que se relanzan, con su motivo; olvida el de las que ya no. */
+  const relaunchingNow = (phases: ReadonlyMap<TerminalId, RelaunchPhase>): Map<TerminalId, TerminalOfflineReason> => {
+    const reasons = new Map<TerminalId, TerminalOfflineReason>();
+    for (const terminalId of phases.keys()) reasons.set(terminalId, relaunchReasons.current.get(terminalId) ?? 'server-closed');
+    relaunchReasons.current = new Map(reasons);
+    return reasons;
+  };
   const [error, setError] = useState<WorkspaceError | null>(null);
   /*
     Hito 31: las pestanas pedidas que el servidor todavia no confirmo. La barra
@@ -506,7 +518,7 @@ export function useWorkspace(): Workspace {
             relaunches.finished.length > 0 ||
             [...relaunches.phases].some(([id, phase]) => relaunchPhases.current.get(id) !== phase);
           relaunchPhases.current = relaunches.phases;
-          if (relaunchChanged) setRelaunching(new Set(relaunches.phases.keys()));
+          if (relaunchChanged) setRelaunching(relaunchingNow(relaunches.phases));
           // La CLI ya arranco —o la pestana se fue—: en los dos casos deja de
           // haber algo que esperar. Salvo un relanzamiento en curso.
           setWaking((current) => {
@@ -726,7 +738,7 @@ export function useWorkspace(): Workspace {
           setWaking((current) => (current.size === 0 ? current : new Set()));
           if (relaunchPhases.current.size > 0) {
             relaunchPhases.current = new Map();
-            setRelaunching(new Set());
+            setRelaunching(relaunchingNow(relaunchPhases.current));
           }
           if (message.detail !== undefined) console.error('[servidor]', message.detail);
           if (message.requestId !== undefined) {
@@ -780,7 +792,7 @@ export function useWorkspace(): Workspace {
       setWaking((current) => (current.size === 0 ? current : new Set()));
       if (relaunchPhases.current.size > 0) {
         relaunchPhases.current = new Map();
-        setRelaunching(new Set());
+        setRelaunching(relaunchingNow(relaunchPhases.current));
       }
     });
 
@@ -889,10 +901,12 @@ export function useWorkspace(): Workspace {
       });
       if (startupRequests.current.size > 64) startupRequests.current.delete(startupRequests.current.keys().next().value!);
       setWaking((current) => new Set(current).add(terminalId));
-      // Con el servidor cerrado, despertar es relanzar: el TUI viejo sale antes (M2).
-      if (offlineReasonsRef.current.get(terminalId) === 'server-closed') {
+      // Con el servidor cerrado o la cuenta sin validar, despertar es relanzar: el TUI viejo sale antes (M2).
+      const reason = offlineReasonsRef.current.get(terminalId);
+      if (reason !== undefined) {
         relaunchPhases.current = new Map(relaunchPhases.current).set(terminalId, 'waiting-exit');
-        setRelaunching(new Set(relaunchPhases.current.keys()));
+        relaunchReasons.current.set(terminalId, reason);
+        setRelaunching(relaunchingNow(relaunchPhases.current));
       }
       connection.send({ type: 'terminal.wake', terminalId, requestId });
     },

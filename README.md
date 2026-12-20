@@ -361,9 +361,9 @@ unknown and the meters stay empty. To turn it on:
 1. Open an Antigravity tab and click **Configure**, next to the meter.
 2. Copy the line it shows and add it to what
    `~/.gemini/antigravity-cli/settings.json` already has. The app doesn't edit
-   that file: you do, or an AI agent does it for you. **Ask the agent to set it
-   up** opens a new Antigravity tab and sends it the request; **Copy a request
-   for your agent** copies it for any other agent.
+   that file: you do, or an AI agent does it for you: **Copy a request for your
+   agent** copies the request. Since version 1.5.24, Antigravity's own agent
+   can't edit that folder: give it to another agent.
 3. Within a couple of seconds, or with **Check**, the dialog says
    **Configured**.
 

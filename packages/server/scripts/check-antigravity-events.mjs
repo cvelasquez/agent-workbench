@@ -212,18 +212,19 @@ const {
   const { MODEL_OPTIONS, modelFamilyOf, modelOptionFor, cycleDistance } = shared;
   const options = ANTIGRAVITY_MODEL_OPTIONS;
 
-  check('14 Gemini 3.8 Flash (High) -> gemini-3.8-flash-high',
-    modelOptionFor('Gemini 3.8 Flash (High)', options)?.value === 'gemini-3.8-flash-high');
-  check('14 Gemini 3.8 Flash (Medium) -> gemini-3.8-flash-medium',
-    modelOptionFor('Gemini 3.8 Flash (Medium)', options)?.value === 'gemini-3.8-flash-medium');
-  // La 1.3.6 los saco de `agy models`, y `/model` con ellos da "Invalid model" (§12.12).
-  check('14 los modelos que la 1.3.6 ya no ofrece no casan',
-    ['Gemini 3.7 Flash (Medium)', 'Gemini 3.6 Flash (Low)', 'Gemini 3.1 Pro (High)'].every((label) => modelOptionFor(label, options) === null) &&
-    !options.some((o) => /^gemini-3\.(7|6|1)-/.test(o.value)));
+  check('14 Gemini Helium (High) -> gemini-helium-high',
+    modelOptionFor('Gemini Helium (High)', options)?.value === 'gemini-helium-high');
+  // El slug de Hydrogen lleva el 4 que su etiqueta no dice (§12.21).
+  check('14 Gemini Hydrogen (XHigh) -> gemini-4-hydrogen-xhigh, y no la de High',
+    modelOptionFor('Gemini Hydrogen (XHigh)', options)?.value === 'gemini-4-hydrogen-xhigh');
+  // Lo que `agy models` deja de ofrecer se saca: `/model` con ellos da "Invalid model" (§12.12, §12.21).
+  check('14 los modelos que la 1.6.1 ya no ofrece no casan',
+    ['Gemini 3.8 Flash (High)', 'Gemini 3.7 Flash (Medium)', 'Claude Sonnet 4.6 (Thinking)', 'Claude Opus 4.6 (Thinking)', 'GPT-OSS 120B (Medium)'].every((label) => modelOptionFor(label, options) === null) &&
+    !options.some((o) => /^(gemini-3|claude|gpt)/.test(o.value)));
   check('14 cada etiqueta de la lista casa con su propia opcion',
     options.every((option) => modelOptionFor(option.label, options) === option),
     show(options.map((o) => [o.label, modelOptionFor(o.label, options)?.value])));
-  check('14 con la lista de claude-code, una etiqueta de Gemini no casa', modelOptionFor('Gemini 3.8 Flash (High)') === null);
+  check('14 con la lista de claude-code, una etiqueta de Gemini no casa', modelOptionFor('Gemini Helium (High)') === null);
   check('14 una etiqueta que no esta en la lista -> null', modelOptionFor('Gemini 3.5 Flash (Medium)', options) === null);
 
   const lite = [
@@ -272,9 +273,9 @@ const {
 // ---------------------------------------------------------------------------
 
 {
-  check('datos: los 6 modelos de `agy models` de la 1.3.6, en su orden',
+  check('datos: los 8 modelos de `agy models` de la 1.6.1, en su orden',
     ANTIGRAVITY_MODEL_OPTIONS.map((o) => o.value).join(',') ===
-      'gemini-3.8-flash-high,gemini-3.8-flash-medium,gemini-3.8-flash-low,claude-sonnet-4-6,claude-opus-4-6-thinking,gpt-oss-120b-medium',
+      'gemini-helium-high,gemini-helium-xhigh,gemini-helium-medium,gemini-helium-low,gemini-4-hydrogen-high,gemini-4-hydrogen-xhigh,gemini-4-hydrogen-medium,gemini-4-hydrogen-low',
     show(ANTIGRAVITY_MODEL_OPTIONS.map((o) => o.value)));
   check('datos: cada value es un slug sin espacios',
     ANTIGRAVITY_MODEL_OPTIONS.every((o) => /^[a-z0-9.-]+$/.test(o.value)), show(ANTIGRAVITY_MODEL_OPTIONS.map((o) => o.value)));
@@ -285,7 +286,7 @@ const {
     new Set(ANTIGRAVITY_MODEL_OPTIONS.map((o) => o.label)).size === ANTIGRAVITY_MODEL_OPTIONS.length);
   check('datos: las opciones sobreviven al parser de capacidades',
     same(shared.parseAgentCapabilities({ models: ANTIGRAVITY_MODEL_OPTIONS, efforts: ANTIGRAVITY_EFFORT_OPTIONS }).models, ANTIGRAVITY_MODEL_OPTIONS));
-  check('datos: esfuerzos low, medium, high', ANTIGRAVITY_EFFORT_OPTIONS.map((e) => e.value).join(',') === 'low,medium,high');
+  check('datos: esfuerzos low, medium, high, xhigh', ANTIGRAVITY_EFFORT_OPTIONS.map((e) => e.value).join(',') === 'low,medium,high,xhigh');
   check('datos: el modo de arranque esta en el ciclo',
     ANTIGRAVITY_LAUNCH_MODE === 'acceptEdits' && ANTIGRAVITY_MODE_CYCLE.includes(ANTIGRAVITY_LAUNCH_MODE) &&
     shared.parsePermissionCycle({ modes: ANTIGRAVITY_MODE_CYCLE, launchMode: ANTIGRAVITY_LAUNCH_MODE, keyLabel: 'shift+tab' }) !== null);
@@ -325,6 +326,7 @@ const {
     ['accept-edits', 'idle', 'acceptEdits'],
     ['accept-edits', null, 'acceptEdits'],
     ['plan', 'working', 'plan'],
+    ['auto', 'working', 'auto'],
     [null, 'idle', 'default'],
     [null, 'tool_use', 'default'],
     ['', 'working', 'default'],
@@ -990,6 +992,64 @@ const { JsonlFollower: PlainJsonlFollower } = await import('../src/agents/jsonl-
   check('12.15 con la respuesta siguiente vuelve a medir', follower.getUsage().compacted === undefined && ui.meterMeasured('status-line', follower.getUsage()) === true);
 }
 
+// El modelo que no contesta (§12.21), con los registros que escribio la 1.6.1
+// con la red cortada: un ERROR_MESSAGE de SYSTEM por intento, con el texto en
+// `error` y sin `content`. El intento en el que se rinde no escribe ninguno.
+{
+  const failure = (index, attempt, extra = {}) => step(index, 'SYSTEM', 'ERROR_MESSAGE', {
+    error: `API error (attempt ${attempt}): request failed: Post "https://example.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`, error_code: 2, ...extra,
+  });
+  const notice = (attempt) => [{ kind: 'notice', notice: 'error', detail: failure(0, attempt).error }];
+  const ask = (index, text) => step(index, 'USER_EXPLICIT', 'USER_INPUT', { content: userContent(text) });
+  const none = new Set();
+
+  const mapper = new TranscriptMapper();
+  const { feed, store } = feeder(mapper);
+  const shown = () => store.filter((event) => event.parts.length > 0).map((event) => event.eventId).join(' ');
+  const first = feed([ask(0, 'Responde solo con la palabra OK.'), failure(1, 1)]);
+  check('12.21 error: un intento fallido es un aviso en el hilo, sin modelo',
+    first.length === 2 && first[1].eventId === 's1' && first[1].role === 'assistant' && first[1].model === null && same(first[1].parts, notice(1)), show(first));
+  check('12.21 error: y no cuenta como respuesta', mapper.assistantMessages === 0 && mapper.compacted === false);
+  mapper.takeParts(none);
+  const retries = feed([failure(2, 2), failure(3, 3)]);
+  check('12.21 error: los intentos seguidos son un solo aviso, con el ultimo', retries.length === 0 && same(mapper.takeParts(none), [{ eventId: 's1', parts: notice(3) }]) && same(store[1]?.parts, notice(3)), show(store));
+
+  const second = feed([ask(4, 'sigue'), failure(5, 1)]);
+  check('12.21 error: con otro mensaje sin respuesta, otro aviso, y el anterior queda', second.map((event) => event.eventId).join(' ') === 's4 s5' && same(second[1]?.parts, notice(1)) && same(store[1]?.parts, notice(3)), show(second));
+  mapper.takeParts(none);
+  const answer = feed([planner(6, [], { content: 'OK' })]);
+  check('12.21 error: si el modelo contesta, el aviso de ese intento se va, y queda el del mensaje que no tuvo respuesta',
+    answer.length === 1 && same(mapper.takeParts(none), [{ eventId: 's5', parts: [] }]) && shown() === 's0 s1 s4 s6', show([answer, shown()]));
+  feed([failure(5, 1), failure(1, 3)]);
+  check('12.21 error: releer un intento ya cerrado no lo vuelve a poner', shown() === 's0 s1 s4 s6' && same(mapper.takeParts(none), []), shown());
+  const later = feed([failure(7, 1)]);
+  check('12.21 error: un fallo despues de contestar es otro aviso', later.length === 1 && later[0].eventId === 's7' && same(later[0].parts, notice(1)), show(later));
+  mapper.reset();
+  store.length = 0;
+  check('12.21 error: al releer de cero no queda nada de antes', feed([failure(2, 1)])[0]?.eventId === 's2');
+
+  const odd = feeder(new TranscriptMapper()).feed([failure(0, 1, { error: undefined, content: 'sin capacidad' }), ask(1, 'a'), failure(2, 1, { error: 7 }), ask(3, 'b'), failure(4, 1, { error: 'x'.repeat(5000) }), ask(5, 'c'), { ...failure(6, 1), source: 'MODEL' }]);
+  check('12.21 error: sin `error` vale `content`, sin ninguno va sin detalle, uno larguisimo se corta, y uno del modelo no es esto',
+    same(odd.filter((event) => event.parts[0]?.kind === 'notice').map((event) => event.parts[0].detail), ['sin capacidad', '', 'x'.repeat(300)]), show(odd));
+
+  // Con el seguidor: lo que sale por el socket, y lo que leen la copia y Continuar.
+  const id = U(217);
+  await writeTranscript(id, jsonl([ask(0, 'hola'), failure(1, 1), failure(2, 2)]));
+  const follower = new AntigravitySessionFollower(id);
+  const failed = await follower.poll();
+  check('12.21 error: el seguidor entrega el aviso ya puesto al dia', same(failed.added.map((event) => event.eventId), ['s0', 's1']) && same(failed.added[1]?.parts, notice(2)) && failed.parts.length === 0, show(failed));
+  await appendFile(agyPaths.transcriptPaths(id).full, jsonl([failure(3, 3), planner(4, [], { content: 'OK' })]));
+  const recovered = await follower.poll();
+  check('12.21 error: al contestar, la pagina recibe que el aviso se va', same(recovered.parts, [{ eventId: 's1', parts: [] }]) && same(recovered.added.map((event) => event.eventId), ['s4']), show(recovered));
+  check('12.21 error: y ni el final ni una pagina anterior lo traen',
+    same(follower.getTail(10).events.map((event) => event.eventId), ['s0', 's4']) && same(follower.getPageBefore('s4', 10).events.map((event) => event.eventId), ['s0']), show(follower.getTail(10)));
+  const whole = new AntigravitySessionFollower(id);
+  const reread = await whole.poll();
+  check('12.21 error: abierta despues, la conversacion que se recupero no muestra ningun error', same(reread.added.map((event) => event.eventId), ['s0', 's4']), show(reread));
+  const wire = shared.parseServerMessage(JSON.stringify({ type: 'conversation.parts', terminalId: 't', updates: recovered.parts }));
+  check('12.21 error: un aviso sin partes pasa el protocolo', wire?.type === 'conversation.parts' && same(wire.updates, [{ eventId: 's1', parts: [] }]), show(wire));
+}
+
 // ---------------------------------------------------------------------------
 // 5. Catalogo e historial
 // ---------------------------------------------------------------------------
@@ -1377,7 +1437,7 @@ const statusModule = await import('../src/agents/antigravity/status.ts');
 const { AntigravityStatusStore, AntigravityStatusSource, activityOf, usageFromRecord, parseStatusRecord, createFollowerStatusLine, PERMISSION_PROMPT } = statusModule;
 const { planWindowsOfRecord } = await import('../src/agents/plan-limits.ts');
 const discoveryModule = await import('../src/agents/antigravity/discovery.ts');
-const { LogWatcher, LogLineReader, CONVERSATION_LINE, PID_LINE } = discoveryModule;
+const { LogWatcher, LogLineReader, CONVERSATION_LINE, PID_LINE, ACCOUNT_CHECK_FAILED_LINE } = discoveryModule;
 const adapterModule = await import('../src/agents/antigravity/index.ts');
 const {
   createAntigravityAdapter,
@@ -1633,8 +1693,8 @@ const statusRecord = (id, over = {}) => ({
 
   await write({ agentState: 'idle', at: launchedAt + 5 });
   check('12 un registro idle de la pty viva -> idle', await waitFor(() => heard.at(-1)?.activity === 'idle'), show(heard));
-  await write({ agentState: 'tool_use', at: launchedAt + 10 });
-  check('12 tool_use -> busy', await waitFor(() => heard.at(-1)?.activity === 'busy'), show(heard));
+  await write({ agentState: 'working', at: launchedAt + 10 });
+  check('12 working -> busy', await waitFor(() => heard.at(-1)?.activity === 'busy'), show(heard));
   await write({ agentState: 'tool_use', toolConfirmationPending: true, at: launchedAt + 20 });
   check('12 tool_confirmation_pending -> waiting con permission prompt',
     await waitFor(() => heard.at(-1)?.activity === 'waiting' && heard.at(-1)?.waitingFor === PERMISSION_PROMPT), show(heard));
@@ -1647,7 +1707,7 @@ const statusRecord = (id, over = {}) => ({
   check('12 un registro anterior al lanzamiento no cuenta -> unknown', await waitFor(() => heard.at(-1)?.activity === 'unknown'), show(heard));
   await write({ agentState: 'idle', at: launchedAt + 40 });
   await waitFor(() => heard.at(-1)?.activity === 'idle');
-  store.detach(id);
+  store.detach(id, launchedAt);
   check('12 sin pty viva (una pestana dormida) -> unknown aunque diga idle', await waitFor(() => heard.at(-1)?.activity === 'unknown'), show(heard));
   store.attach(id, launchedAt);
   await waitFor(() => heard.at(-1)?.activity === 'idle');
@@ -1817,6 +1877,32 @@ const statusRecord = (id, over = {}) => ({
     CONVERSATION_LINE.test(`I0914 00:56:33.274207     674 server.go:1177] Created conversation ${A}`) &&
     !CONVERSATION_LINE.test(`I0912 21:15:35.518207       1 server.go:1177] Created conversation group ${A} ("x")`) &&
     PID_LINE.exec('I0912 16:10:45.694274 30936 server.go:1301] Starting language server process with pid 30936')?.[1] === '30936');
+
+  // Sin red al abrir (§12.21): la CLI no puede validar la cuenta, se queda con el fallo y rechaza todo mensaje.
+  const failedLine = 'E1220 14:41:38.291493     560 server_oauth.go:243] Validation failed: Post "https://example.com/v1internal:loadCodeAssist": unexpected EOF';
+  check('7 la cuenta que no se pudo validar al abrir: esa linea del log, y no otras parecidas',
+    ACCOUNT_CHECK_FAILED_LINE.test(failedLine) && ACCOUNT_CHECK_FAILED_LINE.test(`${failedLine}\r`) &&
+    !ACCOUNT_CHECK_FAILED_LINE.test('W1220 14:41:38.288870     373 cache.go:303] Cache(loadCodeAssistResponse): Singleflight refresh failed: Post "https://example.com": EOF') &&
+    !ACCOUNT_CHECK_FAILED_LINE.test('I1220 14:41:37.426975     250 server_oauth.go:403] OAuth: authenticated successfully as alguien') &&
+    !ACCOUNT_CHECK_FAILED_LINE.test(`I1220 14:41:38.756262     631 input_loop.go:151] HandleUserInput called with text: "${failedLine}"`));
+  const offlineLog = path.join(dir, 'sin-red.log');
+  const offlineHeard = [];
+  const offlineFailures = [];
+  const offline = new LogWatcher({ logPath: offlineLog, pid: 1, launchedAt: Date.now(), initialId: null, onConversation: (id) => offlineHeard.push(id), onAccountCheckFailed: () => offlineFailures.push('fallo') });
+  await writeFile(offlineLog, `I1220 14:41:37.426975     250 server_oauth.go:403] OAuth: authenticated successfully as alguien\n${failedLine}\n`);
+  await offline.poll();
+  await appendFile(offlineLog, `${failedLine}\nI0914 00:56:33.274207     674 server.go:1177] Created conversation ${A}\n`);
+  await offline.poll();
+  check('7 sin red al abrir se avisa una vez, y la conversacion se sigue descubriendo', same(offlineFailures, ['fallo']) && same(offlineHeard, [A]), show({ offlineFailures, offlineHeard }));
+  offline.dispose();
+  const quietLog = path.join(dir, 'sin-aviso.log');
+  const quietHeard = [];
+  const quiet = new LogWatcher({ logPath: quietLog, pid: 1, launchedAt: Date.now(), initialId: null, onConversation: (id) => quietHeard.push(id), onAccountCheckFailed: () => { throw new Error('el oyente fallo'); } });
+  await writeFile(quietLog, `${failedLine}\nI0914 00:56:33.274207     674 server.go:1177] Created conversation ${A}\n`);
+  let quietThrew = false;
+  await quiet.poll().catch(() => { quietThrew = true; });
+  check('7 un oyente que lanza no corta la lectura: la conversacion de la linea siguiente se descubre igual', quietThrew === false && same(quietHeard, [A]), show(quietHeard));
+  quiet.dispose();
 
   const resumed = [];
   const initial = new LogWatcher({ logPath: own, pid: 1, launchedAt: Date.now(), initialId: A.toUpperCase(), onConversation: (id) => resumed.push(id) });
@@ -2008,7 +2094,9 @@ const statusRecord = (id, over = {}) => ({
       ],
     }));
   check('voz nativa: solo se anuncia desde la version compatible',
-    antigravityCapabilitiesForVersion('1.4.9', false) === ANTIGRAVITY_BASE_CAPABILITIES &&
+    antigravityCapabilitiesForVersion('1.4.3', false) === ANTIGRAVITY_BASE_CAPABILITIES &&
+    antigravityCapabilitiesForVersion('1.4.3', true) === ANTIGRAVITY_STATUS_LINE_CAPABILITIES &&
+    antigravityCapabilitiesForVersion('1.4.9', false).nativeVoice === undefined &&
     antigravityCapabilitiesForVersion('1.5.0', false).nativeVoice?.defaultMode === 'dictation' &&
     antigravityCapabilitiesForVersion('1.5.0', true).nativeVoice?.modes.length === 2);
   const supportedVoiceAdapter = createAntigravityAdapter({
@@ -2063,11 +2151,11 @@ const statusRecord = (id, over = {}) => ({
   const settingsFile = agyPaths.settingsPath();
   await rm(settingsFile, { force: true });
   check('8 defaults sin settings.json: todo null', same(await adapter.defaults('C:\\p'), { model: null, effort: null, contextWindow: null }));
-  await writeFile(settingsFile, JSON.stringify({ model: 'Gemini 3.8 Flash (Low)' }));
+  await writeFile(settingsFile, JSON.stringify({ model: 'Gemini Helium (Low)' }));
   const defaults = await adapter.defaults('C:\\p');
   check('8 defaults: la etiqueta entera como modelo, el esfuerzo aparte, sin ventana',
-    same(defaults, { model: 'Gemini 3.8 Flash (Low)', effort: 'low', contextWindow: null }) &&
-    shared.modelOptionFor(defaults.model, adapter.capabilities.models)?.value === 'gemini-3.8-flash-low', show(defaults));
+    same(defaults, { model: 'Gemini Helium (Low)', effort: 'low', contextWindow: null }) &&
+    shared.modelOptionFor(defaults.model, adapter.capabilities.models)?.value === 'gemini-helium-low', show(defaults));
   await writeFile(settingsFile, JSON.stringify({ model: 'Claude Sonnet 4.6 (Thinking)' }));
   check('8 defaults: un modelo sin esfuerzo en la etiqueta -> effort null', (await adapter.defaults('C:\\p')).effort === null);
 
@@ -2190,6 +2278,12 @@ const statusRecord = (id, over = {}) => ({
   await appendFile(hookLog, `I0914 x 674 server.go:1177] Created conversation ${second}\n`);
   check('8 /clear: la conversacion nueva llega y el registro de la vieja se borra',
     await waitFor(() => same(reported, [first, second]), 5000) && (await statStampOf(path.join(statusDir, `${first}.json`))) === null, show(reported));
+  // La status line puede escribir una ultima vez la vieja despues de que el log anuncio la nueva.
+  await writeFile(path.join(statusDir, `${first}.json`), JSON.stringify(statusRecord(first, { at: Date.now(), agentState: 'working' })));
+  await hookStore.refresh(first);
+  check('8 /clear: un registro tardio de la vieja ya no cuenta como de este proceso', hookStore.get(first)?.conversationId === first && hookStore.current(first) === null);
+  await rm(path.join(statusDir, `${first}.json`), { force: true });
+  await hookStore.refresh(first);
   await writeFile(path.join(statusDir, `${second}.json`), JSON.stringify(statusRecord(second, { at: Date.now(), agentState: 'idle' })));
   await hookStore.refresh(second);
   slot.cancel();
@@ -2199,6 +2293,21 @@ const statusRecord = (id, over = {}) => ({
   await hookStore.refresh(second);
   check('8 (R27-4) al cerrar o apagar: el registro queda (los tokens de la pestana dormida), pero ya no es de ninguna pty',
     (await statStampOf(path.join(statusDir, `${second}.json`))) !== null && hookStore.get(second)?.conversationId === second && hookStore.current(second) === null);
+
+  // Sin red al abrir (§12.21): el gancho lo avisa con reportOffline, para que la vista ofrezca relanzar.
+  const failedAtLaunch = 'E1220 14:41:38.291493     560 server_oauth.go:243] Validation failed: Post "https://example.com/v1internal:loadCodeAssist": unexpected EOF';
+  const offlineToken = 'abcdef12-1234-4234-8234-123456789ac0';
+  const offlineReports = [];
+  const offlineHook = hookAdapter.onSpawned(context({ launchToken: offlineToken, reportOffline: (reason) => offlineReports.push(reason) }));
+  await writeFile(cliLogPathFor(offlineToken), `${failedAtLaunch}\n${failedAtLaunch}\n`);
+  check('8 la cuenta sin validar al abrir llega por reportOffline, una vez', await waitFor(() => same(offlineReports, ['account-check-failed']), 5000), show(offlineReports));
+  offlineHook.cancel();
+  const olderToken = 'abcdef12-1234-4234-8234-123456789ac1';
+  const olderHook = hookAdapter.onSpawned(context({ launchToken: olderToken }));
+  await writeFile(cliLogPathFor(olderToken), `${failedAtLaunch}\n`);
+  let olderThrew = false;
+  try { olderHook.onExit(); } catch { olderThrew = true; }
+  check('8 con un registro que no sabe de reportOffline no pasa nada', olderThrew === false);
 
   // Reanudar: el registro viejo se borra al lanzar y el Streaming del mismo id no avisa.
   const resumedId = U(963);
@@ -2234,6 +2343,19 @@ const statusRecord = (id, over = {}) => ({
   const releasedAfterExit = await waitFor(() => hookStore.current(exitedId) === null, 3000);
   check('8 (R27-4) al salir la CLI el registro queda y ya no cuenta como de esta pty',
     liveBeforeExit && releasedAfterExit && (await statStampOf(exitedFile)) !== null && hookStore.get(exitedId) !== null);
+  // Relanzar (§12.21): la CLI vieja termina de soltar despues de que la nueva tomo la misma conversacion.
+  const relaunchedId = U(968);
+  const firstLaunch = Date.now() - 5_000;
+  const oldHook = hookAdapter.onSpawned(context({ sessionId: relaunchedId, resumed: true, launchedAt: firstLaunch, launchToken: 'abcdef12-1234-4234-8234-123456789ac2', reportSessionId: () => undefined }));
+  oldHook.onExit();
+  const newHook = hookAdapter.onSpawned(context({ sessionId: relaunchedId, resumed: true, launchedAt: Date.now(), launchToken: 'abcdef12-1234-4234-8234-123456789ac3', reportSessionId: () => undefined }));
+  await writeFile(path.join(statusDir, `${relaunchedId}.json`), JSON.stringify(statusRecord(relaunchedId, { at: Date.now() })));
+  await hookStore.refresh(relaunchedId);
+  const attachedAfterRelaunch = hookStore.current(relaunchedId) !== null;
+  check('8 relanzada: lo que la CLI vieja suelta al salir no le quita la conversacion a la nueva',
+    attachedAfterRelaunch && !(await waitFor(() => hookStore.current(relaunchedId) === null, 1500)), show(hookStore.current(relaunchedId)));
+  newHook.cancel();
+  check('8 y la nueva, al cerrar, si la suelta', hookStore.current(relaunchedId) === null);
 
   // El estado con el adaptador: sin status line, unknown; la pestana descubriendo no pregunta nada.
   const heardStatus = [];
@@ -2473,8 +2595,8 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
   const { MODEL_OPTIONS } = shared;
 
   check('8 modelOptionIn casa la etiqueta completa con la lista de Antigravity',
-    ui.modelOptionIn(ANTIGRAVITY_MODEL_OPTIONS, 'Gemini 3.8 Flash (Medium)')?.value === 'gemini-3.8-flash-medium',
-    show(ui.modelOptionIn(ANTIGRAVITY_MODEL_OPTIONS, 'Gemini 3.8 Flash (Medium)')));
+    ui.modelOptionIn(ANTIGRAVITY_MODEL_OPTIONS, 'Gemini Hydrogen (Medium)')?.value === 'gemini-4-hydrogen-medium',
+    show(ui.modelOptionIn(ANTIGRAVITY_MODEL_OPTIONS, 'Gemini Hydrogen (Medium)')));
   check('8 modelOptionIn con la lista de Claude Code sigue igual',
     ui.modelOptionIn(MODEL_OPTIONS, 'claude-opus-5[1m]')?.value === 'opus[1m]' &&
     ui.modelOptionIn(MODEL_OPTIONS, 'Gemini 3.7 Flash (Medium)') === null);
@@ -2513,12 +2635,9 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
   check('D16 combo: con Antigravity esperando un permiso, apagado', ui.modeChangeBlocked(agyCycle, 'permission prompt') === true);
   check('D16 combo: sin nada pendiente, o con Claude Code esperando, prendido',
     ui.modeChangeBlocked(agyCycle, null) === false && ui.modeChangeBlocked(claudeCycle, 'permission prompt') === false);
-  check('D16 titulo con Claude Code: exactamente el de antes, sepa o no su estado',
-    ui.modeControlTitle('plan', claudeCycle, true, null) === ui.modeTitle('plan', claudeCycle) &&
-    ui.modeControlTitle('plan', claudeCycle, false, 'permission prompt') === ui.modeTitle('plan', claudeCycle));
-  check('D16 titulo con Antigravity sin status line: avisa que cambiar aprueba lo pendiente',
-    ui.modeControlTitle('acceptEdits', agyCycle, false, null).startsWith(ui.modeTitle('acceptEdits', agyCycle)) &&
-    ui.modeControlTitle('acceptEdits', agyCycle, false, null).includes('Sin datos de la status line'));
+  check('D16 titulo con Claude Code: exactamente el de antes, espere o no',
+    ui.modeControlTitle('plan', claudeCycle, null) === ui.modeTitle('plan', claudeCycle) &&
+    ui.modeControlTitle('plan', claudeCycle, 'permission prompt') === ui.modeTitle('plan', claudeCycle));
 
   // R27-1: la ceguera es por pestana. Configurada y sin publicar (`unknown`) vale lo mismo que sin fuente.
   const agyActive = ANTIGRAVITY_STATUS_LINE_CAPABILITIES;
@@ -2541,9 +2660,10 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
   check('R27-2 web: sin espera, sin CLI viva o con Claude Code esperando -> null',
     ui.pendingApprovalNotice(agyActive, null, true) === null && ui.pendingApprovalNotice(agyActive, 'permission prompt', false) === null &&
     ui.pendingApprovalNotice(claudeCaps, 'permission prompt', true) === null);
-  check('D16 titulo con Antigravity y status line: el de siempre, y el motivo mientras espera',
-    ui.modeControlTitle('acceptEdits', agyCycle, true, null) === ui.modeTitle('acceptEdits', agyCycle) &&
-    ui.modeControlTitle('acceptEdits', agyCycle, true, 'permission prompt').startsWith('Hay una confirmación pendiente'));
+  // Sin la status line tampoco avisa nada (§12.21): el servidor mira la pantalla antes de cada tecla y con un menu abierto no escribe.
+  check('D16 titulo con Antigravity: el de siempre, y el motivo mientras espera',
+    ui.modeControlTitle('acceptEdits', agyCycle, null) === ui.modeTitle('acceptEdits', agyCycle) &&
+    ui.modeControlTitle('acceptEdits', agyCycle, 'permission prompt').startsWith('Hay una confirmación pendiente'));
 
   const stateTexts = shared.STATUS_LINE_STATES.map((state) => ui.statusLineStateText(state));
   check('8 el dialogo nombra cada estado distinto', new Set(stateTexts).size === stateTexts.length && ui.statusLineStateText('active') === 'Configurada' &&
@@ -2608,11 +2728,10 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
   check('A63 la nota a una conversacion nueva, con status line y sin ella, con voz y sin ella', variants.every((caps) => caps.firstMessageSend === true && caps.readySignal === false));
 }
 
-// Paridad Antigravity: Imagenes, Planes, Preguntas y Subagentes
+// Paridad Antigravity: Imagenes, Planes y Subagentes
 {
   const { loadAntigravityImage, readPastedImage, readContentImage } = await import('../src/agents/antigravity/session-image.ts');
   const { planRefFor, describeAntigravityPlans, readAntigravityPlan } = await import('../src/agents/antigravity/plans.ts');
-  const { readAntigravityQuestion, antigravityAnswerKeys } = await import('../src/agents/antigravity/question-screen.ts');
   const { pasteRoot } = await import('../src/paste-paths.ts');
 
   // Imagenes pegadas
@@ -2657,36 +2776,6 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
   const planContent = await readAntigravityPlan(planTarget, projRef);
   check('Paridad: readAntigravityPlan lee el contenido del plan', planContent !== null && planContent.text.includes('Contenido de prueba'));
 
-  // Preguntas de pantalla: aprobacion de comando
-  const approvalScreen = [
-    'Execute bash command?',
-    'npm test',
-    '1. Yes, run command',
-    '2. Yes, run this command and all future commands like it without asking',
-    '3. Yes, auto-approve all commands for this session',
-    '4. No, cancel',
-  ];
-  const parsedApproval = readAntigravityQuestion(approvalScreen);
-  check('Paridad: readAntigravityQuestion detecta menu de aprobacion', parsedApproval !== null && parsedApproval.item.options.length === 4);
-  const approvalKeys = antigravityAnswerKeys([{ multiSelect: false, optionCount: 4 }], [[0]]);
-  check('Paridad: antigravityAnswerKeys genera tecla "1" para aprobacion', same(approvalKeys, ['1']));
-
-  // Preguntas de pantalla: eleccion
-  const choiceScreen = [
-    'Which option do you prefer?',
-    '1. Option A',
-    '2. Option B',
-    '3. Option C',
-  ];
-  const parsedChoice = readAntigravityQuestion(choiceScreen);
-  check('Paridad: readAntigravityQuestion detecta pregunta de eleccion', parsedChoice !== null && parsedChoice.item.options.length === 3);
-  const choiceKeys = antigravityAnswerKeys([{ multiSelect: false, optionCount: 3 }], [[1]]);
-  check('Paridad: antigravityAnswerKeys genera tecla "2"', same(choiceKeys, ['2']));
-
-  // Respuesta escrita libre
-  const freeKeys = antigravityAnswerKeys([{ multiSelect: false, optionCount: 3 }], [{ kind: 'free', text: 'my answer' }], [{ question: 'q', header: 'h', multiSelect: false, allowWriteIn: true, options: [] }]);
-  check('Paridad: antigravityAnswerKeys genera escape paste para texto libre', freeKeys !== null && freeKeys[0].includes('my answer'));
-
   // Subagentes y Tokens en TranscriptMapper
   const mapper = new TranscriptMapper();
   const subagentRecord = {
@@ -2704,6 +2793,464 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
   const event = mapper.consume(subagentRecord, 1, { find: () => undefined });
   check('Paridad: TranscriptMapper emite llamada de subagente', event !== null && mapper.runningSubagents(0).length === 1);
   check('Paridad: TranscriptMapper registra tokens y marca dirty', mapper.requestTokens === 1500 && mapper.outputTokens === 250 && mapper.takeTokensDirty() === true);
+}
+
+// ---------------------------------------------------------------------------
+// 161. La 1.6.1 (§12.21): el modo leido de la pantalla, los menus reales y lo que cambio de forma.
+// Pantallas medidas el 20-12-2026 (fixtures/antigravity-screens.mjs).
+// ---------------------------------------------------------------------------
+
+const {
+  ANTIGRAVITY_BOXES, ANTIGRAVITY_COMPLETIONS, ANTIGRAVITY_MENUS, ANTIGRAVITY_PANELS, antigravityMenu,
+} = await import('./fixtures/antigravity-screens.mjs');
+const { ANTIGRAVITY_READY: READY_1528, ANTIGRAVITY_TRUST_DIALOG: TRUST_1528 } = await import('./fixtures/first-message-screens.mjs');
+const sizeOf = (screen) => `${screen.name} ${screen.cols}${screen.rows === undefined ? '' : `x${screen.rows}`}${screen.mode === undefined ? '' : ` (${screen.mode})`}`;
+
+// La caja, con el panel de tareas en segundo plano debajo y con la ayuda de cada modo adentro.
+{
+  const { readAntigravityQueueScreen } = await import('../src/agents/antigravity/queue-edit.ts');
+  const { antigravityReadyScreen } = await import('../src/agents/antigravity/ready-screen.ts');
+  const written = { 'text typed': ['hola mundo'], 'background task, text typed': ['No hagas nada, responde solo: cola'], 'slash menu': ['/'] };
+  for (const screen of ANTIGRAVITY_BOXES) {
+    const box = readAntigravityQueueScreen(screen.lines);
+    check(`161 caja ${sizeOf(screen)}: lo escrito, la cola y el ancho`,
+      box !== null && same(box.editor, written[screen.name] ?? []) && box.queued === (screen.queued === true) && box.width === screen.cols, show(box));
+    const idle = screen.lines.at(-1).startsWith('? for shortcuts');
+    check(`161 caja ${sizeOf(screen)}: ${idle ? 'lista' : 'no esta lista'} para un mensaje`, antigravityReadyScreen(screen.lines) === idle);
+  }
+  check('161 fixture: hay cajas con una tarea en segundo plano, libres y con algo en cola',
+    ANTIGRAVITY_BOXES.some((screen) => screen.ready === true && screen.lines.some((line) => line.includes(' running'))) &&
+    ANTIGRAVITY_BOXES.some((screen) => screen.queued === true && screen.lines.some((line) => line.includes(' running'))));
+  check('161 con un menu abierto no hay caja', ANTIGRAVITY_MENUS.every((screen) => readAntigravityQueueScreen(screen.lines) === null),
+    ANTIGRAVITY_MENUS.filter((screen) => readAntigravityQueueScreen(screen.lines) !== null).map(sizeOf).join(', '));
+  // Ni uno a medio dibujar, sin su fila de teclas: el mensaje mandado de arriba va bajo una regla mas corta que la pantalla.
+  const asked = antigravityMenu('question', 74, 30);
+  const sentRule = asked.findIndex((line) => /^─+$/.test(line) && line.length < 74);
+  const keysRow = asked.findIndex((line) => line.includes('↑/↓ Navigate'));
+  check('161 fixture: arriba de la pregunta hay un mensaje mandado, bajo una regla mas corta', sentRule >= 0 && asked[sentRule + 1].startsWith('> ') && keysRow > sentRule);
+  check('161 una pregunta a medio dibujar no es la caja: lo mandado no se toma por lo escrito', readAntigravityQueueScreen(asked.slice(0, keysRow - 1)) === null, show(readAntigravityQueueScreen(asked.slice(0, keysRow - 1))));
+  // Un panel abierto con un comando (`/model`) va debajo de la caja, que sigue a la vista y vacia: no es para escribir.
+  check('161 fixture: hay paneles con la caja a la vista, y otros sin ella', ANTIGRAVITY_PANELS.some((screen) => screen.lines.includes('>')) && ANTIGRAVITY_PANELS.some((screen) => !screen.lines.includes('>')));
+  for (const screen of ANTIGRAVITY_PANELS) {
+    check(`161 panel ${sizeOf(screen)}: la caja no es para escribir`, readAntigravityQueueScreen(screen.lines) === null && antigravityReadyScreen(screen.lines) === false, show(readAntigravityQueueScreen(screen.lines)));
+  }
+  for (const screen of ANTIGRAVITY_COMPLETIONS) {
+    check(`161 completando ${sizeOf(screen)}: se sigue escribiendo en la caja`, same(readAntigravityQueueScreen(screen.lines)?.editor, [screen.name]) && antigravityReadyScreen(screen.lines) === false);
+  }
+  // Lo que el usuario escribio y se parece a la ayuda sigue siendo suyo.
+  const rule = '─'.repeat(45);
+  const own = [rule, '> Dark mode: cambia los colores...', rule, '          plan · Gemini Helium · high'];
+  const ownLong = [rule, '> Plan mode: no me gusta...', rule, '          plan · Gemini Helium · high'];
+  check('161 un texto propio que termina en puntos suspensivos no es la ayuda de un modo',
+    same(readAntigravityQueueScreen(own)?.editor, ['Dark mode: cambia los colores...']) && same(readAntigravityQueueScreen(ownLong)?.editor, ['Plan mode: no me gusta...']));
+}
+
+// El modo, leido de la pantalla.
+{
+  const { readAntigravityMode } = await import('../src/agents/antigravity/mode-screen.ts');
+  for (const screen of ANTIGRAVITY_BOXES) {
+    const read = readAntigravityMode(screen.lines);
+    check(`161 modo ${sizeOf(screen)}`,
+      screen.mode === null ? same(read, { kind: 'hidden', afterKey: 'default' }) : read.kind === 'mode' && read.mode === screen.mode, show(read));
+  }
+  check('161 la caja de la 1.5.28, sin el modelo cargado: aceptar ediciones', readAntigravityMode(READY_1528).mode === 'acceptEdits', show(readAntigravityMode(READY_1528)));
+  check('161 fixture: hay menus de las cinco clases', ['command', 'file-access', 'create', 'edit', 'question'].every((name) => ANTIGRAVITY_MENUS.some((screen) => screen.name === name)));
+  for (const screen of [...ANTIGRAVITY_MENUS, { name: 'trust', cols: 120, lines: TRUST_1528 }]) {
+    check(`161 con un menu abierto no se lee el modo: ${sizeOf(screen)}`, same(readAntigravityMode(screen.lines), { kind: 'menu' }), show(readAntigravityMode(screen.lines)));
+  }
+  for (const screen of ANTIGRAVITY_PANELS) {
+    check(`161 ni con un panel abierto: ${sizeOf(screen)}`, same(readAntigravityMode(screen.lines), { kind: 'menu' }), show(readAntigravityMode(screen.lines)));
+  }
+  check('161 completando un comando o un archivo, el modo es el del pie si se ve', same(ANTIGRAVITY_COMPLETIONS.map((screen) => readAntigravityMode(screen.lines)), [{ kind: 'hidden', afterKey: null }, { kind: 'mode', mode: 'acceptEdits', name: 'accept-edits' }]),
+    show(ANTIGRAVITY_COMPLETIONS.map((screen) => readAntigravityMode(screen.lines))));
+  check('161 arrancando, sin caja ni menu: no se sabe', same(readAntigravityMode([]), { kind: 'unknown' }) && same(readAntigravityMode(['      ▄▀▀▄        Antigravity CLI 1.6.1', '']), { kind: 'unknown' }));
+
+  const rule = '─'.repeat(74);
+  const screenWith = (left, right, box = '>') => [rule, box, rule, right === '' ? left : `${left}${' '.repeat(74 - left.length - right.length)}${right}`];
+  const modeOf = (...args) => readAntigravityMode(screenWith(...args));
+  check('161 un modo que la app no conoce se dice por su nombre', same(modeOf('? for shortcuts', 'fast · Gemini Helium · high'), { kind: 'mode', mode: null, name: 'fast' }), show(modeOf('? for shortcuts', 'fast · Gemini Helium · high')));
+  check('161 lo que va detras del modelo no cambia el modo', modeOf('? for shortcuts', 'Gemini 3.8 Flash · high · AI: Out of credits').mode === 'default' &&
+    modeOf('', 'plan · Gemini Helium · high · ⚑ 1 needs you · alt+[ agents').mode === 'plan' && modeOf('', 'Gemini Helium · high · ⚑ 1 needs you · alt+[ agents').mode === 'default');
+  check('161 sin modelo ni modo en el pie (la CLI recien abierta, en manual): no se ve', same(modeOf('? for shortcuts', ''), { kind: 'hidden', afterKey: 'default' }));
+  check('161 con texto escrito y sin pie no se supone ningun modo', same(readAntigravityMode([rule, '> hola', rule, '']), { kind: 'hidden', afterKey: null }));
+  const narrow = '─'.repeat(34);
+  check('161 el texto de la izquierda no pasa por el modelo en una pantalla justa',
+    readAntigravityMode([narrow, '>', narrow, '  Press up to edit queued messages']).kind === 'hidden', show(readAntigravityMode([narrow, '>', narrow, '  Press up to edit queued messages'])));
+}
+
+// Llegar al modo pedido mirando la pantalla: el error del selector (Plan dejaba la CLI en automatico).
+{
+  const { cycleToMode, MODE_CYCLE_TIMING, MODE_JOIN_WINDOW_MS } = await import('../src/mode-cycle.ts');
+  const { readAntigravityMode } = await import('../src/agents/antigravity/mode-screen.ts');
+  const ORDER = ['default', 'acceptEdits', 'auto', 'plan'];
+  const boxFor = (cols, mode) => ANTIGRAVITY_BOXES.find((screen) => screen.name === 'just cycled' && screen.cols === cols && screen.mode === mode).lines;
+  const bare = ANTIGRAVITY_BOXES.find((screen) => screen.name === 'after a message, narrow').lines;
+
+  /**
+   * Una CLI de mentira con el ciclo medido: `auto` entra a los `autoAt` ms, la
+   * pantalla cambia `redrawMs` despues de la tecla, y `menuAfter` abre un menu
+   * al llegar a esa cantidad de teclas; `menuOnWait`, al esperar esos ms.
+   */
+  function fakeAgy({ start = 'acceptEdits', cols = 74, autoAt = 0, redrawMs = 45, menuAfter = null, menuLines = antigravityMenu('edit', 74, 30), extra = null, initial = null, lose = [], boxAt = 0, goneAt = null, manualBare = false, menuOnWait = null } = {}) {
+    let clock = 0;
+    // `manualBare`: sin el modelo en el pie, en manual no queda nada que diga el modo.
+    const drawn = (mode) => (manualBare && mode === 'default' ? bare : boxFor(cols, mode));
+    const state = { mode: start, presses: 0, writes: [], shown: initial ?? drawn(start), next: null };
+    const settle = () => {
+      if (state.next !== null && clock >= state.next.at) { state.shown = state.next.lines; state.next = null; }
+    };
+    const offered = () => (extra === null ? ORDER : [...ORDER.slice(0, 3), extra, 'plan']).filter((mode) => mode !== 'auto' || clock >= autoAt);
+    const io = {
+      write: (data) => {
+        if (goneAt !== null && state.presses >= goneAt) return false;
+        state.writes.push(data);
+        state.presses += 1;
+        if (lose.includes(state.presses)) return true;
+        const list = offered();
+        const at = list.indexOf(state.mode);
+        state.mode = list[(at + 1) % list.length];
+        const rule = '─'.repeat(cols);
+        const lines = menuAfter !== null && state.presses >= menuAfter ? menuLines
+          : state.mode === extra ? [rule, '>', rule, `? for shortcuts${' '.repeat(cols - 15 - 27)}${extra} · Gemini Helium · high`.slice(0, cols)]
+          : drawn(state.mode);
+        state.next = { at: clock + redrawMs, lines };
+        return true;
+      },
+      screen: async () => { settle(); return clock >= boxAt ? state.shown : []; },
+      wait: async (ms) => {
+        clock += ms;
+        if (ms === menuOnWait) { state.shown = menuLines; state.next = null; }
+      },
+      now: () => clock,
+    };
+    return { io, state, clock: () => clock };
+  }
+  const go = (cli, target, over = {}) => cycleToMode({ io: cli.io, read: readAntigravityMode, key: SHIFT_TAB, target, joinUntil: 0, ...over });
+
+  {
+    const cli = fakeAgy();
+    const outcome = await go(cli, 'plan');
+    check('161 de aceptar ediciones a Plan, con auto ya en el ciclo: llega a Plan (contando teclas quedaba en automatico)',
+      same(outcome, { kind: 'done', mode: 'plan' }) && cli.state.mode === 'plan' && cli.state.presses === 2, show([outcome, cli.state]));
+    check('161 cada tecla es un shift+tab suelto', same(cli.state.writes, [SHIFT_TAB, SHIFT_TAB]));
+  }
+  {
+    const cli = fakeAgy({ autoAt: Infinity });
+    const outcome = await go(cli, 'plan');
+    check('161 recien abierta, sin auto en el ciclo: una tecla', same(outcome, { kind: 'done', mode: 'plan' }) && cli.state.presses === 1, show([outcome, cli.state]));
+  }
+  for (const cols of [120, 74, 45]) {
+    const results = [];
+    for (const start of ORDER) {
+      for (const target of ORDER) {
+        const cli = fakeAgy({ start, cols });
+        const outcome = await go(cli, target);
+        const distance = (ORDER.indexOf(target) - ORDER.indexOf(start) + 4) % 4;
+        if (!(outcome.kind === 'done' && cli.state.mode === target && cli.state.presses === distance)) results.push(`${start}>${target}: ${show(outcome)} ${cli.state.presses}`);
+      }
+    }
+    check(`161 de cualquier modo a cualquiera, a ${cols} columnas, con las teclas justas`, results.length === 0, results.join(' | '));
+  }
+  {
+    const cli = fakeAgy({ autoAt: 4_000 });
+    const outcome = await go(cli, 'auto', { joinUntil: 8_000 });
+    check('161 automatico pedido recien abierta la CLI: espera a que entre al ciclo', same(outcome, { kind: 'done', mode: 'auto' }) && cli.state.mode === 'auto' && cli.clock() < 8_000, show([outcome, cli.clock(), cli.state.presses]));
+    check('161 el plazo para que entre un modo cubre lo medido (automatico entra a los 3,9 a 4,1 s de abrir)', MODE_JOIN_WINDOW_MS > 4_100, String(MODE_JOIN_WINDOW_MS));
+  }
+  {
+    const cli = fakeAgy({ autoAt: Infinity });
+    const outcome = await go(cli, 'auto');
+    check('161 una cuenta sin automatico: una vuelta, sin esperar, y se dice donde quedo',
+      same(outcome, { kind: 'failed', reason: 'not-offered', mode: 'acceptEdits' }) && cli.state.presses === 3 && cli.state.mode === 'acceptEdits' && cli.clock() < 2_000, show([outcome, cli.clock(), cli.state.presses]));
+    const young = fakeAgy({ autoAt: Infinity });
+    const late = await go(young, 'auto', { joinUntil: 8_000 });
+    check('161 y recien abierta se rinde pasado el plazo, en el modo en que estaba', late.kind === 'failed' && late.reason === 'not-offered' && young.state.mode === late.mode && young.clock() < 11_000, show([late, young.clock(), young.state.presses]));
+  }
+  {
+    const cli = fakeAgy({ initial: antigravityMenu('edit', 74, 30) });
+    const outcome = await go(cli, 'plan');
+    check('161 con un permiso de edicion abierto no se escribe nada: la tecla lo aprobaria',
+      same(outcome, { kind: 'failed', reason: 'menu', mode: null }) && cli.state.presses === 0, show(outcome));
+    const mid = fakeAgy({ menuAfter: 1 });
+    const stopped = await go(mid, 'plan');
+    check('161 si el menu se abre a mitad, no va ni una tecla mas', stopped.kind === 'failed' && stopped.reason === 'menu' && mid.state.presses === 1, show([stopped, mid.state.presses]));
+    // Esperando a que entre automatico, la CLI puede abrir un permiso: la tecla siguiente lo contestaria.
+    const asking = fakeAgy({ autoAt: Infinity, menuOnWait: MODE_CYCLE_TIMING.retryMs });
+    const held = await go(asking, 'auto', { joinUntil: 8_000 });
+    check('161 un menu que se abre mientras se espera a automatico no recibe ninguna tecla',
+      same(held, { kind: 'failed', reason: 'menu', mode: 'acceptEdits' }) && asking.state.presses === 3, show([held, asking.state.presses]));
+    const panel = fakeAgy({ initial: ANTIGRAVITY_PANELS.find((screen) => screen.name === '/resume').lines });
+    check('161 con un panel abierto tampoco: en /resume la tecla cambia de solapa', same(await go(panel, 'plan'), { kind: 'failed', reason: 'menu', mode: null }) && panel.state.presses === 0);
+    const trust = fakeAgy({ initial: TRUST_1528 });
+    check('161 con la confianza de una carpeta nueva abierta, tampoco', (await go(trust, 'plan')).reason === 'menu' && trust.state.presses === 0);
+  }
+  {
+    // El telefono despues de un mensaje: el modo no entra en la pantalla.
+    for (const start of ORDER) {
+      for (const target of ORDER) {
+        const cli = fakeAgy({ start, cols: 45, initial: bare });
+        const outcome = await go(cli, target);
+        check(`161 a 45 columnas sin el modo a la vista, de ${start} a ${target}`, outcome.kind === 'done' && outcome.mode === target && cli.state.mode === target, show([outcome, cli.state.mode, cli.state.presses]));
+        for (const initial of [bare, null]) {
+          const blind = fakeAgy({ start, cols: 45, initial, manualBare: true });
+          const reached = await go(blind, target);
+          check(`161 y si el manual no se ve nunca, de ${start}${initial === null ? '' : ' (sin verlo al empezar)'} a ${target}`, reached.kind === 'done' && reached.mode === target && blind.state.mode === target, show([reached, blind.state.mode, blind.state.presses]));
+        }
+      }
+      // Sin el modo pedido, donde estaba: tampoco al empezar sin verlo.
+      for (const manualBare of [false, true]) {
+        if (start === 'auto') continue;
+        const cli = fakeAgy({ start, cols: 45, initial: bare, autoAt: Infinity, manualBare });
+        const outcome = await go(cli, 'auto');
+        check(`161 a 45 columnas sin automatico, desde ${start}${manualBare ? ' con el manual a ciegas' : ''}: queda donde estaba`, same(outcome, { kind: 'failed', reason: 'not-offered', mode: start }) && cli.state.mode === start && cli.state.presses <= 6, show([outcome, cli.state.mode, cli.state.presses]));
+      }
+    }
+    const typed = fakeAgy({ cols: 45, initial: ['─'.repeat(45), '> a medio escribir', '─'.repeat(45), ''] });
+    check('161 con texto en la caja de la CLI y sin lugar para el modo no se aprieta a ciegas', same(await go(typed, 'plan'), { kind: 'failed', reason: 'unreadable', mode: null }) && typed.state.presses === 0);
+  }
+  {
+    const cli = fakeAgy({ start: 'plan' });
+    const outcome = await go(cli, 'plan');
+    check('161 si ya esta en el modo pedido no se escribe nada', same(outcome, { kind: 'done', mode: 'plan' }) && cli.state.presses === 0);
+    const other = fakeAgy({ extra: 'fast' });
+    const past = await go(other, 'plan');
+    check('161 pasa de largo un modo que la app no conoce', same(past, { kind: 'done', mode: 'plan' }) && other.state.mode === 'plan', show([past, other.state]));
+  }
+  {
+    const cli = fakeAgy({ boxAt: Infinity });
+    const outcome = await go(cli, 'plan');
+    check('161 si la caja no aparece no se escribe nada', same(outcome, { kind: 'failed', reason: 'unreadable', mode: null }) && cli.state.presses === 0 && cli.clock() < 10_000, show([outcome, cli.clock()]));
+    const starting = fakeAgy({ boxAt: 2_500 });
+    check('161 y si la CLI esta arrancando se la espera', (await go(starting, 'plan')).kind === 'done' && starting.state.mode === 'plan');
+    const slow = fakeAgy({ redrawMs: 700 });
+    check('161 una pantalla lenta no recibe dos teclas por una', (await go(slow, 'plan')).kind === 'done' && slow.state.presses === 2, show(slow.state));
+    const lost = fakeAgy({ lose: [1] });
+    const gaveUp = await go(lost, 'plan');
+    check('161 una tecla que no cambia nada termina el intento, en el modo que se ve', same(gaveUp, { kind: 'failed', reason: 'unreadable', mode: 'acceptEdits' }) && lost.state.presses === 1 && lost.clock() < 5_000, show([gaveUp, lost.state.presses, lost.clock()]));
+    const gone = fakeAgy({ goneAt: 0 });
+    check('161 una terminal que ya no esta', (await go(gone, 'plan')).reason === 'gone');
+  }
+}
+
+// El socket y el hub: con lector de modo se mira, y con Claude Code se cuenta como siempre.
+{
+  const { createAntigravityAdapter: create } = await import('../src/agents/antigravity/index.ts');
+  const { readAntigravityMode } = await import('../src/agents/antigravity/mode-screen.ts');
+  const { createClaudeCodeAdapter } = await import('../src/agents/claude-code/index.ts');
+  const agy = create({ platform: 'win32', locate: async () => null });
+  const claude = createClaudeCodeAdapter();
+  check('161 el adaptador lee el modo de la pantalla; el de Claude Code no lo declara', agy.readMode === readAntigravityMode && claude.readMode === undefined);
+  agy.dispose();
+  claude.dispose?.();
+  const source = (await readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  const modeCase = source.match(/case 'agent\.mode': \{[\s\S]*?\n {8}\}\n/)?.[0] ?? '';
+  check('161 socket: la espera de una respuesta se mira antes que nada, y despues el lector o la cuenta',
+    modeCase.indexOf('planModeChange(') > 0 && modeCase.indexOf('cycleToMode(') > modeCase.indexOf('planModeChange(') && modeCase.includes('lane.writePieces(keys, ANSWER_KEY_INTERVAL_MS'));
+  check('161 socket: por la fila, sin cortarse, y la pantalla se suelta', /interruptible: false/.test(modeCase) && /finally \{[\s\S]*?screen\??\.dispose\(\)/.test(modeCase));
+  check('161 socket: el combo queda en el modo real tambien si no se llego', /settlePermissionMode\(/.test(modeCase), modeCase.slice(0, 200));
+  check('161 socket: un modo puede entrar al ciclo hasta MODE_JOIN_WINDOW_MS despues de abrir la CLI', /joinUntil: \(registry\.launchedAtOf\(terminalId\) \?\? 0\) \+ MODE_JOIN_WINDOW_MS,/.test(modeCase));
+  const appSource = (await readFile(new URL('../../web/src/App.tsx', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  check('161 vista: elegir otro modo borra el aviso del intento anterior (quedaba "la CLI tiene un menu abierto" con el modo ya cambiado)',
+    /onChange=\{\(mode\) => \{(?:\s*\/\/[^\n]*)*\s*dismissError\(\);\s*conversation\.setPermissionMode\(mode\);/.test(appSource));
+}
+
+// Mientras se cambia el modo, la status line publica los de paso: el combo no los muestra.
+{
+  const { EventEmitter } = await import('node:events');
+  const { ConversationHub } = await import('../src/conversation-hub.ts');
+  let published = null;
+  const follower = {
+    label: 'transcript', start: async () => undefined,
+    poll: async () => ({ reset: false, added: [], turns: [], plans: [], parts: [] }),
+    getState: () => 'live', getUsage: () => ({ ...shared.EMPTY_CONTEXT_USAGE }), getPermissionMode: () => published,
+    getTail: () => ({ events: [], hasMore: false }), getPageBefore: () => ({ events: [], hasMore: false }),
+    getPlanFiles: () => [], readImage: async () => null, noticeChange: () => true, hasOpenToolCall: () => false,
+  };
+  const fakeAdapter = { id: 'antigravity', capabilities: ANTIGRAVITY_STATUS_LINE_CAPABILITIES, status: null, history: { follow: () => follower, plans: null, followPollMs: null } };
+  const registry = new EventEmitter();
+  registry.get = (id) => (id === 't-161' ? { terminalId: 't-161', kind: 'agent', agent: 'antigravity', cwd: root, sessionId: U(161), alive: true } : null);
+  registry.launchedAtOf = () => 1;
+  const hub = new ConversationHub(registry, { get: (id) => (id === 'antigravity' ? { adapter: fakeAdapter, location: null } : null) });
+  const modes = [];
+  hub.on('mode', (_terminalId, mode) => modes.push(mode));
+  await hub.subscribe('t-161');
+  // Una lectura como las del sondeo, con lo que publica la status line en ese momento.
+  const poll = async (mode) => { published = mode; await hub.checkOpenToolCall('t-161', 0); };
+  const release = hub.holdPermissionMode('t-161', 'plan');
+  await poll('acceptEdits');
+  await poll('auto');
+  check('161 hub: mientras se cambia, el combo muestra el pedido y no los de paso', same(modes, ['plan']) && hub.getPermissionMode('t-161') === 'plan', show(modes));
+  hub.settlePermissionMode('t-161', 'plan', release);
+  await poll('auto');
+  check('161 hub: un registro atrasado de la status line tampoco lo mueve', same(modes, ['plan']), show(modes));
+  await poll('plan');
+  await poll('default');
+  check('161 hub: en cuanto la status line dice el mismo, lo que diga despues vuelve a mandar', same(modes, ['plan', 'default']) && hub.getPermissionMode('t-161') === 'default', show(modes));
+  const second = hub.holdPermissionMode('t-161', 'auto');
+  hub.settlePermissionMode('t-161', 'default', second);
+  check('161 hub: si no se llego, el combo vuelve al modo real', modes.at(-1) === 'default' && hub.getPermissionMode('t-161') === 'default', show(modes));
+  hub.disposeAll();
+}
+
+// Los menus reales: lo que dice la tarjeta, a cualquier ancho, y con que teclas se contesta.
+{
+  const { readAntigravityQuestion, antigravityAnswerKeys, createAntigravityScreenQuestions } = await import('../src/agents/antigravity/question-screen.ts');
+  const sizes = (name) => ANTIGRAVITY_MENUS.filter((screen) => screen.name === name);
+  const readAt = (name, cols, rows) => readAntigravityQuestion(antigravityMenu(name, cols, rows));
+  /** La misma tarjeta en todos los tamanos medidos, salvo los que se listan en `hidden`, que no tienen ninguna. */
+  const everywhere = (name, item, hidden = []) => {
+    for (const screen of sizes(name)) {
+      const read = readAntigravityQuestion(screen.lines);
+      const size = `${screen.cols}x${screen.rows}`;
+      check(`161 menu ${name} ${size}: ${hidden.includes(size) ? 'sin el titulo a la vista no hay tarjeta' : 'la tarjeta'}`,
+        hidden.includes(size) ? read === null : read !== null && same(read.item, item) && read.untouched === true, show(read));
+    }
+  };
+  const approval = (question, labels) => ({ header: 'Approval', question, options: labels.map((label) => ({ label, description: '' })), multiSelect: false, allowWriteIn: false });
+  const commandOptions = (start) => ['Yes, run command',
+    `Yes, and always allow in this conversation for commands that start with '${start}'`,
+    `Yes, and always allow for commands that start with '${start}' (Persist to settings.json)`, 'No, cancel'];
+
+  everywhere('command', approval('Run this command?\n\ngit log --oneline', commandOptions('git log --oneline')));
+  const long = 'git log --oneline --decorate --all --date=iso --format="%h %ad %an %s" --max-count=5 --author=Prueba --grep=inicio -- README.md notas.txt';
+  everywhere('command-wrapped', approval(`Run this command?\n\n${long}`, commandOptions('git log --oneline --decorate --all --date=iso --format="%h %ad %an %s" --max-cou...')), ['74x16']);
+  everywhere('command-lines', approval('Run this command?\n\necho uno\necho dos\necho tres', commandOptions('echo uno echo dos echo tres')), ['74x16']);
+  const numbers = (to) => Array.from({ length: to }, (_, index) => index + 1).join(' ');
+  everywhere('command-very-long', approval(`Run this command?\n\necho ${numbers(160)}`, commandOptions(`echo ${numbers(28)} ...`)), ['45x24']);
+  everywhere('file-access', approval(
+    'Allow access to this file?\n\nRead: D:\\cursos\\programacion\\primer-grado\\unidad-tres\\practica-de-archivos\\borradores\\version-final\\entregas\\semana-d\\afuera\\otro.txt\nReason: outside workspace',
+    ['Yes, allow access', 'Yes, and always allow non-workspace access', 'No, deny access']));
+
+  // Lo que la CLI recorta al ancho o al alto no es igual en todos los tamanos: se compara uno por uno.
+  const folder = 'D:\\cursos\\programacion\\primer-grado\\unidad-tres\\practica-de-archivos\\borra';
+  const create = ['Yes, allow creation', 'No, deny creation'];
+  check('161 menu create: la ruta cortada se dice cortada, y lo que va a escribir', same(readAt('create', 74, 30)?.item, approval(`Allow creation of this file?\n\n${folder}…\n1 + hola`, create)), show(readAt('create', 74, 30)));
+  const rowsTo = (count) => Array.from({ length: count }, (_, index) => `${index + 1} + linea ${index + 1}`).join('\n');
+  check('161 menu create-long 74x30: lo que se ve y cuanto falta', same(readAt('create-long', 74, 30)?.item, approval(`Allow creation of this file?\n\n${folder}…\n${rowsTo(18)}\n… 22 more lines`, create)), show(readAt('create-long', 74, 30)));
+  check('161 menu create-long 45x24', readAt('create-long', 45, 24)?.item.question === `Allow creation of this file?\n\nD:\\cursos\\programacion\\primer-grado\\unidad-tr…\n${rowsTo(12)}\n… 28 more lines`, show(readAt('create-long', 45, 24)));
+  const edit = ['Yes, accept this change', 'No, reject this change'];
+  for (const screen of sizes('edit')) {
+    const read = readAntigravityQuestion(screen.lines);
+    check(`161 menu edit ${screen.cols}x${screen.rows}: sin la ayuda de shift+tab, con lo que cambia`,
+      read?.untouched === true && same(read.item.options.map((option) => option.label), edit) && read.item.question.startsWith('Accept this file edit?\n\nD:\\cursos') &&
+      read.item.question.endsWith('1 - dos\n1 + DOS') && !/shift\+tab/.test(read.item.question), show(read));
+  }
+
+  const ask = (header, question, labels, multiSelect) => ({ header, question, options: labels.map((label) => ({ label, description: '' })), multiSelect, allowWriteIn: true });
+  everywhere('question', ask('Question', 'Que animal prefieres?', ['Gato', 'Perro'], false));
+  everywhere('question-multi', ask('Question', 'Que dias puedes?', ['Lunes', 'Martes', 'Jueves'], true));
+  everywhere('question-first', ask('Question 1/2', 'Que color prefieres?', ['Rojo', 'Azul'], false));
+  everywhere('question-last-multi', ask('Question 2/2', 'Que frutas te gustan?', ['Pera', 'Uva', 'Kiwi'], true));
+  everywhere('question-first-multi', ask('Question 1/2', 'Que dias puedes?', ['Lunes', 'Martes', 'Jueves'], true));
+  everywhere('question-last-single', ask('Question 2/2', 'Que turno?', ['Temprano', 'Tarde'], false));
+
+  // Lo que ya se toco en la solapa CLI no se contesta desde el hilo.
+  const clean = readAt('question', 74, 30);
+  const writing = readAt('question-write-in', 74, 30);
+  check('161 con la respuesta escrita abierta es la misma pregunta, tocada', writing !== null && writing.untouched === false && writing.key === clean.key, show(writing));
+  const multi = antigravityMenu('question-multi', 74, 30);
+  const ticked = readAntigravityQuestion(multi.map((line) => line.replace('1. [ ] Lunes', '1. [x] Lunes')));
+  check('161 con una casilla marcada, la misma pregunta, tocada', ticked !== null && ticked.untouched === false && ticked.key === readAntigravityQuestion(multi).key, show(ticked));
+  const moved = readAntigravityQuestion(antigravityMenu('command', 74, 30).map((line) => line.replace('> 1. Yes', '  1. Yes').replace('  4. No', '> 4. No')));
+  check('161 mover el cursor no toca nada: el numero elige igual', moved?.untouched === true && moved.key === readAt('command', 74, 30).key, show(moved));
+
+  check('161 un panel abierto con un comando no es una pregunta', [...ANTIGRAVITY_PANELS, ...ANTIGRAVITY_COMPLETIONS].every((screen) => readAntigravityQuestion(screen.lines) === null));
+  check('161 sin menu no hay pregunta: las cajas, la confianza y una pantalla vacia',
+    ANTIGRAVITY_BOXES.every((screen) => readAntigravityQuestion(screen.lines) === null) && readAntigravityQuestion(TRUST_1528) === null && readAntigravityQuestion([]) === null);
+  const list = ['  Estos son los pasos:', '', '1. Yes, primero', '2. No, despues', '', '─'.repeat(74), '>', '─'.repeat(74), `? for shortcuts${' '.repeat(39)}Gemini Helium · high`];
+  check('161 una lista numerada en la respuesta del agente no es un menu', readAntigravityQuestion(list) === null);
+  const command = antigravityMenu('command', 74, 30);
+  check('161 el menu a medio dibujar no es una pregunta', readAntigravityQuestion(command.slice(0, 15)) === null && readAntigravityQuestion(command.filter((line) => !line.startsWith('  ↑/↓'))) === null);
+  const ten = [...command.slice(0, 11), ...Array.from({ length: 10 }, (_, index) => `${index === 0 ? '>' : ' '} ${index + 1}. Opcion ${index + 1}`), ...command.slice(17)];
+  check('161 con mas de nueve opciones no hay numero que las elija', readAntigravityQuestion(ten) === null);
+  // Una familia que no se midio, con la misma forma: se puede contestar igual.
+  const url = command.map((line) => line.replace(/^Command$/, 'Read URL').replace('Requesting permission for:', 'URL: https://example.com').replace('   git log --oneline', 'Reason: docs').replace('Run this command?', 'Allow access to this URL?'));
+  check('161 un permiso de otra clase, con la misma forma', readAntigravityQuestion(url)?.item.question === 'Allow access to this URL?\n\nURL: https://example.com\nReason: docs', show(readAntigravityQuestion(url)));
+
+  const single = [{ multiSelect: false, optionCount: 2 }];
+  const several = [{ multiSelect: true, optionCount: 3 }];
+  const keys = (shape, selections, item) => antigravityAnswerKeys(shape, selections, item === undefined ? undefined : [item]);
+  check('161 teclas: el numero contesta un permiso y una pregunta simple', same(keys([{ multiSelect: false, optionCount: 4 }], [[3]], readAt('command', 74, 30).item), ['4']) && same(keys(single, [[1]], clean.item), ['2']));
+  check('161 teclas: en una de varias, los numeros marcan y el Enter manda', same(keys(several, [[0, 2]], readAntigravityQuestion(multi).item), ['1', '3', '\r']));
+  check('161 teclas: la respuesta escrita abre Write-in por su numero, pega y manda',
+    same(keys(single, [{ kind: 'free', text: 'Un loro' }], clean.item), ['3', '\x1b[200~Un loro\x1b[201~', '\r']) &&
+    same(keys(several, [{ kind: 'free', text: 'Domingo' }], readAntigravityQuestion(multi).item), ['4', '\x1b[200~Domingo\x1b[201~', '\r']));
+  check('161 teclas: lo que no describe una respuesta no escribe nada',
+    keys(single, [[]], clean.item) === null && keys(single, [[0, 1]], clean.item) === null && keys(single, [[2]], clean.item) === null && keys(several, [[]], undefined) === null && keys(several, [[1, 1]], undefined) === null &&
+    keys(single, [{ kind: 'free', text: '  ' }], clean.item) === null && keys(single, [{ kind: 'free', text: 'dos\nlineas' }], clean.item) === null &&
+    keys([{ multiSelect: false, optionCount: 4 }], [{ kind: 'free', text: 'no' }], readAt('command', 74, 30).item) === null &&
+    keys([...single, ...single], [[0], [0]], undefined) === null && keys([{ multiSelect: false, optionCount: 9 }], [{ kind: 'free', text: 'x' }], undefined) === null);
+
+  const { activityOf: activity } = await import('../src/agents/antigravity/status.ts');
+  const reader = createAntigravityScreenQuestions();
+  const record = (agentState, toolConfirmationPending) => ({ agentState, toolConfirmationPending });
+  check('161 estado: una pregunta abierta tambien es esperar (tool_use sin permiso pendiente)', same(activity(record('tool_use', false)), { activity: 'waiting', waitingFor: 'input needed' }));
+  check('161 estado: un permiso sigue siendo un permiso, y trabajando es trabajando',
+    same(activity(record('tool_use', true)), { activity: 'waiting', waitingFor: 'permission prompt' }) && same(activity(record('working', false)), { activity: 'busy', waitingFor: null }) && same(activity(record('idle', false)), { activity: 'idle', waitingFor: null }));
+  check('161 estado: con un plan para revisar termino y la caja esta libre', same(activity(record('reviewing', false)), { activity: 'idle', waitingFor: null }));
+  check('161 estado: con un error el turno termino; un estado que no se conoce es trabajar', same(activity(record('error', false)), { activity: 'idle', waitingFor: null }) && same(activity(record('thinking', false)), { activity: 'busy', waitingFor: null }));
+  check('161 el lector se prende con las dos esperas', [reader.waitingFor, ...(reader.waitingForKinds ?? [])].includes('input needed') && reader.waitingForKinds?.includes('permission prompt') === true && reader.keyIntervalMs === 400);
+}
+
+// El ciclo, los modelos, el esfuerzo, el medidor y el error de un comando.
+{
+  const agy = await import('../src/agents/antigravity/index.ts');
+  const { fromCycleMode } = await import('../src/agents/antigravity/mode-names.ts');
+  const { splitModelLabel: split } = await import('../src/agents/antigravity/model-label.ts');
+  const { usageFromRecord, parseStatusRecord: parse } = await import('../src/agents/antigravity/status.ts');
+  const { TranscriptMapper: Mapper, isFailedResult: failedResult } = await import('../src/agents/antigravity/transcript-mapper.ts');
+  const modesOf = (version, statusLine = false) => agy.antigravityCapabilitiesForVersion(version, statusLine).permissionCycle.modes.join(',');
+  check('161 automatico esta en el ciclo desde la 1.4.4', modesOf('1.4.3') === 'default,acceptEdits,plan' && modesOf('1.4.4') === 'default,acceptEdits,auto,plan' && modesOf('1.6.1') === 'default,acceptEdits,auto,plan' &&
+    modesOf('2.0.0', true) === 'default,acceptEdits,auto,plan' && modesOf(null) === 'default,acceptEdits,plan' && modesOf('unknown') === 'default,acceptEdits,plan');
+  check('161 las capacidades de una version son siempre el mismo objeto', agy.antigravityCapabilitiesForVersion('1.6.1', true) === agy.antigravityCapabilitiesForVersion('1.6.1', true) &&
+    agy.antigravityCapabilitiesForVersion('1.6.1', true) !== agy.antigravityCapabilitiesForVersion('1.6.1', false));
+  check('161 y sobreviven al viaje por la red, con la voz y el automatico', same(shared.parseAgentCapabilities(JSON.parse(JSON.stringify(agy.antigravityCapabilitiesForVersion('1.6.1', true)))), agy.antigravityCapabilitiesForVersion('1.6.1', true)) &&
+    agy.antigravityCapabilitiesForVersion('1.6.1', true).nativeVoice !== undefined && agy.antigravityCapabilitiesForVersion('1.4.4', true).nativeVoice === undefined);
+  check('161 cycle_mode auto es automatico', fromCycleMode('auto', 'idle') === 'auto');
+
+  check('161 el esfuerzo xhigh: en la etiqueta y en la lista', same(split('Gemini Helium (XHigh)'), { model: 'Gemini Helium', effort: 'xhigh' }) && ANTIGRAVITY_EFFORT_OPTIONS.map((option) => option.value).join(',') === 'low,medium,high,xhigh');
+  const raw = (model, contextWindow) => parse({ v: 2, at: 1, conversationId: U(162), agentState: 'idle', cycleMode: 'auto', model, contextWindow }, U(162));
+  const helium = { id: 'Gemini Helium (XHigh)', displayName: 'Gemini Helium (XHigh)', effort: 'xhigh' };
+  const usageOf = (contextWindow) => usageFromRecord(raw(helium, { totalOutputTokens: 1, currentUsage: null, ...contextWindow }), shared.EMPTY_CONTEXT_USAGE);
+  const measured = usageOf({ totalInputTokens: 17_709, size: 1_048_576, usedPercentage: 3.4587890624999997 });
+  check('161 medidor: la ventana es la que la CLI usa para su porcentaje (512.000), no la del modelo', measured.contextWindow === 512_000 && measured.lastRequestTokens === 17_709 && measured.lastEffort === 'xhigh', show(measured));
+  check('161 medidor: si el porcentaje es sobre la ventana entera, la ventana', usageOf({ totalInputTokens: 18_897, size: 1_048_576, usedPercentage: (18_897 * 100) / 1_048_576 }).contextWindow === 1_048_576);
+  check('161 medidor: un porcentaje redondo tambien sirve, si no cierra con la ventana publicada', usageOf({ totalInputTokens: 25_600, size: 1_048_576, usedPercentage: 5 }).contextWindow === 512_000 &&
+    usageOf({ totalInputTokens: 17_700, size: 1_048_576, usedPercentage: 2 }).contextWindow === 1_048_576);
+  check('161 medidor: sin porcentaje, con uno redondeado o uno imposible, la ventana', [null, 0, 3.4, 900].every((usedPercentage) => usageOf({ totalInputTokens: 17_709, size: 1_048_576, usedPercentage }).contextWindow === 1_048_576));
+
+  check('161 un comando que fallo, con el texto de la 1.6.1', failedResult('DONE', 'Command exited with code 1.\n\nCommand output:\nNo existe') === true && failedResult('DONE', 'Command exited with code 0.\n\nCommand output:\n') === false &&
+    failedResult('DONE', 'Salida: Command exited with code 1.') === false);
+  const mapper = new Mapper();
+  const step = (step_index, type, rest) => mapper.consume({ step_index, source: 'MODEL', type, status: 'DONE', created_at: '2026-12-20T18:00:00Z', ...rest }, step_index, { find: () => undefined });
+  const resultOf = (index, rest) => { step(index, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'run_command', args: { CommandLine: 'x' } }] }); return step(index + 1, 'GENERIC', rest)?.parts[0]; };
+  check('161 el codigo de salida del registro manda sobre el texto', resultOf(1, { exit_code: 3, content: 'Texto de otra version' })?.isError === true && resultOf(3, { exit_code: 0, content: 'Command exited with code 0.' })?.isError === false &&
+    resultOf(5, { content: 'Command exited with code 2.' })?.isError === true);
+
+  // "Pedirle al agente que lo configure": la CLI protege su carpeta, y su agente contesta que no puede (§12.21).
+  const setupOf = async (version) => {
+    const adapter = agy.createAntigravityAdapter({ platform: 'win32', locate: async () => ({ resolvedPath: 'agy', file: 'agy', prefixArgs: [], version }) });
+    await adapter.locate();
+    const info = adapter.statusLine();
+    adapter.dispose();
+    return info;
+  };
+  const blocked = await setupOf('1.6.1');
+  check('161 configurar: desde la 1.5.24 su propio agente no puede editar el archivo', blocked.ownAgentBlocked === true && (await setupOf('1.5.24')).ownAgentBlocked === true && (await setupOf('2.0.0')).ownAgentBlocked === true);
+  check('161 configurar: antes si podia, y sin version no se supone', !('ownAgentBlocked' in (await setupOf('1.5.23'))) && !('ownAgentBlocked' in (await setupOf(null))));
+  check('161 configurar: el aviso llega al cliente, y solo con `true`', same(shared.parseStatusLineSetupInfo(JSON.parse(JSON.stringify(blocked))), blocked) && !('ownAgentBlocked' in shared.parseStatusLineSetupInfo({ ...blocked, ownAgentBlocked: 'si' })));
+  const { statusLineAskOffer } = await import('../../web/src/agent-ui.ts');
+  const open = { state: 'missing', fragment: '{}' };
+  check('161 configurar: con la carpeta protegida se explica en vez de ofrecer el boton', statusLineAskOffer?.({ ...open, ownAgentBlocked: true }, true) === 'blocked' && statusLineAskOffer({ ...open, ownAgentBlocked: true }, false) === 'blocked');
+  check('161 configurar: las demas CLIs, como siempre', statusLineAskOffer?.(open, true) === 'ask' && statusLineAskOffer(open, false) === null);
+  check('161 configurar: ya configurada, o sin linea posible, nada', [true, false].every((can) => statusLineAskOffer?.({ ...open, state: 'active', ownAgentBlocked: true }, can) === null && statusLineAskOffer({ ...open, fragment: null, ownAgentBlocked: true }, can) === null && statusLineAskOffer({ ...open, state: 'active' }, can) === null));
+  const dialogSource = await readFile(new URL('../../web/src/StatusLineDialog.tsx', import.meta.url), 'utf8');
+  check('161 configurar: el dialogo decide con esa regla, para el boton y para la explicacion', /const ask = statusLineAskOffer\(info, onAskAgent !== undefined\)/.test(dialogSource) && /ask === 'ask'/.test(dialogSource) && /ask === 'blocked'[\s\S]{0,160}statusLine\.agentBlocked/.test(dialogSource));
+
+  // La ayuda de la caja, cortada en una pantalla angosta, no es un dictado.
+  const { boxText } = await import('../src/voice-dictation.ts');
+  check('161 dictado: la ayuda de cada modo, tambien cortada a 45 columnas, no se toma por texto',
+    ANTIGRAVITY_BOXES.filter((screen) => screen.name === 'just cycled').every((screen) => boxText(agy.ANTIGRAVITY_VOICE_DICTATION, screen.lines) === ''));
 }
 
 await rm(root, { recursive: true, force: true });

@@ -130,7 +130,6 @@ import { useRewind } from './useRewind.js';
 import { useTabAttention } from './tab-attention.js';
 import type { ConnectionStatus } from './connection.js';
 import {
-  blindToApprovals,
   launchEffortFor,
   launchModelFor,
   normalizeCwdKey,
@@ -965,19 +964,22 @@ export function App(): JSX.Element {
     Y el servidor de la CLI que se cerro con la pestana enganchada (hito 29,
     M2): el TUI sigue vivo pero no llega a nada, y un mensaje se perderia.
   */
+  // Relanzando, el motivo que tenia al pedirlo: el de ahora se borra en cuanto sale la CLI vieja.
+  const activeOfflineReason =
+    activeTerminalId === null ? null : (offlineReasons.get(activeTerminalId) ?? relaunching.get(activeTerminalId) ?? null);
   const activeServerClosed = serverClosedBarState({
-    offlineReason: activeTerminalId === null ? null : (offlineReasons.get(activeTerminalId) ?? null),
+    offlineReason: activeOfflineReason,
     alive: activeTerminal?.alive ?? false,
     relaunching: activeTerminalId !== null && relaunching.has(activeTerminalId),
   });
   const serverClosedNotice =
-    activeServerClosed === null ? null : serverClosedBarText(activeAgentInfo?.label ?? null);
+    activeServerClosed === null
+      ? null
+      : serverClosedBarText(activeAgentInfo?.label ?? null, activeOfflineReason);
   const blockedReason =
     serverClosedNotice ??
     toolCallNotice ??
     pendingApprovalNotice(activeCapabilities, conversation.waitingFor, activeTerminal?.alive ?? false);
-  // La app ve el estado de esta pestana, no solo de su CLI (R27-1).
-  const statusKnown = !blindToApprovals(activeCapabilities, activeActivity);
 
   /*
     Continuar la conversacion de la pestana activa con otra CLI (hito 29). Con
@@ -1924,8 +1926,11 @@ export function App(): JSX.Element {
                     cycle={activeControls.modeCycle}
                     disabled={!activeTerminal.alive}
                     waitingFor={conversation.waitingFor}
-                    statusKnown={statusKnown}
-                    onChange={conversation.setPermissionMode}
+                    onChange={(mode) => {
+                      // El aviso del intento anterior ("la CLI tiene un menú abierto") ya no vale.
+                      dismissError();
+                      conversation.setPermissionMode(mode);
+                    }}
                   />
                 )}
               </>

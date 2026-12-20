@@ -387,10 +387,10 @@ elle, ses onglets fonctionnent normalement, mais le point de l'onglet indique un
    jauge.
 2. Copiez la ligne affichée et ajoutez-la à ce que contient déjà
    `~/.gemini/antigravity-cli/settings.json`. L'application ne touche pas à ce
-   fichier : c'est vous qui le modifiez, ou un agent d'IA le fait pour vous.
-   **Demander à l'agent de la configurer** ouvre un nouvel onglet Antigravity et
-   lui envoie la demande ; **Copier une demande pour votre agent** la copie pour
-   tout autre agent.
+   fichier : c'est vous qui le modifiez, ou un agent d'IA le fait pour vous :
+   **Copier une demande pour votre agent** copie la demande. Depuis la version
+   1.5.24, l'agent d'Antigravity ne peut pas modifier ce dossier : confiez-la à
+   un autre agent.
 3. En quelques secondes, ou avec **Vérifier**, la boîte de dialogue indique
    **Configurée**.
 

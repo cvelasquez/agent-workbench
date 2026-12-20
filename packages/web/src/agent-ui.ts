@@ -632,25 +632,17 @@ export function modeChangeBlocked(cycle: PermissionCycleCapability, waitingFor: 
 }
 
 /**
- * Titulo completo del combo de modo, con lo que agrega una CLI cuya tecla
- * aprueba lo pendiente (hito 27). Con Claude Code es `modeTitle` tal cual.
- *
- * `statusKnown`: la app ve el estado de **esta pestana**
- * (`!blindToApprovals(capabilities, actividad)`). No alcanza con que la CLI lo
- * publique: con la status line configurada y sin publicar nada la pestana
- * sigue `unknown` (R27-1). Sin eso la app no ve una confirmacion abierta, no
- * puede frenar el cambio, y lo unico honesto es avisarlo.
+ * Titulo completo del combo de modo: el motivo si esta apagado (hito 27), o que
+ * hace el modo. Sin el estado de la pestana no avisa nada: el servidor mira la
+ * pantalla de la CLI antes de cada tecla, y con un menu abierto no escribe
+ * (§5.4.2).
  */
 export function modeControlTitle(
   mode: PermissionMode,
   cycle: PermissionCycleCapability,
-  statusKnown: boolean,
   waitingFor: string | null,
 ): string {
-  if (modeChangeBlocked(cycle, waitingFor)) return t('agent.mode.blocked');
-  const base = modeTitle(mode, cycle);
-  if (!cycle.approvesPendingOnCycle || statusKnown) return base;
-  return t('agent.mode.titleBlind', { title: base });
+  return modeChangeBlocked(cycle, waitingFor) ? t('agent.mode.blocked') : modeTitle(mode, cycle);
 }
 
 const STATUS_LINE_STATE_KEYS: Readonly<Record<StatusLineState, MessageKey>> = {
@@ -686,6 +678,24 @@ export function statusLineAgentPrompt(
 ): string | null {
   if (info.fragment === null) return null;
   return t('statusLine.agentPrompt', { agent: agentLabel, path: info.settingsPath, fragment: info.fragment });
+}
+
+/**
+ * Que ofrece el dialogo para no tener que pegar la linea a mano:
+ *
+ *  - `ask`: "Pedirle al agente", en una pestana nueva de esa CLI.
+ *  - `blocked`: nada que apretar; se explica que su agente no puede tocar el
+ *    archivo, y queda copiar el pedido para otro (§12.21).
+ *  - null: ya esta configurada, no hay linea posible o no hay donde abrir la
+ *    pestana.
+ */
+export function statusLineAskOffer(
+  info: Pick<StatusLineSetupInfo, 'state' | 'fragment' | 'ownAgentBlocked'>,
+  canOpenTab: boolean,
+): 'ask' | 'blocked' | null {
+  if (info.state === 'active' || info.fragment === null) return null;
+  if (info.ownAgentBlocked === true) return 'blocked';
+  return canOpenTab ? 'ask' : null;
 }
 
 /**
@@ -1448,14 +1458,15 @@ export function waitingBarText(waitingFor: string, questionsAnswerable = false):
 }
 
 /**
- * La barra de "el servidor de la CLI se cerro" (hito 29, M2).
+ * La barra de "el servidor de la CLI se cerro" (hito 29, M2), y la de la CLI
+ * que no pudo validar la cuenta al abrir (§12.21): las dos se curan relanzando.
  *
  * Medido con OpenCode: si su `serve` muere, el TUI enganchado no termina y la
  * pestana queda viva, `offline` y muda. La barra lo dice y ofrece relanzar,
  * que es el mismo `terminal.wake`: con la CLI viva y ese motivo, el servidor
  * termina el TUI, relanza el `serve` y vuelve a enganchar la sesion.
  *
- *  - `offer`: el motivo esta y la CLI sigue viva. Con la CLI terminada la
+ *  - `offer`: hay un motivo y la CLI sigue viva. Con la CLI terminada la
  *    barra de siempre ya ofrece abrirla.
  *  - `relaunching`: se pidio relanzar y todavia no termino. Gana a todo: en el
  *    medio el TUI viejo sale, y sin esto la barra de "La CLI se cerro (codigo
@@ -1469,11 +1480,14 @@ export function serverClosedBarState(input: {
   relaunching: boolean;
 }): ServerClosedBarState | null {
   if (input.relaunching) return 'relaunching';
-  return input.offlineReason === 'server-closed' && input.alive ? 'offer' : null;
+  return input.offlineReason !== null && input.alive ? 'offer' : null;
 }
 
-/** Lo que dice la barra, y el cuadro que se apaga por ella. */
-export function serverClosedBarText(label: string | null): string {
+/** Lo que dice la barra, segun el motivo, y el cuadro que se apaga por ella. */
+export function serverClosedBarText(label: string | null, reason: TerminalOfflineReason | null = null): string {
+  if (reason === 'account-check-failed') {
+    return label === null ? t('agent.accountCheckFailed.noLabel') : t('agent.accountCheckFailed.withLabel', { label });
+  }
   return label === null ? t('agent.serverClosed.noLabel') : t('agent.serverClosed.withLabel', { label });
 }
 

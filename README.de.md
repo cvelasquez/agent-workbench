@@ -390,9 +390,9 @@ leer. So schalten Sie sie ein:
 2. Kopieren Sie die angezeigte Zeile und fügen Sie sie zu dem hinzu, was
    `~/.gemini/antigravity-cli/settings.json` bereits enthält. Die App ändert
    diese Datei nicht: Sie bearbeiten sie selbst, oder ein KI-Agent erledigt das
-   für Sie. **Den Agenten mit der Einrichtung beauftragen** öffnet einen neuen
-   Antigravity-Tab und schickt ihm die Anfrage; **Anfrage für Ihren Agenten
-   kopieren** kopiert sie für jeden anderen Agenten.
+   für Sie: **Anfrage für Ihren Agenten kopieren** kopiert die Anfrage. Seit
+   Version 1.5.24 kann der Agent von Antigravity diesen Ordner nicht
+   bearbeiten: Geben Sie sie einem anderen Agenten.
 3. Nach ein paar Sekunden oder mit **Prüfen** zeigt der Dialog **Konfiguriert**
    an.
 

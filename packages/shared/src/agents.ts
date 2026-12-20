@@ -197,6 +197,12 @@ export interface StatusLineSetupInfo {
    * `cmd` interpreta no tiene fragmento posible. El dialogo dice por que.
    */
   fragment: string | null;
+  /**
+   * true si la CLI no deja que su propio agente edite `settingsPath`: pedirselo
+   * gasta un mensaje y termina en "no puedo" (Antigravity, §12.21). Ausente, se
+   * le puede pedir.
+   */
+  ownAgentBlocked?: true;
 }
 
 /**
@@ -582,7 +588,13 @@ export function parseStatusLineSetupInfo(value: unknown): StatusLineSetupInfo | 
   ) {
     return null;
   }
-  return { state, settingsPath, scriptPath, fragment };
+  return {
+    state,
+    settingsPath,
+    scriptPath,
+    fragment,
+    ...(record['ownAgentBlocked'] === true ? { ownAgentBlocked: true as const } : {}),
+  };
 }
 
 function parseModelOption(value: unknown): ModelOption | null {

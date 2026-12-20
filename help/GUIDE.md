@@ -206,7 +206,8 @@ The messages as cards, live, with tool calls folded.
   of it first to quote only that part. In a message you sent, a click on the
   quote takes you to the original.
 - A file of the project that the agent names opens in the Files tab with one
-  click, and a folder opens in the system's file explorer.
+  click, and a folder opens in the system's file explorer. A file outside the
+  project shows only its name: hover it to see where it is.
 - A row at the bottom says when your message reached the CLI and whether the
   agent is still working.
 - Depending on the CLI, the agent's questions show as cards you answer right
@@ -384,7 +385,9 @@ The pickers in the conversation bar depend on the CLI:
 - **Claude Code**: the mode (such as Manual, Accept edits or Plan), the model
   and the effort.
 - **Codex**: the model and the permissions, depending on your Codex version.
-- **Antigravity CLI**: the mode, the model and the effort.
+- **Antigravity CLI**: the mode, the model and the effort. The app changes the
+  mode watching the CLI's screen: if a menu is open there, answer it or close it
+  first.
 - **Pi**: the model and the thinking level. Pi has no permission modes.
 - **OpenCode**: none in the app; use the CLI's own commands.
 
@@ -1045,6 +1048,16 @@ an answer. Open the **CLI** tab: a question the app can't show as a card is
 there. For example, Pi asks whether to trust the project folder, and the app
 never answers that for you.
 
+### Antigravity CLI doesn't answer
+
+- **The tab says it couldn't verify your account.** Antigravity CLI opened
+  without internet, and it won't answer any message, not even once the
+  connection is back. **Relaunch**, in the same bar, opens it again: do it once
+  you're online.
+- **A red notice in the conversation** is an error from the model's service,
+  such as having no capacity. The CLI retries on its own, and the notice goes
+  away if a retry gets an answer.
+
 ### OpenCode
 
 - **Its history doesn't show up.** Look at the `History` line when the app
@@ -1073,7 +1086,9 @@ Antigravity CLI only publishes them through its status line:
 1. Open an Antigravity tab and click **Configure**, next to the meter.
 2. Copy the line it shows and add it to what
    `~/.gemini/antigravity-cli/settings.json` already has. The app doesn't edit
-   that file: you do, or **Ask the agent to set it up** does it in a new tab.
+   that file: you do. Since Antigravity CLI 1.5.24 its own agent can't edit that
+   folder either, so the dialog doesn't offer **Ask the agent to set it up**;
+   **Copy a request for your agent** is for another agent.
 3. Within a couple of seconds, or with **Check**, the dialog says
    **Configured**.
 
@@ -1250,8 +1265,9 @@ rest: questions, for example, are answered in it.
 5. Through its status line, and only with a subscription plan.
 
 With Codex, the conversation also shows cards for command approvals, file
-edits, terminal input, MCP tools, plan choices and questions. Antigravity CLI
-also supports Markdown artifacts and shows running subagents.
+edits, terminal input, MCP tools, plan choices and questions. With Antigravity
+CLI, for command approvals, file access, new files, file edits and questions;
+it also supports Markdown artifacts and shows running subagents.
 
 ---
 

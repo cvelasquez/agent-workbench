@@ -20,7 +20,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { t } from './i18n/index.js';
-import { nextInlineToken, parseMarkdownLink } from './inline-markup.js';
+import { nextInlineToken, parseFileLink, parseMarkdownLink } from './inline-markup.js';
 
 /** Resalta las coincidencias de la busqueda dentro de un tramo de texto. */
 function withNeedle(text: string, needle: string, keyBase: string): (JSX.Element | string)[] {
@@ -49,7 +49,7 @@ function withNeedle(text: string, needle: string, keyBase: string): (JSX.Element
  * Devuelve la accion, o null si ese destino no es de quien renderiza. Un
  * `[x](archivo.md)` nunca se vuelve un `<a>`: navegaria la pagina entera fuera
  * de la app. Sin resolvedor, o si el resolvedor no lo reconoce, se muestra como
- * texto, igual que siempre.
+ * texto, igual que siempre; uno `file:`, por su nombre.
  */
 export type LocalLinkResolver = (href: string) => (() => void) | null;
 
@@ -180,11 +180,21 @@ function renderInline(
         break;
       default: {
         const local = links.local === undefined ? null : localTarget(token.text, links.local);
+        const file = parseFileLink(token.text);
         if (local !== null) {
           nodes.push(
-            <button key={id} className="md-local-link" onClick={local.open} title={local.href}>
+            <button key={id} className="md-local-link" onClick={local.open} title={file?.path ?? local.href}>
               {withNeedle(local.label, needle, id)}
             </button>,
+          );
+          break;
+        }
+        // Un archivo de la PC que no se abre aca: su nombre, y la ruta en la ayuda. Entera tapaba el mensaje.
+        if (file !== null) {
+          nodes.push(
+            <span key={id} title={file.path}>
+              {withNeedle(file.label, needle, id)}
+            </span>,
           );
           break;
         }

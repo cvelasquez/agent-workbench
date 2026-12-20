@@ -27,6 +27,7 @@
  */
 
 import { FILES_CHECK_MAX_PATH_CHARS } from '@agent-workbench/shared';
+import { FILE_TARGET_SOURCE, pathOfFileUri } from './inline-markup.js';
 
 /** Donde corre el servidor: decide como se lee una ruta absoluta. */
 export interface ProjectRoot {
@@ -123,6 +124,9 @@ export function projectLinkPathOf(href: string, root: ProjectRoot): string | nul
   const destination = href.startsWith('<') && href.endsWith('>') ? href.slice(1, -1) : href;
   const bare = destination.split('#')[0]?.split('?')[0] ?? '';
   if (bare.length === 0) return null;
+  // `file:///C:/proyecto/x.ts`, que es como los nombra Antigravity (§12.21): la ruta absoluta que dice.
+  const filePath = pathOfFileUri(bare);
+  if (filePath !== null) return projectPathOf(filePath, root);
   let decoded: string;
   try {
     decoded = decodeURIComponent(bare);
@@ -135,7 +139,7 @@ export function projectLinkPathOf(href: string, root: ProjectRoot): string | nul
 }
 
 const CODE_SPAN = /`([^`\n]+)`/g;
-const LINK_TARGET = /\]\((<[^>\r\n]+>|[^)\s]+)\)/g;
+const LINK_TARGET = new RegExp(String.raw`\]\((<[^>\r\n]+>|${FILE_TARGET_SOURCE}|[^)\s]+)\)`, 'g');
 
 /**
  * Los candidatos de un texto del agente, sin repetir: las rutas relativas que

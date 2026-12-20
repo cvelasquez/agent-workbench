@@ -141,6 +141,13 @@ export interface SpawnedContext {
    * registro de terminales; ninguna CLI con `sessionIdAtLaunch` lo llama.
    */
   reportSessionId(sessionId: string): void;
+  /**
+   * La CLI de este lanzamiento no puede seguir aunque el proceso viva: la
+   * pestana queda sin conexion con ese motivo hasta el proximo, y la vista
+   * ofrece relanzar. Lo usa Antigravity cuando no pudo validar la cuenta al
+   * abrir (§12.21). Opcional: un registro anterior no lo tiene.
+   */
+  reportOffline?(reason: TerminalOfflineReason): void;
 }
 
 /**
@@ -831,6 +838,23 @@ export interface RewindIo {
  */
 export type RewindFailure = 'menu-not-open' | 'message-not-found' | 'option-missing' | 'not-confirmed' | 'gone';
 
+// ---- El modo leido de la pantalla (20-12-2026) ---------------------------------
+
+/** Lo que dice del modo de permiso la pantalla de la CLI (`AgentAdapter.readMode`). */
+export type ModeScreenReading =
+  /** Se ve. `name` es como lo escribe la CLI, y `mode` es null si la app no lo conoce. */
+  | { readonly kind: 'mode'; readonly mode: PermissionMode | null; readonly name: string }
+  /**
+   * Se ve la caja y no dice el modo, porque no entra en el ancho. `afterKey` es
+   * en cual esta si la pantalla quedo asi **por la tecla** del ciclo, o null si
+   * tampoco se sabe.
+   */
+  | { readonly kind: 'hidden'; readonly afterKey: PermissionMode | null }
+  /** Hay un menu abierto: la tecla del ciclo lo contestaria. */
+  | { readonly kind: 'menu' }
+  /** Ni la caja ni un menu: la CLI arranca, o es una pantalla que no se midio. */
+  | { readonly kind: 'unknown' };
+
 // ---- La pregunta leida de la pantalla (23-10-2026) -----------------------------
 
 /**
@@ -1329,6 +1353,13 @@ export interface AgentAdapter {
    * tarjeta sale solo del historial.
    */
   readonly screenQuestions?: ScreenQuestionReader;
+  /**
+   * Presente si el modo de permiso se lee de la pantalla (20-12-2026, §5.4.2):
+   * la CLI cuyo ciclo no es siempre el mismo, asi que sus pulsaciones no se
+   * pueden contar. El socket aprieta de a una y mira donde quedo
+   * (`mode-cycle.ts`). Solo con `permissionCycle`. Ausente: se cuentan.
+   */
+  readMode?(lines: readonly string[]): ModeScreenReading;
   /**
    * Presente si la CLI devuelve a su editor los mensajes en cola al interrumpir
    * (hito 43). Ver `QueuedSubmitSource`. Ausente: interrumpir es solo la tecla.

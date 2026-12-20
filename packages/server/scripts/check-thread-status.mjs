@@ -1329,6 +1329,24 @@ const clearPairs = (data) => (data.length > 0 && data.replaceAll(CLEAR_LINE, '')
     const not = await runAntigravityQueueEdit(wrong.io, { target: null, queued: ['→ ✅'], lastClearKeyAt: null }, timing);
     check('11.35 uno sin ninguna letra se compara tal cual', only.kind === 'done' && not.kind === 'failed', json([only, not]));
   }
+  {
+    // 20-12-2026 (§12.21), pantallas medidas con la 1.6.1: con una tarea en segundo plano hay un panel
+    // debajo de la caja, y tras cambiar de modo la caja vacia muestra una ayuda. No es algo escrito.
+    const { ANTIGRAVITY_BOXES } = await import('./fixtures/antigravity-screens.mjs');
+    const withTask = ANTIGRAVITY_BOXES.filter((box) => box.name === 'queued with a background task').map((box) => box.lines);
+    const sent = 'No hagas nada, responde solo: cola';
+    check('11.36 el fixture tiene las dos: la caja vacia y la de la ayuda del modo',
+      withTask.length === 2 && withTask.some((lines) => lines.includes('>')) && withTask.some((lines) => lines.some((line) => line.startsWith('> Plan mode:'))));
+    for (const lines of withTask) {
+      const box = lines.findIndex((line) => line.startsWith('>'));
+      const { io, state } = fakeCli([...lines], (data, current) => {
+        if (data === UP) current.lines = lines.map((line, index) => (index === box ? `> ${sent}` : line));
+        if (clearPairs(data) > 0) current.lines = lines.map((line, index) => (index === box ? '>' : line));
+      });
+      const outcome = await runAntigravityQueueEdit(io, { target: null, queued: [sent], lastClearKeyAt: null }, timing);
+      check(`11.36 la cola vuelve al cuadro con una tarea en segundo plano: ${lines[box]}`, outcome.kind === 'done' && state.writes[0] === UP, json([outcome, state.writes]));
+    }
+  }
 }
 
 // La cola de la app da los textos enteros, y el protocolo.

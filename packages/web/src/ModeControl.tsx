@@ -18,7 +18,8 @@
  * pulsaciones contadas por el servidor. Si alguien ciclo en la terminal y la
  * CLI todavia no escribio la linea que lo dice, la cuenta apunta a otro lado —
  * se ve en la solapa CLI, y el combo se corrige solo en cuanto el archivo
- * hable.
+ * hable. Con la CLI cuyo ciclo cambia (Antigravity) no se cuentan: el servidor
+ * mira la pantalla despues de cada una (§5.4.2).
  */
 
 import {
@@ -44,12 +45,6 @@ interface ModeControlProps {
    * espera: cambiar el modo ahi aprobaria algo que nadie leyo.
    */
   waitingFor?: string | null;
-  /**
-   * Si la app ve el estado de esta pestana (`blindToApprovals`, R27-1): no
-   * alcanza con que su CLI lo publique. Sin eso, con una CLI cuya tecla aprueba
-   * lo pendiente, el titulo avisa que la app no ve una confirmacion abierta.
-   */
-  statusKnown?: boolean;
   onChange: (mode: PermissionMode) => void;
 }
 
@@ -58,7 +53,6 @@ export function ModeControl({
   cycle,
   disabled,
   waitingFor = null,
-  statusKnown = true,
   onChange,
 }: ModeControlProps): JSX.Element {
   /*
@@ -78,7 +72,7 @@ export function ModeControl({
       onChange={(event) => {
         if (isPermissionMode(event.target.value)) onChange(event.target.value);
       }}
-      title={modeControlTitle(current, cycle, statusKnown, waitingFor)}
+      title={modeControlTitle(current, cycle, waitingFor)}
     >
       {cycle.modes.map((entry) => (
         <option key={entry} value={entry}>

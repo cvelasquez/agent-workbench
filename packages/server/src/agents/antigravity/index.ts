@@ -44,6 +44,7 @@ import { PlanLimitsRecordDir } from '../plan-limits.js';
 import { removeStaleCatalogCopies } from './catalog.js';
 import { FileStampSignal } from './catalog-signal.js';
 import {
+  ANTIGRAVITY_AUTO_MODE_CYCLE,
   ANTIGRAVITY_COMMAND,
   ANTIGRAVITY_EFFORT_OPTIONS,
   ANTIGRAVITY_INSTALL_URL,
@@ -57,6 +58,7 @@ import {
 import { LogWatcher } from './discovery.js';
 import { createAntigravityHistory } from './history.js';
 import { toCliMode } from './mode-names.js';
+import { readAntigravityMode } from './mode-screen.js';
 import { splitModelLabel } from './model-label.js';
 import { geminiHome, settingsPath } from './paths.js';
 import { createAntigravityQuestionScreen } from './question-screen.js';
@@ -108,11 +110,11 @@ export const ANTIGRAVITY_BASE_CAPABILITIES: AgentCapabilities = {
   statusSource: false,
   readySignal: false,
   permissionCycle: {
-    // Medido dos vueltas: accept-edits -> plan -> default.
+    // Desde la 1.4.4 va tambien el automatico (`antigravityCapabilitiesForVersion`).
     modes: ANTIGRAVITY_MODE_CYCLE,
     launchMode: ANTIGRAVITY_LAUNCH_MODE,
     keyLabel: 'shift+tab',
-    // Segun la documentacion de modos, ciclar con ediciones pendientes las aprueba.
+    // Medido con la 1.6.1: con una edicion pendiente, "shift+tab to auto-approve file edits".
     approvesPendingOnCycle: true,
   },
   codexPermissions: false,
@@ -174,14 +176,23 @@ export const ANTIGRAVITY_NATIVE_VOICE: NativeVoiceCapability = {
   ],
 };
 
-const ANTIGRAVITY_BASE_CAPABILITIES_WITH_NATIVE_VOICE: AgentCapabilities = {
-  ...ANTIGRAVITY_BASE_CAPABILITIES,
+const withAutoMode = (capabilities: AgentCapabilities): AgentCapabilities => ({
+  ...capabilities,
+  permissionCycle:
+    capabilities.permissionCycle === null
+      ? null
+      : { ...capabilities.permissionCycle, modes: ANTIGRAVITY_AUTO_MODE_CYCLE },
+});
+const withNativeVoice = (capabilities: AgentCapabilities): AgentCapabilities => ({
+  ...capabilities,
   nativeVoice: ANTIGRAVITY_NATIVE_VOICE,
-};
-const ANTIGRAVITY_STATUS_LINE_CAPABILITIES_WITH_NATIVE_VOICE: AgentCapabilities = {
-  ...ANTIGRAVITY_STATUS_LINE_CAPABILITIES,
-  nativeVoice: ANTIGRAVITY_NATIVE_VOICE,
-};
+});
+
+/** Lo que sumo cada version, sin y con la status line. Un objeto por caso, siempre el mismo. */
+const BASE_WITH_AUTO = withAutoMode(ANTIGRAVITY_BASE_CAPABILITIES);
+const STATUS_LINE_WITH_AUTO = withAutoMode(ANTIGRAVITY_STATUS_LINE_CAPABILITIES);
+const BASE_WITH_AUTO_AND_VOICE = withNativeVoice(BASE_WITH_AUTO);
+const STATUS_LINE_WITH_AUTO_AND_VOICE = withNativeVoice(STATUS_LINE_WITH_AUTO);
 
 /**
  * Como se recoge su dictado de la caja (§5.3.3). Medido con la 1.5.x:
@@ -193,25 +204,47 @@ const ANTIGRAVITY_STATUS_LINE_CAPABILITIES_WITH_NATIVE_VOICE: AgentCapabilities 
 export const ANTIGRAVITY_VOICE_DICTATION: NativeVoiceDictation = {
   readBox: (lines) => readAntigravityQueueScreen(lines)?.editor ?? null,
   busy: /Connecting\.\.\.|Recording \d+:\d+|Finishing up/i,
+  // La que se ve cortada en una pantalla angosta la aparta `readAntigravityQueueScreen` (§12.21).
   hint: /\(shift\+tab to cycle\)\s*$/i,
   clearKeys: CLEAR_LINE,
 };
 
-export function supportsNativeVoiceVersion(version: string | null): boolean {
+/** true si la version es esa o mas nueva. Una que no se entiende no llega a ninguna. */
+function isAtLeast(version: string | null, wanted: readonly [number, number, number]): boolean {
   const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? '');
   if (match === null) return false;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  return major > 1 || (major === 1 && minor >= 5);
+  const found = [Number(match[1]), Number(match[2]), Number(match[3])];
+  for (const [index, part] of wanted.entries()) {
+    const own = found[index] ?? 0;
+    if (own !== part) return own > part;
+  }
+  return true;
+}
+
+export function supportsNativeVoiceVersion(version: string | null): boolean {
+  return isAtLeast(version, [1, 5, 0]);
+}
+
+/** El modo automatico: la 1.4.4 lo trajo a Windows (§12.21). */
+export function supportsAutoModeVersion(version: string | null): boolean {
+  return isAtLeast(version, [1, 4, 4]);
+}
+
+/**
+ * Su agente no puede leer ni escribir en `~/.gemini`: "Matches hardcoded system
+ * protection boundary rule" (medido con la 1.6.1, §12.21). Segun su changelog,
+ * hasta la 1.5.23 los modos que no son estrictos se saltaban esa proteccion.
+ */
+export function protectsOwnFolderVersion(version: string | null): boolean {
+  return isAtLeast(version, [1, 5, 24]);
 }
 
 export function antigravityCapabilitiesForVersion(version: string | null, statusLineActive: boolean): AgentCapabilities {
-  if (!supportsNativeVoiceVersion(version)) {
-    return statusLineActive ? ANTIGRAVITY_STATUS_LINE_CAPABILITIES : ANTIGRAVITY_BASE_CAPABILITIES;
+  if (supportsNativeVoiceVersion(version)) {
+    return statusLineActive ? STATUS_LINE_WITH_AUTO_AND_VOICE : BASE_WITH_AUTO_AND_VOICE;
   }
-  return statusLineActive
-    ? ANTIGRAVITY_STATUS_LINE_CAPABILITIES_WITH_NATIVE_VOICE
-    : ANTIGRAVITY_BASE_CAPABILITIES_WITH_NATIVE_VOICE;
+  if (supportsAutoModeVersion(version)) return statusLineActive ? STATUS_LINE_WITH_AUTO : BASE_WITH_AUTO;
+  return statusLineActive ? ANTIGRAVITY_STATUS_LINE_CAPABILITIES : ANTIGRAVITY_BASE_CAPABILITIES;
 }
 
 /**
@@ -407,7 +440,7 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
       let current: string | null = null;
       const bind = (conversationId: string): void => {
         if (current !== null && current !== conversationId) {
-          store.detach(current);
+          store.detach(current, context.launchedAt);
           store.forget(current);
         }
         current = conversationId;
@@ -429,6 +462,8 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
           bind(conversationId);
           context.reportSessionId(conversationId);
         },
+        // Abierta sin red no contesta mas: la vista ofrece relanzarla (§12.21).
+        onAccountCheckFailed: () => context.reportOffline?.('account-check-failed'),
       });
       watchers.add(watcher);
       watcher.start();
@@ -439,7 +474,8 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
         closed = true;
         watcher.dispose();
         watchers.delete(watcher);
-        if (current !== null) store.detach(current);
+        // Solo si sigue siendo de este lanzamiento: al relanzar, la nueva ya la tomo (§12.21).
+        if (current !== null) store.detach(current, context.launchedAt);
       };
       return {
         cancel: close,
@@ -455,6 +491,8 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
     history: createAntigravityHistory({ statusLine: createFollowerStatusLine(store, isActive) }),
     status,
     screenQuestions: createAntigravityQuestionScreen(),
+    // Sus pulsaciones no se cuentan: un modo entra al ciclo despues de abrirla (§12.21).
+    readMode: readAntigravityMode,
     planLimits,
 
     /*
@@ -497,7 +535,13 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
 
     statusLine(): StatusLineSetupInfo {
       const script = scriptPath();
-      return { state, settingsPath: settingsPath(), scriptPath: script, fragment: statusLineFragment(script, platform) };
+      return {
+        state,
+        settingsPath: settingsPath(),
+        scriptPath: script,
+        fragment: statusLineFragment(script, platform),
+        ...(protectsOwnFolderVersion(locatedVersion) ? { ownAgentBlocked: true as const } : {}),
+      };
     },
 
     refreshSetup,

@@ -28,6 +28,13 @@
  */
 const URL_SOURCE = String.raw`https?:\/\/[^\s<>"'\`]+`;
 
+/**
+ * El destino de un enlace a un archivo de la PC, `file:///C:/x/y.html`. A
+ * diferencia de los otros puede traer espacios y parentesis sin codificar: los
+ * escribe un modelo copiando la ruta.
+ */
+export const FILE_TARGET_SOURCE = String.raw`file:(?:[^()\r\n]|\([^()\r\n]*\))+`;
+
 const INLINE = new RegExp(
   [
     String.raw`(\`[^\`\n]+\`)`,
@@ -36,6 +43,7 @@ const INLINE = new RegExp(
     String.raw`(\*[^*\n]+\*)`,
     String.raw`(~~[^~\n]+~~)`,
     String.raw`(\[[^\]\n]+\]\(<[^>\n]+>\))`,
+    String.raw`(\[[^\]\n]+\]\(${FILE_TARGET_SOURCE}\))`,
     String.raw`(\[[^\]\n]+\]\([^)\s]+\))`,
     `(${URL_SOURCE})`,
   ].join('|'),
@@ -118,15 +126,46 @@ export function trimUrl(raw: string): string {
   }
 }
 
+const MARKDOWN_LINK = new RegExp(String.raw`^\[([^\]\n]+)\]\((<[^>\n]+>|${FILE_TARGET_SOURCE}|[^)\s]+)\)$`);
+
 /** Parsea un enlace Markdown y quita los delimitadores de un destino entre ángulos. */
 export function parseMarkdownLink(raw: string): { label: string; href: string } | null {
-  const match = /^\[([^\]\n]+)\]\((<[^>\n]+>|[^)\s]+)\)$/.exec(raw);
+  const match = MARKDOWN_LINK.exec(raw);
   if (match === null) return null;
   const destination = match[2] ?? '';
   const href = destination.startsWith('<') && destination.endsWith('>')
     ? destination.slice(1, -1)
     : destination;
   return href.length === 0 ? null : { label: match[1] ?? '', href };
+}
+
+/**
+ * La ruta que nombra un `file:///…`, decodificada y sin el esquema. null si es
+ * otra cosa, o un archivo de otra maquina.
+ */
+export function pathOfFileUri(href: string): string | null {
+  const rest = /^file:\/\/(?:localhost(?=\/))?(.+)$/i.exec(href)?.[1];
+  if (rest === undefined) return null;
+  let path = rest;
+  try {
+    path = decodeURIComponent(rest);
+  } catch {
+    // Un `%` suelto en un nombre: no venia codificada.
+  }
+  // La unidad de Windows va despues de la barra: `file:///C:/x`.
+  path = path.replace(/^\/(?=[A-Za-z]:[\\/])/, '');
+  return /^(?:[A-Za-z]:[\\/]|\/)/.test(path) ? path : null;
+}
+
+/**
+ * Un enlace a un archivo de la PC, `[index.html](file:///C:/x/index.html)`: asi
+ * nombra Antigravity cada archivo que toca (§12.21). Quien renderiza muestra la
+ * etiqueta y deja la ruta en la ayuda. null si el enlace es otra cosa.
+ */
+export function parseFileLink(raw: string): { label: string; path: string } | null {
+  const link = parseMarkdownLink(raw);
+  const path = link === null ? null : pathOfFileUri(link.href);
+  return link === null || path === null ? null : { label: link.label, path };
 }
 
 /**

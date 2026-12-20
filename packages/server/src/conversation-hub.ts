@@ -111,6 +111,13 @@ export const IDLE_CLEARS_QUEUE_MS = 3_000;
 const QUEUE_SETTLE_LOOKBACK = 50;
 
 /**
+ * Despues de cambiar el modo mirando la pantalla, cuanto puede tardar en llegar
+ * un registro de un modo de paso: la CLI corre un script, el script escribe un
+ * archivo, y se lo mira cada 700 ms.
+ */
+const MODE_HOLD_AFTER_MS = 1_500;
+
+/**
  * Cuanto puede seguir libre la CLI despues de un envio con la burbuja
  * "enviado" (§6.35.2) antes de darla por perdida: la CLI no lo tomo (un menu
  * se lo comio, o la tecla cayo en otro lado). Medido con Claude Code 2.1.312:
@@ -201,6 +208,12 @@ interface Entry {
    * el modo vuelve a ser el de lanzamiento.
    */
   modeLaunchedAt: number | null;
+  /**
+   * El cambio de modo que el socket hace mirando la pantalla
+   * (`holdPermissionMode`), o null. Con `until` en null todavia lo esta
+   * haciendo; despues, hasta cuando lo que publica la CLI puede venir atrasado.
+   */
+  modeHold: { readonly token: number; readonly until: number | null } | null;
   /** Cuantos clientes la estan mirando. Cero = se apaga. */
   refs: number;
   timer: NodeJS.Timeout | null;
@@ -335,6 +348,8 @@ export declare interface ConversationHub {
 
 export class ConversationHub extends EventEmitter {
   private readonly entries = new Map<TerminalId, Entry>();
+  /** Cuantos cambios de modo se hicieron mirando la pantalla (`holdPermissionMode`). */
+  private modeTurn = 0;
 
   /**
    * La cola de las CLIs que no la escriben en ningun lado (hito 45): lo que la
@@ -647,6 +662,7 @@ export class ConversationHub extends EventEmitter {
       assumedMode: launchModeFor(adapter.capabilities, tabStartsReadOnly(this.registry.get(terminalId))),
       observedMode: null,
       modeLaunchedAt: this.registry.launchedAtOf(terminalId),
+      modeHold: null,
       refs: 0,
       timer: null,
       polling: Promise.resolve(),
@@ -1022,7 +1038,11 @@ export class ConversationHub extends EventEmitter {
       // Los que miraban siguen mirando.
       refs: entry.refs,
       ...(sameProcess
-        ? { assumedMode: entry.observedMode ?? entry.assumedMode, announcedMode: entry.announcedMode }
+        ? {
+            assumedMode: entry.observedMode ?? entry.assumedMode,
+            announcedMode: entry.announcedMode,
+            modeHold: entry.modeHold,
+          }
         : {}),
     };
     // Desde aca, una lectura de la entrada vieja que estaba en la cadena sale por su guardia.
@@ -1340,7 +1360,7 @@ export class ConversationHub extends EventEmitter {
    * de lanzamiento con la CLI en otro (verificacion de cierre del hito 27).
    */
   private resetMode(entry: Entry): PermissionMode | null {
-    const observed = entry.follower.getPermissionMode();
+    const observed = this.publishedMode(entry);
     if (observed !== null || entry.adapter.capabilities.sessionIdAtLaunch) return observed;
     return entry.observedMode ?? entry.assumedMode;
   }
@@ -1453,6 +1473,46 @@ export class ConversationHub extends EventEmitter {
       entry.announcedMode = mode;
       this.emit('mode', terminalId, mode);
     }
+  }
+
+  /**
+   * Empieza un cambio de modo que se hace mirando la pantalla (`mode-cycle.ts`):
+   * el combo muestra ya el pedido, y lo que publique la CLI no cuenta hasta
+   * `settlePermissionMode`. La CLI publica los modos de paso, y el combo los
+   * mostraba uno por uno. Devuelve el turno: si se pide otro cambio en el medio,
+   * el que vale es el ultimo.
+   */
+  holdPermissionMode(terminalId: TerminalId, mode: PermissionMode): number {
+    this.modeTurn += 1;
+    const entry = this.entries.get(terminalId);
+    if (entry !== undefined) {
+      this.setPermissionMode(terminalId, mode);
+      entry.modeHold = { token: this.modeTurn, until: null };
+    }
+    return this.modeTurn;
+  }
+
+  /** Termina el cambio de ese turno, con el modo en el que quedo la pestana. */
+  settlePermissionMode(terminalId: TerminalId, mode: PermissionMode, token: number): void {
+    const entry = this.entries.get(terminalId);
+    if (entry === undefined || entry.modeHold?.token !== token) return;
+    this.setPermissionMode(terminalId, mode);
+    entry.modeHold = { token, until: Date.now() + MODE_HOLD_AFTER_MS };
+  }
+
+  /**
+   * El modo que publica la CLI, o null si ahora no cuenta: mientras se lo
+   * cambia, y un momento despues si todavia dice otro, que es uno de paso que
+   * llega atrasado.
+   */
+  private publishedMode(entry: Entry): PermissionMode | null {
+    const published = entry.follower.getPermissionMode();
+    const hold = entry.modeHold;
+    if (hold === null || published === null) return published;
+    if (hold.until === null) return null;
+    if (published !== entry.assumedMode && Date.now() < hold.until) return null;
+    entry.modeHold = null;
+    return published;
   }
 
   /**
@@ -1663,7 +1723,7 @@ export class ConversationHub extends EventEmitter {
         mensaje siguiente. Solo cuentan las lineas de una pasada no silenciosa
         (ver `observedMode`), y por eso esto vive debajo del `return` de arriba.
       */
-      const observed = entry.follower.getPermissionMode();
+      const observed = this.publishedMode(entry);
       if (observed !== null) {
         entry.observedMode = observed;
         entry.modeLaunchedAt = this.registry.launchedAtOf(terminalId);

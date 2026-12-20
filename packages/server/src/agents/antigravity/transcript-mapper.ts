@@ -18,9 +18,10 @@
  *    resultado: medido, una corrida escribio los pasos `0,1,2,3,4,5,7`, con la
  *    llamada del 5 sin resultado y otra llamada en el 7; con una cola unica, el
  *    resultado del 7 se habria pegado a la llamada del 5.
- *  - **El error de un comando esta en el texto.** Un comando que sale con
- *    codigo 1 queda `DONE`/`GENERIC`; lo unico que lo dice es
- *    `The command exited with code 1.` (medido).
+ *  - **El error de un comando no esta en el estado.** Un comando que sale con
+ *    codigo 1 queda `DONE`/`GENERIC`; lo dicen el texto, con
+ *    `The command exited with code 1.`, y desde la 1.6.1 tambien el `exit_code`
+ *    del registro, que es el que manda (medido, §12.21).
  *  - **El razonamiento se descarta al armar**, aunque la 1.2.2 si lo escriba con
  *    texto: la misma regla que CLAUDE.md 4.9 para Claude Code. Un paso que solo
  *    razono no deja tarjeta.
@@ -54,6 +55,9 @@ export interface UnwrappedUserInput {
   /** El contenido de cada `USER_SETTINGS_CHANGE`, en orden. */
   settingsChanges: string[];
 }
+
+/** Cuanto del texto de un error viaja al hilo: lo mismo que con las demas CLIs. */
+const NOTICE_DETAIL_MAX_CHARS = 300;
 
 const REQUEST_OPEN = '<USER_REQUEST>';
 const REQUEST_CLOSE = '</USER_REQUEST>';
@@ -147,17 +151,20 @@ export function stripStepHeader(content: string): string {
 /** Los estados de un paso que dicen, por si solos, que no termino bien. */
 const FAILED_STATUSES: readonly string[] = ['ERROR', 'CANCELED', 'INTERRUPTED', 'HALTED'];
 
-const FAILED_COMMAND = /^The command exited with code (-?\d+)\./;
+/** Hasta la 1.5, `The command exited…`; desde la 1.6.1, `Command exited…` (§12.21). */
+const FAILED_COMMAND = /^(?:The command|Command) exited with code (-?\d+)\./;
 
 /**
  * true si un resultado es un error.
  *
- * Por el estado del paso o, para un comando, por el texto: un `exit 3` queda
- * `DONE` y solo el texto dice que fallo. `RUNNING` (una tarea en segundo plano)
- * no es un error. `text` va ya sin cabecera.
+ * Por el estado del paso o, para un comando, por su codigo de salida: un
+ * `exit 3` queda `DONE`. El codigo es el del registro si lo trae; si no, el del
+ * texto, que va ya sin cabecera. `RUNNING` (una tarea en segundo plano) no es un
+ * error.
  */
-export function isFailedResult(status: string, text: string): boolean {
+export function isFailedResult(status: string, text: string, exitCode: number | null = null): boolean {
   if (FAILED_STATUSES.includes(status)) return true;
+  if (exitCode !== null) return exitCode !== 0;
   const match = FAILED_COMMAND.exec(text);
   return match !== null && Number(match[1]) !== 0;
 }
@@ -206,6 +213,7 @@ export function decodeCompactStep(record: Record<string, unknown>): Record<strin
 type StepMemo =
   | { kind: 'user' }
   | { kind: 'planner' }
+  | { kind: 'failure' }
   /**
    * `toolUseId` null: un paso de resultado que no tenia llamada con la que
    * casarse. `visible` false: la llamada no se dibujo, y su resultado tampoco.
@@ -228,6 +236,21 @@ export interface TranscriptMapperOptions {
   limits?: EventLimits;
 }
 
+/** Un aviso del hilo: del lado del agente, sin modelo, y no cuenta como respuesta. */
+function noticeEvent(eventId: string, at: number, part: ConversationPart): ConversationEvent {
+  return {
+    eventId,
+    role: 'assistant',
+    at,
+    parts: [part],
+    model: null,
+    usage: null,
+    effort: null,
+    durationMs: null,
+    queued: false,
+  };
+}
+
 export class TranscriptMapper implements JsonlLineSink {
   private readonly compact: boolean;
   private readonly limits: EventLimits;
@@ -244,6 +267,8 @@ export class TranscriptMapper implements JsonlLineSink {
   private assistantCount = 0;
   /** El ultimo paso `CHECKPOINT`: una compactacion (§12.15). */
   private checkpointStep: number | null = null;
+  /** El primer intento fallido de la tanda que sigue sin respuesta: es el paso de su aviso (§12.21). */
+  private failureStep: number | null = null;
   private partUpdates = new Map<string, ConversationPart[]>();
 
   /** Imagenes registradas por eventId para ser cargadas bajo demanda. */
@@ -364,6 +389,7 @@ export class TranscriptMapper implements JsonlLineSink {
     this.effort = null;
     this.assistantCount = 0;
     this.checkpointStep = null;
+    this.failureStep = null;
     this.partUpdates = new Map();
     this.imageTargets.clear();
     this.lastRequestTokens = 0;
@@ -394,6 +420,7 @@ export class TranscriptMapper implements JsonlLineSink {
       return this.userInput(stepIndex, record, at, memo, events);
     }
     if (type === 'CHECKPOINT' && source === 'SYSTEM') return this.checkpoint(stepIndex, at, events);
+    if (type === 'ERROR_MESSAGE' && source === 'SYSTEM') return this.failure(stepIndex, record, at, memo, events);
     if (source !== 'MODEL') return null;
     if (type === 'PLANNER_RESPONSE') {
       return this.plannerResponse(stepIndex, record, at, memo, events);
@@ -421,6 +448,8 @@ export class TranscriptMapper implements JsonlLineSink {
         this.effort = splitModelLabel(label).effort;
       }
       this.steps.set(stepIndex, { kind: 'user' });
+      // Lo que fallo antes se quedo sin respuesta: su aviso no se toca mas.
+      this.failureStep = null;
     }
 
     const pastedPaths = pastedImagePaths(rawText);
@@ -476,17 +505,57 @@ export class TranscriptMapper implements JsonlLineSink {
     if (this.checkpointStep === null || stepIndex > this.checkpointStep) this.checkpointStep = stepIndex;
     const eventId = `s${stepIndex}`;
     if (events.find(eventId) !== undefined) return null;
-    return {
-      eventId,
-      role: 'assistant',
-      at,
-      parts: [{ kind: 'notice', notice: 'compacted', detail: '' }],
-      model: null,
-      usage: null,
-      effort: null,
-      durationMs: null,
-      queued: false,
+    return noticeEvent(eventId, at, { kind: 'notice', notice: 'compacted', detail: '' });
+  }
+
+  /**
+   * El paso `ERROR_MESSAGE` de `SYSTEM` que deja cada intento fallido de hablar
+   * con el modelo: sin red, o "No capacity available" (§12.21).
+   *
+   * La CLI reintenta varias veces y lo muestra en una sola linea, que se va si el
+   * modelo contesta: aca los intentos seguidos son un solo aviso, con el ultimo
+   * texto, y `recovered` lo saca. Si no contesta, queda. El intento en el que se
+   * rinde no escribe nada, y sin este aviso el hilo no decia por que no hubo
+   * respuesta.
+   */
+  private failure(
+    stepIndex: number,
+    record: Record<string, unknown>,
+    at: number,
+    memo: StepMemo | undefined,
+    events: EventLookup,
+  ): ConversationEvent | null {
+    // Releer un intento de una tanda que ya termino no la vuelve a abrir.
+    if (memo !== undefined && this.failureStep === null) return null;
+    this.steps.set(stepIndex, { kind: 'failure' });
+
+    const text = [record['error'], record['content']].find((value) => typeof value === 'string');
+    const part: ConversationPart = {
+      kind: 'notice',
+      notice: 'error',
+      detail: typeof text === 'string' ? text.trim().slice(0, NOTICE_DETAIL_MAX_CHARS) : '',
     };
+    if (this.failureStep !== null) {
+      this.setParts(`s${this.failureStep}`, [part], events);
+      return null;
+    }
+    this.failureStep = stepIndex;
+    return noticeEvent(`s${stepIndex}`, at, part);
+  }
+
+  /** El modelo contesto: el aviso de los intentos anteriores se va. Un evento sin partes no se entrega. */
+  private recovered(events: EventLookup): void {
+    if (this.failureStep === null) return;
+    this.setParts(`s${this.failureStep}`, [], events);
+    this.failureStep = null;
+  }
+
+  /** Cambia las partes de un evento ya entregado, y lo anota para la pagina si cambiaron. */
+  private setParts(eventId: string, parts: ConversationPart[], events: EventLookup): void {
+    const existing = events.find(eventId);
+    if (existing === undefined || JSON.stringify(existing.parts) === JSON.stringify(parts)) return;
+    existing.parts = parts;
+    this.partUpdates.set(eventId, parts);
   }
 
   private plannerResponse(
@@ -554,6 +623,7 @@ export class TranscriptMapper implements JsonlLineSink {
     if (memo === undefined) {
       // Un paso de planificacion nuevo cierra las llamadas de los anteriores.
       this.steps.set(stepIndex, { kind: 'planner' });
+      this.recovered(events);
       this.plannerStep = stepIndex;
       this.plannerCalls = new Map(calls.map((call) => [call.toolUseId, call]));
       this.pending = [...calls];
@@ -608,7 +678,7 @@ export class TranscriptMapper implements JsonlLineSink {
           kind: 'tool-result',
           toolUseId,
           text: limited.text,
-          isError: isFailedResult(status, text),
+          isError: isFailedResult(status, text, typeof record['exit_code'] === 'number' ? record['exit_code'] : null),
           truncated: limited.truncated,
           imageCount: 0,
         },
@@ -632,10 +702,7 @@ export class TranscriptMapper implements JsonlLineSink {
     const eventId = `s${stepIndex}`;
     const existing = events.find(eventId);
     if (existing !== undefined) {
-      if (existing.role === role && JSON.stringify(existing.parts) !== JSON.stringify(parts)) {
-        existing.parts = parts;
-        this.partUpdates.set(eventId, parts);
-      }
+      if (existing.role === role) this.setParts(eventId, parts, events);
       return null;
     }
 

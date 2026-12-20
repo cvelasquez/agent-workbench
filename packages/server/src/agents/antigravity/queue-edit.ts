@@ -37,28 +37,74 @@ export const CLEAR_LINE = '\x15\x0b';
 const QUEUE_HINT = 'Press up to edit queued messages';
 const CLEAR_ROUNDS = 4;
 
-function isRule(line: string): boolean {
-  return /^─{8,}$/.test(line.trim());
+/** Una regla de las de la caja: desde la primera columna. Las de un mensaje mandado son mas cortas. */
+const RULE = /^─{8,}$/;
+/** La ayuda de la caja vacia: el modo, y que tecla lo cambia. */
+const MODE_HELP = /^([A-Z][a-z]+(?:-[a-z]+)*) mode: .*\(shift\+tab to cycle\)$/;
+/** La misma en una pantalla angosta, donde la CLI la corta con puntos suspensivos una columna antes del borde. */
+const CUT_MODE_HELP = /^(Accept-edits|Auto|Plan) mode: .*\.\.\.$/;
+/** La fila de teclas de un panel abierto debajo de la caja (`/model`, `/tasks`, `/context`). */
+const PANEL_KEYS = /^\s*(?:Keyboard: |[↑←]\/[↓→] )/;
+/** La del menu que completa un comando o un archivo: ahi se sigue escribiendo en la caja. */
+const COMPLETION_KEYS = /· tab Complete$/;
+
+/** La caja de Antigravity, tal como se ve en su pantalla. */
+export interface AntigravityBox {
+  /** Lo escrito en la caja, sin el `>` de la primera linea. La ayuda del modo no es algo escrito. */
+  editor: string[];
+  /** El modo que nombra esa ayuda, como lo dice la CLI (`Accept-edits`), o null si no se ve. */
+  modeHelp: string | null;
+  /** true si el pie dice que hay algo en cola. */
+  queued: boolean;
+  /** Las filas de debajo de la caja: el panel de tareas, si hay, y el pie. */
+  below: readonly string[];
+  /** El ancho de la pantalla, que es el de las reglas de la caja. */
+  width: number;
 }
 
 /**
- * El editor (las lineas entre las dos ultimas reglas, sin el `>` de la
- * primera) y si el pie dice que hay algo en cola. null si no se ve el editor.
+ * La caja de escribir: entre dos reglas del ancho de la pantalla, con un `>` en
+ * la primera fila. null si no se ve o no es para escribir: hay un menu abierto, o
+ * la CLI arranca. Con un panel abierto por un comando la caja sigue a la vista,
+ * vacia, y las teclas son del panel: tampoco es la caja.
+ *
+ * No son siempre las dos ultimas reglas (§12.21, medido con la 1.6.1): con una
+ * tarea en segundo plano va un panel debajo, cerrado por una tercera. Y la regla
+ * que separa un mensaje mandado no cuenta: es mas corta que la pantalla. El `>` va
+ * en la primera columna: la respuesta del agente, con sus citas, va sangrada.
  */
-export function readAntigravityQueueScreen(lines: readonly string[]): { editor: string[]; queued: boolean } | null {
-  const rules: number[] = [];
-  lines.forEach((line, index) => {
-    if (isRule(line)) rules.push(index);
-  });
-  const [top, bottom] = rules.slice(-2);
-  if (top === undefined || bottom === undefined) return null;
-  const raw = lines.slice(top + 1, bottom).map((line) => line.trim());
-  const first = raw[0];
-  if (first === undefined || !first.startsWith('>')) return null;
-  const editor = [first.slice(1).trim(), ...raw.slice(1)];
-  while (editor.length > 0 && editor.at(-1) === '') editor.pop();
-  const footer = lines.slice(bottom + 1);
-  return { editor, queued: footer.some((line) => line.includes(QUEUE_HINT)) };
+export function readAntigravityQueueScreen(lines: readonly string[]): AntigravityBox | null {
+  const all = lines.flatMap((line, index) => (RULE.test(line) ? [{ index, width: line.length }] : []));
+  const width = all.at(-1)?.width;
+  if (width === undefined) return null;
+  const rules = all.filter((rule) => rule.width === width).map((rule) => rule.index);
+  for (let last = rules.length - 1; last > 0; last -= 1) {
+    const top = rules[last - 1] as number;
+    const bottom = rules[last] as number;
+    if (lines[top + 1]?.startsWith('>') !== true) continue;
+    const raw = lines.slice(top + 1, bottom).map((line) => line.trim());
+    const first = raw[0] ?? '';
+    const below = lines.slice(bottom + 1);
+    if (below.some((line) => PANEL_KEYS.test(line) && !COMPLETION_KEYS.test(line))) return null;
+    const editor = [first.slice(1).trim(), ...raw.slice(1)];
+    while (editor.length > 0 && editor.at(-1) === '') editor.pop();
+    const modeHelp = editor.length === 1 ? modeHelpOf(editor[0] as string, first.length, width) : null;
+    return {
+      editor: modeHelp === null ? editor : [],
+      modeHelp,
+      queued: below.some((line) => line.includes(QUEUE_HINT)),
+      below,
+      width,
+    };
+  }
+  return null;
+}
+
+/** El modo que nombra la ayuda de la caja vacia, entera o cortada en el borde. null si la fila es otra cosa. */
+function modeHelpOf(text: string, rowLength: number, width: number): string | null {
+  const whole = MODE_HELP.exec(text)?.[1];
+  if (whole !== undefined) return whole;
+  return rowLength === width - 1 ? (CUT_MODE_HELP.exec(text)?.[1] ?? null) : null;
 }
 
 /** Sin espacios: una linea larga se corta donde cae, en medio de una palabra o no. */

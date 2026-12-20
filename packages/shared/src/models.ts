@@ -344,10 +344,14 @@ export const TERMINAL_ACTIVITIES: readonly TerminalActivity[] = [
  * pidiera. Medido con OpenCode 1.18.30: el TUI enganchado no termina, queda
  * apuntando a un puerto muerto y la pestana no dice nada. Con esto la vista lo
  * dice y ofrece relanzar.
+ *
+ * `account-check-failed`: la CLI no pudo validar la cuenta al abrir, y se queda
+ * con ese fallo aunque la red vuelva (Antigravity 1.6.1, §12.21). Tambien se
+ * cura relanzando.
  */
-export type TerminalOfflineReason = 'server-closed';
+export type TerminalOfflineReason = 'server-closed' | 'account-check-failed';
 
-export const TERMINAL_OFFLINE_REASONS: readonly TerminalOfflineReason[] = ['server-closed'];
+export const TERMINAL_OFFLINE_REASONS: readonly TerminalOfflineReason[] = ['server-closed', 'account-check-failed'];
 
 // ---------------------------------------------------------------------------
 // Parsers

@@ -52,9 +52,10 @@ const PASTE_END = '\x1b[201~';
  *
  * Es `CSI Z` —el "tab hacia atras" de toda la vida—, no una secuencia propia
  * de la CLI. Verificado contra la 2.1.260: cada pulsacion mueve un lugar en el
- * ciclo `auto -> default -> acceptEdits -> plan`.
+ * ciclo `auto -> default -> acceptEdits -> plan`. Con una CLI cuyo ciclo no es
+ * siempre el mismo la manda de a una `mode-cycle.ts`, mirando la pantalla.
  */
-const SHIFT_TAB = '\x1b[Z';
+export const SHIFT_TAB = '\x1b[Z';
 
 /** Lo que envia el mensaje. `\r`, no `\n`: es lo que manda una terminal. */
 const SUBMIT = '\r';
@@ -481,9 +482,9 @@ export function submitRefusal(input: {
  *     (`approvesPendingOnCycle`, hito 27). La tecla que cicla, con ediciones
  *     esperando permiso, cambia de modo *y las aprueba*: un clic en el combo
  *     aprobaria algo que nadie leyo. `waitingFor` es lo que la CLI publica en
- *     ese momento; sin fuente de estado es null y el pedido pasa, que es lo
- *     que el combo avisa en su titulo. Con Claude Code la capacidad es false y
- *     esto no cambia nada.
+ *     ese momento; sin fuente de estado es null y el pedido pasa: ahi lo frena
+ *     la pantalla, que se mira antes de cada tecla (`readMode`). Con Claude Code
+ *     la capacidad es false y esto no cambia nada.
  *  2. **Un destino fuera del ciclo**: mandar la tecla sin saber a donde lleva
  *     deja a la pestana en un modo que nadie pidio.
  */

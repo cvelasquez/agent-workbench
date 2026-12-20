@@ -26,8 +26,14 @@
  * dar con la del pid de la pty (medido: coincide 4 de 4). Ese archivo es de la
  * CLI y no se borra nunca.
  *
+ * **Y si la CLI pudo validar la cuenta al abrir** (§12.21, medido con la 1.6.1).
+ * Abierta sin red, escribe `Validation failed:` y se queda con ese fallo: cada
+ * mensaje la vuelve a mostrar en su pantalla sin intentar ni una conexion,
+ * aunque la red vuelva y su comprobacion de fondo ya funcione. Solo la cura
+ * relanzarla, y la app lo ofrece (`onAccountCheckFailed`).
+ *
  * El log trae el texto de los prompts y el email de la cuenta: de cada linea se
- * aplican las dos expresiones de abajo y nada mas. No se guarda, no se loguea y
+ * aplican las tres expresiones de abajo y nada mas. No se guarda, no se loguea y
  * no se reenvia ninguna.
  */
 
@@ -38,6 +44,12 @@ import { cliLogRoot } from './paths.js';
 export const CONVERSATION_LINE =
   /\] (?:Created|Streaming) conversation ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/i;
 export const PID_LINE = /\] Starting language server process with pid (\d+)\s*$/;
+/**
+ * La validacion de la cuenta que fallo al abrir. Anclada al principio de la
+ * linea, con el nivel de error y el archivo que la escribe: un prompt que la
+ * cite va en otra linea (`HandleUserInput called with text: …`).
+ */
+export const ACCOUNT_CHECK_FAILED_LINE = /^E\d{4} [\d:.]+\s+\d+ server_oauth\.go:\d+\] Validation failed: /;
 
 /** Cada cuanto se mira el log. La barra de pestanas no necesita menos. */
 export const LOG_POLL_INTERVAL_MS = 1_000;
@@ -167,6 +179,8 @@ export interface LogWatcherOptions {
   initialId: string | null;
   /** Una conversacion distinta de la anterior. */
   onConversation(conversationId: string): void;
+  /** La CLI no pudo validar la cuenta al abrir y no va a contestar hasta relanzarla. Una vez. */
+  onAccountCheckFailed?(): void;
   /** Para los avisos: un pedazo del id de la pestana. */
   label?: string;
   intervalMs?: number;
@@ -193,6 +207,7 @@ export class LogWatcher {
   private current: string | null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private dueAt = 0;
+  private accountCheckFailed = false;
   private running: Promise<void> | null = null;
   private disposed = false;
 
@@ -328,6 +343,14 @@ export class LogWatcher {
     // Una pasada que termino despues de soltar la pestana no avisa a nadie.
     if (this.disposed) return;
     for (const line of lines) {
+      if (!this.accountCheckFailed && ACCOUNT_CHECK_FAILED_LINE.test(line)) {
+        this.accountCheckFailed = true;
+        try {
+          this.options.onAccountCheckFailed?.();
+        } catch (error) {
+          console.warn('[antigravity] the account check listener failed:', error);
+        }
+      }
       const match = CONVERSATION_LINE.exec(line);
       const id = match?.[1]?.toLowerCase();
       if (id === undefined || id === this.current) continue;

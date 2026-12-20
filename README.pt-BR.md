@@ -370,9 +370,9 @@ desconhecido e os medidores ficam vazios. Para ativá-la:
 1. Abra uma aba do Antigravity e clique em **Configurar**, ao lado do medidor.
 2. Copie a linha que aparece e adicione-a ao que
    `~/.gemini/antigravity-cli/settings.json` já tem. O app não edita esse
-   arquivo: quem edita é você, ou um agente de IA por você. **Pedir ao agente
-   que configure** abre uma nova aba do Antigravity e envia o pedido; **Copiar
-   pedido para o seu agente** o copia para qualquer outro agente.
+   arquivo: quem edita é você, ou um agente de IA por você: **Copiar pedido
+   para o seu agente** copia o pedido. Desde a versão 1.5.24, o agente do
+   próprio Antigravity não pode editar essa pasta: entregue-o a outro agente.
 3. Em alguns segundos, ou com **Verificar**, o diálogo mostra **Configurada**.
 
 A linha executa um pequeno script guardado na pasta do próprio app. Ele salva só

@@ -1,9 +1,10 @@
 /**
  * Los modos de permiso de Antigravity CLI con los nombres de la app.
  *
- * `PermissionMode` no se ensancha para esta CLI: sus tres modos ya tienen
- * equivalente con el mismo significado, y se traducen en los dos bordes —el
- * argumento `--mode` al lanzar y el `cycle_mode` que publica la status line—.
+ * `PermissionMode` no se ensancha para esta CLI: sus modos ya tienen
+ * equivalente con el mismo significado, y se traducen en los bordes: el
+ * argumento `--mode` al lanzar, el `cycle_mode` que publica la status line y lo
+ * que dice su pantalla (`mode-screen.ts`).
  */
 
 import type { PermissionMode } from '@agent-workbench/shared';
@@ -12,7 +13,7 @@ import type { PermissionMode } from '@agent-workbench/shared';
  * El valor de `--mode` para un modo, o null si no hay que pasar ninguno.
  *
  * `--help` de la 1.2.2 acepta `accept-edits` y `plan`: `default` es no pasar
- * nada, y `auto` no existe en esta CLI.
+ * nada. `auto` existe desde la 1.4.4, y la app no lanza ninguna pestana en el.
  */
 export function toCliMode(mode: PermissionMode): string | null {
   if (mode === 'acceptEdits') return 'accept-edits';
@@ -38,5 +39,6 @@ export function fromCycleMode(cycleMode: string | null, agentState: string | nul
   }
   if (cycleMode === 'accept-edits') return 'acceptEdits';
   if (cycleMode === 'plan') return 'plan';
+  if (cycleMode === 'auto') return 'auto';
   return null;
 }

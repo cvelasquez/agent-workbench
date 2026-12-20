@@ -4,8 +4,8 @@
  *
  * Son configuracion, no marca (regla 2.3). Todo medido el 14-09-2026 contra la
  * 1.2.2, con un home falso (hito 27, paso 0), y vuelto a medir con la 1.3.6 el
- * 15-10-2026 (CLAUDE.md 12.12): donde un valor sale de la documentacion y no de
- * una medicion, se dice.
+ * 15-10-2026 (CLAUDE.md 12.12) y con la 1.6.1 el 20-12-2026 (§12.21): donde un
+ * valor sale de la documentacion y no de una medicion, se dice.
  */
 
 import type { EffortOption, ModelOption, PermissionMode } from '@agent-workbench/shared';
@@ -28,7 +28,7 @@ export const ANTIGRAVITY_INSTALL_URL = 'https://antigravity.google/docs/cli/gett
 export const ANTIGRAVITY_LAUNCH_MODE: PermissionMode = 'acceptEdits';
 
 /**
- * El ciclo de `shift+tab`, en el orden de la app.
+ * El ciclo de `shift+tab` hasta la 1.4.3, en el orden de la app.
  *
  * Medido dos vueltas desde `--mode accept-edits`: `accept-edits -> plan ->
  * default -> accept-edits`. Es el mismo ciclo de tres empezando por otro lado.
@@ -36,6 +36,17 @@ export const ANTIGRAVITY_LAUNCH_MODE: PermissionMode = 'acceptEdits';
  * con guion; la traduccion vive en `mode-names.ts`.
  */
 export const ANTIGRAVITY_MODE_CYCLE: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan'];
+
+/**
+ * El ciclo desde la 1.4.4, que trajo el modo automatico a Windows (§12.21).
+ *
+ * Es lo que se puede elegir, **no una cuenta de teclas**: `auto` entra al ciclo
+ * unos 4 segundos despues de abrir la CLI (medido con la 1.6.1), y segun sus
+ * notas solo con Windows 11 24H2 o mas nuevo y una cuenta personal de Google. El
+ * modo se cambia mirando la pantalla (`mode-screen.ts`), y si la CLI no lo
+ * ofrece se dice.
+ */
+export const ANTIGRAVITY_AUTO_MODE_CYCLE: readonly PermissionMode[] = ['default', 'acceptEdits', 'auto', 'plan'];
 
 const model = (value: string, label: string): ModelOption => ({
   value,
@@ -51,39 +62,38 @@ const model = (value: string, label: string): ModelOption => ({
  * `value` es el slug **con** el esfuerzo: medido, `/model gemini-3.8-flash`
  * falla pidiendo el esfuerzo ("available: low, medium, high") y
  * `/model gemini-3.8-flash-low` funciona. La familia es la etiqueta completa,
- * porque es lo que la CLI escribe de vuelta —en `settings.json`, en el aviso de
- * cambio de modelo del historial y en la status line—: `Gemini 3.8 Flash (Low)`.
+ * porque es lo que la CLI escribe de vuelta (en `settings.json`, en el aviso de
+ * cambio de modelo del historial y en la status line): `Gemini Helium (Low)`.
  * Dos avisos: `/model` y `/effort` **guardan** el elegido como predeterminado de
  * la CLI, y la lista es la de una cuenta en una fecha. Sin ventana: la da la
  * status line.
  *
- * Re-medida con la 1.3.6 el 15-10-2026: de los 14 del 14-09-2026 quedan 6. Los
- * de Gemini 3.7 Flash, 3.6 Flash y 3.1 Pro ya no estan, y elegirlos da
- * `Invalid model "gemini-3.7-flash-low" (available: …)` sin cambiar nada. El
- * binario conoce otros (Gemini 4 Argon, Claude Opus 5.5) que esta cuenta no
- * ofrece.
+ * Re-medida con la 1.6.1 el 20-12-2026 (§12.21): de los 6 de la 1.3.6 no queda
+ * ninguno, y elegirlos da `Invalid model "…" (available: …)` sin cambiar nada.
+ * El slug de Hydrogen lleva un 4 que su etiqueta no dice. El binario conoce
+ * otros (Gemini 4 Neon, Gemini 4 Carbon) que esta cuenta no ofrece.
  */
 export const ANTIGRAVITY_MODEL_OPTIONS: readonly ModelOption[] = [
-  model('gemini-3.8-flash-high', 'Gemini 3.8 Flash (High)'),
-  model('gemini-3.8-flash-medium', 'Gemini 3.8 Flash (Medium)'),
-  model('gemini-3.8-flash-low', 'Gemini 3.8 Flash (Low)'),
-  model('claude-sonnet-4-6', 'Claude Sonnet 4.6 (Thinking)'),
-  model('claude-opus-4-6-thinking', 'Claude Opus 4.6 (Thinking)'),
-  model('gpt-oss-120b-medium', 'GPT-OSS 120B (Medium)'),
+  model('gemini-helium-high', 'Gemini Helium (High)'),
+  model('gemini-helium-xhigh', 'Gemini Helium (XHigh)'),
+  model('gemini-helium-medium', 'Gemini Helium (Medium)'),
+  model('gemini-helium-low', 'Gemini Helium (Low)'),
+  model('gemini-4-hydrogen-high', 'Gemini Hydrogen (High)'),
+  model('gemini-4-hydrogen-xhigh', 'Gemini Hydrogen (XHigh)'),
+  model('gemini-4-hydrogen-medium', 'Gemini Hydrogen (Medium)'),
+  model('gemini-4-hydrogen-low', 'Gemini Hydrogen (Low)'),
 ];
 
 /**
- * Lo que acepta `/effort` (medido con `medium` y `high`; `low` segun `--help`).
- *
- * La 1.3.6 anuncia ademas `xhigh` y `max` en `--effort`, pero ningun modelo de
- * la lista los acepta: `/effort xhigh` responde `gemini-3.8-flash has no
- * "xhigh" effort (available: low, medium, high)`, y con Claude Sonnet 4.6
- * "Effort isn't adjustable" (medido el 15-10-2026).
+ * Lo que acepta `/effort`. `xhigh` desde que los modelos de la lista lo tienen
+ * (medido con la 1.6.1 el 20-12-2026): con los de antes lo rechazaba. `max`,
+ * que `--help` tambien anuncia, lo rechazan todos.
  */
 export const ANTIGRAVITY_EFFORT_OPTIONS: readonly EffortOption[] = [
   { value: 'low', label: 'Bajo' },
   { value: 'medium', label: 'Medio' },
   { value: 'high', label: 'Alto' },
+  { value: 'xhigh', label: 'Muy alto' },
 ];
 
 /**

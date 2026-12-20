@@ -218,6 +218,8 @@ export class AntigravitySessionFollower implements SessionFollower {
     this.jsonl = new JsonlFollower(file, this.mapper, {
       fingerprintBytes: TRANSCRIPT_FINGERPRINT_BYTES,
       maxEvents: this.maxEvents,
+      // El aviso de un fallo del que el modelo se recupero queda sin partes (§12.21).
+      isVisible: (event) => event.parts.length > 0,
     });
   }
 

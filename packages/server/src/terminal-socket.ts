@@ -96,11 +96,13 @@ import {
   MAX_IMAGES_PER_SUBMIT,
 } from './paste-store.js';
 import { LIVE_QUESTION_ID_PREFIX } from './live-question.js';
+import { MODE_JOIN_WINDOW_MS, cycleToMode, type ModeCycleFailure, type ModeCycleOutcome } from './mode-cycle.js';
 import {
   ANSWER_KEY_INTERVAL_MS,
   ANSWER_MENU_CHANGED_TEXT,
   ANSWER_NOT_PENDING_TEXT,
   CLEAR_EDITOR,
+  SHIFT_TAB,
   answerFailureText,
   answerKeysRefusal,
   buildAnswerKeys,
@@ -205,6 +207,20 @@ function queueEditFailureText(reason: QueueEditFailure): ServerText {
       return serverText('queueEditNotCleared');
     case 'gone':
       return serverText('queueEditNoCli');
+  }
+}
+
+/** Lo que se le dice al usuario cuando la pestana no llego al modo que pidio (§5.4.2). */
+function modeCycleFailureText(reason: ModeCycleFailure, key: string): ServerText {
+  switch (reason) {
+    case 'menu':
+      return serverText('modeMenuOpen');
+    case 'unreadable':
+      return serverText('modeUnreadable', { key });
+    case 'not-offered':
+      return serverText('modeNotOffered');
+    case 'gone':
+      return serverText('terminalGone');
   }
 }
 
@@ -2557,6 +2573,55 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           if (plan.kind === 'none') break;
           if (plan.kind === 'refused') {
             sendError(socket, 'mode-failed', plan.text);
+            break;
+          }
+          /*
+            Con una CLI cuyo ciclo no es siempre el mismo, contar lleva a un
+            modo que nadie pidio: se aprieta de a una mirando la pantalla
+            (20-12-2026, §5.4.2). Por la fila y sin cortarse, como lo de abajo.
+            El combo muestra el pedido enseguida, y al terminar, el real.
+          */
+          const readMode = adapterOf(message.terminalId)?.readMode;
+          if (readMode !== undefined) {
+            const { terminalId, mode: target } = message;
+            if (registry.get(terminalId)?.alive !== true) {
+              sendError(socket, 'terminal-asleep', serverText('terminalAsleep'));
+              break;
+            }
+            const turn = conversations.holdPermissionMode(terminalId, target);
+            void writeQueue.enqueue(
+              terminalId,
+              async () => {
+                let outcome: ModeCycleOutcome = { kind: 'failed', reason: 'gone', mode: null };
+                const screen = registry.watchScreen(terminalId);
+                try {
+                  if (screen !== null) {
+                    outcome = await cycleToMode({
+                      io: {
+                        write: (data) => registry.write(terminalId, data),
+                        screen: () => screen.lines(),
+                        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+                        now: Date.now,
+                      },
+                      read: readMode,
+                      key: SHIFT_TAB,
+                      target,
+                      joinUntil: (registry.launchedAtOf(terminalId) ?? 0) + MODE_JOIN_WINDOW_MS,
+                    });
+                  }
+                } catch (error) {
+                  console.warn(`[mode] ${terminalId.slice(0, 8)}:`, error);
+                } finally {
+                  screen?.dispose();
+                  conversations.settlePermissionMode(terminalId, outcome.mode ?? current, turn);
+                }
+                debugLog('write', `mode of ${terminalId.slice(0, 8)} to ${target}: ${JSON.stringify(outcome)}`);
+                if (outcome.kind === 'failed') {
+                  sendError(socket, 'mode-failed', modeCycleFailureText(outcome.reason, cycle.keyLabel));
+                }
+              },
+              { interruptible: false },
+            );
             break;
           }
           const { keys } = plan;

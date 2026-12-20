@@ -11,11 +11,13 @@
  * Tres decisiones, cada una medida contra la 1.2.2 (hito 27, paso 0):
  *
  *  - **"Esperando" es `tool_confirmation_pending`**, que vale true exactamente
- *    mientras el menu de permiso esta abierto. `agent_state` no tiene un valor
- *    de espera: con el menu abierto dice `tool_use`.
+ *    mientras el menu de permiso esta abierto. Con una pregunta del agente
+ *    abierta vale false, y lo que lo dice es `agent_state`: `tool_use` (§12.21,
+ *    medido con la 1.6.1). Corriendo una herramienta dice `working`.
  *  - **El medidor es `total_input_tokens`**: es lo que la CLI divide por la
  *    ventana para su porcentaje, y no acumula entre peticiones. El porcentaje
  *    y `current_usage` quedan de respaldo, por si una version deja de mandarlo.
+ *    La ventana no siempre es la que publica (`contextWindowOf`).
  *  - **Estado y modo solo de ESTE proceso.** Un archivo sobrevive a la pestana
  *    (se conserva al salir la CLI, al cerrar y al apagar, por los tokens: R27-4;
  *    y un cierre abrupto del servidor no borra nada): lo que dice solo cuenta si
@@ -56,8 +58,18 @@ export const STATUS_RECORD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Un temporal del script que quedo de un rename fallido. */
 const STALE_TEMP_MAX_AGE_MS = 60 * 60 * 1000;
 
-/** La etiqueta de espera, la misma que usa Claude Code (`cli-status.ts`). */
+/** Las etiquetas de espera, las mismas que usa Claude Code (`cli-status.ts`). */
 export const PERMISSION_PROMPT = 'permission prompt';
+export const QUESTION_PROMPT = 'input needed';
+
+/**
+ * Los `agent_state` con los que el agente termino y la caja esta libre (§12.21).
+ * `reviewing` es que ademas dejo un documento para revisar, como el plan del modo
+ * Plan: tomarlo por trabajando dejaba la pestana ocupada para siempre. `error`
+ * sale de la documentacion de la CLI y no se vio nunca: sin red, mientras
+ * reintenta, dice `working`.
+ */
+const FREE_STATES: ReadonlySet<string> = new Set(['idle', 'reviewing', 'error']);
 
 export interface StatusRecordUsage {
   inputTokens: number | null;
@@ -140,21 +152,44 @@ export function parseStatusRecord(value: unknown, conversationId: string): Statu
 export function activityOf(record: StatusRecord | null): AgentStatus {
   if (record === null) return { activity: 'unknown', waitingFor: null };
   if (record.toolConfirmationPending) return { activity: 'waiting', waitingFor: PERMISSION_PROMPT };
-  if (record.agentState === 'idle') return { activity: 'idle', waitingFor: null };
+  if (record.agentState === 'tool_use') return { activity: 'waiting', waitingFor: QUESTION_PROMPT };
+  if (record.agentState !== null && FREE_STATES.has(record.agentState)) return { activity: 'idle', waitingFor: null };
   return { activity: 'busy', waitingFor: null };
+}
+
+/**
+ * La ventana con la que la CLI calcula su porcentaje.
+ *
+ * Desde la 1.6.1 no es `context_window_size` (§12.21): con Helium y Hydrogen
+ * publica 1 048 576 y el porcentaje sale sobre 512 000 (30 de 30 registros, sin
+ * error). Con la publicada, la barra de la app decia la mitad que la de la CLI.
+ * Se despeja del porcentaje solo si da un numero redondo: con uno que una version
+ * publique redondeado daria cualquier cosa, y vale la publicada.
+ */
+function contextWindowOf(window: StatusRecord['contextWindow']): number | null {
+  const size = window.size !== null && window.size > 0 ? window.size : null;
+  const tokens = window.totalInputTokens ?? 0;
+  const used = window.usedPercentage ?? 0;
+  if (size === null || tokens <= 0 || used <= 0) return size;
+  const exact = (tokens * 100) / used;
+  const whole = Math.round(exact);
+  const isRound = Math.abs(exact - whole) < 1e-3 && (whole % 1000 === 0 || whole % 1024 === 0);
+  // Uno redondeado que cierra con la ventana publicada no dice que sea otra.
+  const matchesSize = Math.abs(used - Number(used.toFixed(2))) < 1e-9 && Math.abs(used - (tokens * 100) / size) <= 0.5;
+  return isRound && whole < size && !matchesSize ? whole : size;
 }
 
 /**
  * El uso del contexto segun la status line.
  *
- * La barra es `total_input_tokens` (medido: `used_percentage` es exactamente
- * eso sobre la ventana, sin la salida, y no acumula). Si falta, el porcentaje
- * por la ventana; si tambien, lo que leyo la ultima peticion. Los acumulados
- * van en 0: la CLI no publica ninguno.
+ * La barra es `total_input_tokens` (medido: `used_percentage` sale exactamente
+ * de eso, sin la salida, y no acumula), sobre la ventana de `contextWindowOf`. Si
+ * falta, el porcentaje por la ventana; si tambien, lo que leyo la ultima
+ * peticion. Los acumulados van en 0: la CLI no publica ninguno.
  */
 export function usageFromRecord(record: StatusRecord, base: ContextUsage): ContextUsage {
   const window = record.contextWindow;
-  const size = window.size !== null && window.size > 0 ? window.size : null;
+  const size = contextWindowOf(window);
   const current = window.currentUsage;
 
   let tokens = 0;
@@ -228,8 +263,14 @@ export class AntigravityStatusStore {
     this.launches.set(conversationId.toLowerCase(), launchedAt);
   }
 
-  detach(conversationId: string): void {
-    this.launches.delete(conversationId.toLowerCase());
+  /**
+   * La conversacion ya no corre en la pty lanzada en `launchedAt`. Si otra la
+   * tomo despues, sigue siendo de esa: la CLI vieja termina de soltar despues de
+   * que la relanzada la ato (§12.21).
+   */
+  detach(conversationId: string, launchedAt: number): void {
+    const key = conversationId.toLowerCase();
+    if (this.launches.get(key) === launchedAt) this.launches.delete(key);
   }
 
   /** El ultimo registro leido, sea de cuando sea. */

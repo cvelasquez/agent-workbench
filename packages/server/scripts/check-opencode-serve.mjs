@@ -1578,15 +1578,16 @@ const client = new OpenCodeServeClient(mainEndpoint, undefined, { reconnectDelay
       wakeActionFor({ launching: true, alive: true, offlineReason: 'server-closed' }),
       wakeActionFor({ launching: true, alive: false, offlineReason: null }),
       wakeActionFor({ launching: false, alive: false, offlineReason: 'server-closed' }),
+      wakeActionFor({ launching: false, alive: true, offlineReason: 'account-check-failed' }),
     ];
-    check('O13 wakeActionFor: dormida -> spawn; viva -> none; viva con el servidor cerrado -> restart; lanzandose -> none',
-      same(actions, ['spawn', 'none', 'restart', 'none', 'none', 'spawn']), show(actions));
+    check('O13 wakeActionFor: dormida -> spawn; viva -> none; viva con el servidor cerrado o sin cuenta validada -> restart; lanzandose -> none',
+      same(actions, ['spawn', 'none', 'restart', 'none', 'none', 'spawn', 'restart']), show(actions));
 
     const parsed = parseServerMessage(JSON.stringify({ type: 'terminal.activity', terminalId: 't', activity: 'offline', offlineReason: 'server-closed' }));
     const unknownReason = parseServerMessage(JSON.stringify({ type: 'terminal.activity', terminalId: 't', activity: 'offline', offlineReason: 'otro' }));
     const wrongActivity = parseServerMessage(JSON.stringify({ type: 'terminal.activity', terminalId: 't', activity: 'busy', offlineReason: 'server-closed' }));
     check('O13 protocolo terminal.activity: el motivo viaja con offline; uno desconocido o con otra actividad se descarta sin perder el mensaje',
-      same(TERMINAL_OFFLINE_REASONS, ['server-closed']) && same(parsed, { type: 'terminal.activity', terminalId: 't', activity: 'offline', offlineReason: 'server-closed' }) &&
+      same(TERMINAL_OFFLINE_REASONS, ['server-closed', 'account-check-failed']) && same(parsed, { type: 'terminal.activity', terminalId: 't', activity: 'offline', offlineReason: 'server-closed' }) &&
       same(unknownReason, { type: 'terminal.activity', terminalId: 't', activity: 'offline' }) && same(wrongActivity, { type: 'terminal.activity', terminalId: 't', activity: 'busy' }),
       show({ parsed, unknownReason, wrongActivity }));
 
@@ -1595,9 +1596,14 @@ const client = new OpenCodeServeClient(mainEndpoint, undefined, { reconnectDelay
       ui.serverClosedBarState({ offlineReason: 'server-closed', alive: false, relaunching: false }),
       ui.serverClosedBarState({ offlineReason: null, alive: true, relaunching: false }),
       ui.serverClosedBarState({ offlineReason: null, alive: false, relaunching: true }),
+      ui.serverClosedBarState({ offlineReason: 'account-check-failed', alive: true, relaunching: false }),
     ];
-    check('O13 la barra: con el motivo y la CLI viva ofrece relanzar; relanzando gana aunque la CLI vieja ya salio; sin motivo, nada',
-      same(states, ['offer', null, null, 'relaunching']), show(states));
+    check('O13 la barra: con un motivo y la CLI viva ofrece relanzar; relanzando gana aunque la CLI vieja ya salio; sin motivo, nada',
+      same(states, ['offer', null, null, 'relaunching', 'offer']), show(states));
+    check('O13 la barra de la cuenta sin validar dice que paso y que hacer, con la etiqueta de la CLI',
+      ui.serverClosedBarText('Antigravity', 'account-check-failed') === 'Antigravity no pudo validar tu cuenta al abrir (¿estaba sin internet?) y no va a responder hasta que la relances.' &&
+      ui.serverClosedBarText(null, 'account-check-failed') === 'La CLI no pudo validar tu cuenta al abrir (¿estaba sin internet?) y no va a responder hasta que la relances.' &&
+      ui.serverClosedBarText('OpenCode', 'server-closed') === ui.serverClosedBarText('OpenCode'), show(ui.serverClosedBarText('Antigravity', 'account-check-failed')));
     check('O13 la barra lo dice en una frase, con la etiqueta de la CLI, y el boton dice Relanzar',
       ui.serverClosedBarText('OpenCode') === 'El servidor de OpenCode se cerró y esta pestaña quedó sin conexión.' &&
       ui.serverClosedBarText(null) === 'El servidor de la CLI se cerró y esta pestaña quedó sin conexión.' &&
@@ -1652,19 +1658,29 @@ const client = new OpenCodeServeClient(mainEndpoint, undefined, { reconnectDelay
       /status\.subscribe\(sessionId, \(current, offlineReason\) => \{\s*this\.setActivity\(terminalId, current === null \? 'offline' : current\.activity, current === null \? \(offlineReason \?\? null\) : null\);/.test(registrySource) &&
       /offlineReason: this\.activity\.offlineReasonOf\(terminalId\),/.test(registrySource) &&
       /if \(action === 'restart' && !\(await this\.endSessionForRestart\(entry\)\)\) \{/.test(registrySource));
+    check('O13 fuente: un lanzamiento que avisa que no puede seguir (reportOffline) queda sin conexion con su motivo hasta el proximo, y el estado publicado no lo pisa',
+      /reportOffline: \(reason\) => this\.reportLaunchProblem\(terminalId, launchedAt, reason\),/.test(registrySource) &&
+      /entry\.launchProblem = null;\s*this\.watchActivity\(entry\);/.test(registrySource) &&
+      /if \(entry\.launchProblem !== null\) \{\s*this\.setActivity\(terminalId, 'offline', entry\.launchProblem\);\s*return;\s*\}/.test(registrySource));
+    check('O13 fuente: el aviso de un lanzamiento anterior, o sin proceso, no cuenta',
+      /private reportLaunchProblem\([^)]*\): void \{\s*const entry = this\.terminals\.get\(terminalId\);\s*if \(entry === undefined \|\| entry\.session === null \|\| entry\.launchedAt !== launchedAt\) return;/.test(registrySource));
+    check('O13 fuente: la barra dice el motivo que trae la pestana, y relanzando el que tenia al pedirlo',
+      /serverClosedBarText\(activeAgentInfo\?\.label \?\? null, activeOfflineReason\)/.test(appSource) &&
+      /offlineReasons\.get\(activeTerminalId\) \?\? relaunching\.get\(activeTerminalId\) \?\? null/.test(appSource) &&
+      /relaunchReasons\.current\.set\(terminalId, reason\);/.test(workspaceSource));
     check('O13 fuente: el socket manda el motivo por evento y al conectar',
       /\{ type: 'terminal\.activity', terminalId, activity, offlineReason \}/.test(socketSource) &&
       /send\(socket, \{ type: 'terminal\.activity', \.\.\.entry \}\);/.test(socketSource));
     check('O13 fuente: la vista dibuja la barra con Relanzar = despertar, y el cuadro se apaga con su texto',
       /<ServerClosedBar text=\{serverClosed\.text\} relaunching=\{serverClosed\.state === 'relaunching'\} onRelaunch=\{onWakeCli\} \/>/.test(viewSource) &&
       /const blockedReason =\s*serverClosedNotice \?\?/.test(appSource) &&
-      /if \(offlineReasonsRef\.current\.get\(terminalId\) === 'server-closed'\) \{/.test(workspaceSource) &&
+      /const reason = offlineReasonsRef\.current\.get\(terminalId\);\s*if \(reason !== undefined\) \{/.test(workspaceSource) &&
       /const relaunches = advanceRelaunches\(relaunchPhases\.current, message\.terminals\);/.test(workspaceSource));
     // Desde el hito 31 tambien las pestanas provisionales: su `terminal.opened`
     // viaja por el socket que recibio el pedido, asi que con el socket caido no
     // llega nunca y quedarian en la barra para siempre.
     check('O13 fuente: al reconectar se sueltan "Relanzando…", "Abriendo…" y las provisionales: el error o la lista del medio pudieron perderse con el socket viejo',
-      /const offReopen = connection\.onReopen\(\(\) => \{(?:\s*\/\/[^\n]*)*\s*dropAllPending\(\);\s*setWaking\(\(current\) => \(current\.size === 0 \? current : new Set\(\)\)\);\s*if \(relaunchPhases\.current\.size > 0\) \{\s*relaunchPhases\.current = new Map\(\);\s*setRelaunching\(new Set\(\)\);\s*\}\s*\}\);/.test(workspaceSource) &&
+      /const offReopen = connection\.onReopen\(\(\) => \{(?:\s*\/\/[^\n]*)*\s*dropAllPending\(\);\s*setWaking\(\(current\) => \(current\.size === 0 \? current : new Set\(\)\)\);\s*if \(relaunchPhases\.current\.size > 0\) \{\s*relaunchPhases\.current = new Map\(\);\s*setRelaunching\(relaunchingNow\(relaunchPhases\.current\)\);\s*\}\s*\}\);/.test(workspaceSource) &&
       /offReopen\(\);\s*connection\.close\(\);/.test(workspaceSource));
   }
 }

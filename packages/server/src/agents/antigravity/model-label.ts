@@ -2,7 +2,7 @@
  * Como nombra Antigravity CLI al modelo que corre.
  *
  * No por slug sino por etiqueta, con el esfuerzo entre parentesis:
- * `Gemini 3.8 Flash (High)`. Asi lo escribe en `settings.json`, en la status
+ * `Gemini 3.8 Flash (High)`, `Gemini Helium (XHigh)`. Asi lo escribe en `settings.json`, en la status
  * line y en el aviso que le deja al modelo en el historial cuando cambia:
  *
  *   The user changed setting `Model Selection` from None to Gemini 3.8 Flash (High). No need to comment…
@@ -14,11 +14,11 @@
 export interface ModelLabelParts {
   /** La etiqueta sin el esfuerzo. */
   model: string;
-  /** `low`, `medium` o `high`, o null si la etiqueta no lo trae. */
+  /** `low`, `medium`, `high` o `xhigh`, o null si la etiqueta no lo trae. */
   effort: string | null;
 }
 
-const EFFORT_SUFFIX = /^(.*?)\s*\((low|medium|high)\)\s*$/i;
+const EFFORT_SUFFIX = /^(.*?)\s*\((low|medium|high|xhigh)\)\s*$/i;
 
 /**
  * Separa el esfuerzo de la etiqueta. `Claude Sonnet 4.6 (Thinking)` no lo

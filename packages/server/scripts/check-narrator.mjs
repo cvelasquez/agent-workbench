@@ -120,6 +120,9 @@ const text = (value) => ({ kind: 'text', text: value, truncated: false });
   check('1.8 un enlace con texto se dice por su texto',
     say('**Descarga:** [el AAB](https://expo.dev/artifacts/eas/x.aab) (vence el 07-12-2026).') === 'Descarga: el AAB (vence el 07-12-2026).',
     say('**Descarga:** [el AAB](https://expo.dev/artifacts/eas/x.aab) (vence el 07-12-2026).'));
+  check('1.8b un archivo de la PC se dice por su nombre, tambien con espacios en la ruta (Antigravity, §12.21)',
+    say('Creé [index.html](file:///C:/Users/Ana Paz/demo (copia)/index.html) y [la guía](file:///C:/demo/guia.md).') === 'Creé index.html y la guía.',
+    say('Creé [index.html](file:///C:/Users/Ana Paz/demo (copia)/index.html) y [la guía](file:///C:/demo/guia.md).'));
   check('1.9 una URL suelta es "un enlace"',
     say('Descarga: https://expo.dev/artifacts/eas/NHhhLOStFmoaIwcUDLkl.aab (vence)') === 'Descarga: un enlace (vence)',
     say('Descarga: https://expo.dev/artifacts/eas/NHhhLOStFmoaIwcUDLkl.aab (vence)'));

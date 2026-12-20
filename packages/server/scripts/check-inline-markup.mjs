@@ -6,12 +6,18 @@
  * Cubre lo que no se ve a ojo: el orden de las alternativas —que una URL
  * dentro de `codigo` no se convierta, que el enlace de markdown le gane a la
  * URL que lleva adentro— y el recorte de lo que en realidad era de la frase y
- * no de la direccion.
+ * no de la direccion. Y los enlaces `file:///` (seccion 9, §6.33).
  *
- * Importa el modulo de la interfaz: no tiene JSX justamente para esto.
+ * Importa el modulo de la interfaz, que no tiene JSX justamente para esto. La
+ * seccion 9 dibuja ademas `Markdown.tsx` con react-dom/server, por `tsImport`.
  */
 
-import { nextInlineToken, nextUrl, parseMarkdownLink, trimUrl } from '../../web/src/inline-markup.ts';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { tsImport } from 'tsx/esm/api';
+import * as inlineMarkup from '../../web/src/inline-markup.ts';
+
+const { nextInlineToken, nextUrl, parseMarkdownLink, trimUrl } = inlineMarkup;
 
 let failures = 0;
 const check = (label, ok, extra = '') => {
@@ -169,6 +175,48 @@ check(
   'el parentesis de la frase queda afuera',
   nextUrl('(ver https://x.dev/a) despues')?.href === 'https://x.dev/a',
 );
+
+// --- 9. Un archivo de la PC: `file:///…` -------------------------------------
+//
+// Asi nombra Antigravity cada archivo que toca (§12.21). En el hilo se veia el
+// marcado crudo, con la ruta entera tapando el mensaje.
+{
+  const { parseFileLink } = inlineMarkup;
+  const file = (raw) => JSON.stringify(parseFileLink(raw));
+  const is = (label, path) => JSON.stringify({ label, path });
+  check('9.1 la etiqueta y la ruta, con la unidad de Windows o sin ella',
+    file('[index.html](file:///C:/Users/ana/demo/index.html)') === is('index.html', 'C:/Users/ana/demo/index.html') &&
+      file('[app.ts](file:///home/ana/demo/src/app.ts#L10-L20)') === is('app.ts', '/home/ana/demo/src/app.ts#L10-L20') &&
+      file('[a](file://localhost/home/ana/a.md)') === is('a', '/home/ana/a.md'),
+    file('[index.html](file:///C:/Users/ana/demo/index.html)'));
+  check('9.2 decodificada: los espacios y la unidad codificada; un % suelto queda como esta',
+    file('[guia](file:///d%3A/Mi%20Proyecto/gu%C3%ADa.md)') === is('guia', 'd:/Mi Proyecto/guía.md') && file('[x](file:///C:/a/100%.md)') === is('x', 'C:/a/100%.md'));
+  check('9.3 con espacios o parentesis sin codificar, como los deja un modelo',
+    file('[guia](file:///C:/Users/Ana Paz/demo (copia)/guia.md)') === is('guia', 'C:/Users/Ana Paz/demo (copia)/guia.md') && file('[guia](<file:///C:/Mi Proyecto/guia.md>)') === is('guia', 'C:/Mi Proyecto/guia.md'));
+  check('9.4 otra direccion, una relativa o un archivo de otra maquina no lo son',
+    ['[x](https://x.dev/a)', '[x](docs/a.md)', '[x](file://servidor/compartida/a.md)', '[x](file:a.md)', '[x](file://)', 'file:///C:/a.md'].every((raw) => parseFileLink(raw) === null));
+  const tokens = tokenize('Creé [index.html](file:///C:/Users/Ana Paz/demo/index.html) y [a.css](file:///C:/demo/a.css), listo.');
+  check('9.5 en una frase, cada uno termina en su parentesis, y nunca es una direccion que navega',
+    JSON.stringify(tokens.map((token) => token.kind)) === JSON.stringify(['text', 'plain', 'text', 'plain', 'text']) && tokens[4].text === ', listo.', JSON.stringify(tokens));
+
+  // Dibujado de verdad: el componente del hilo.
+  const { Markdown } = await tsImport('../../web/src/Markdown.tsx', { parentURL: import.meta.url, tsconfig: fileURLToPath(new URL('../../web/tsconfig.json', import.meta.url)) });
+  const webRequire = createRequire(new URL('../../web/src/Markdown.tsx', import.meta.url));
+  const { createElement } = webRequire('react');
+  const { renderToStaticMarkup } = webRequire('react-dom/server');
+  const draw = (text, props = {}) => renderToStaticMarkup(createElement(Markdown, { text, ...props }));
+  const plan = 'Dejé el plan en [implementation_plan.md](file:///C:/Users/ana/.cli/brain/1/implementation_plan.md).';
+  const closed = draw(plan);
+  check('9.6 uno que no se puede abrir se ve por su nombre, con la ruta en la ayuda y sin nada que navegue',
+    closed.includes('<span title="C:/Users/ana/.cli/brain/1/implementation_plan.md">implementation_plan.md</span>') && !closed.includes('file:') && !closed.includes('<a ') && !closed.includes('<button'), closed);
+  const asked = [];
+  const opened = draw('Listo: **[index.html](file:///C:/demo/index.html)**', { localLink: (href) => { asked.push(href); return () => undefined; } });
+  check('9.7 uno del proyecto es el enlace de siempre, tambien en negrita, con la ruta legible en la ayuda',
+    /<strong><button[^>]*class="md-local-link"[^>]*title="C:\/demo\/index\.html"[^>]*>index\.html<\/button><\/strong>/.test(opened) && JSON.stringify(asked) === JSON.stringify(['file:///C:/demo/index.html']), opened);
+  check('9.8 la busqueda lo marca por su nombre', draw(plan, { needle: 'plan.md' }).includes('implementation_<mark>plan.md</mark></span>'));
+  const relative = draw('[la guia](docs/guia.md)');
+  check('9.9 uno relativo que nadie reconoce sigue como se escribio', relative.includes('[la guia](docs/guia.md)'), relative);
+}
 
 console.log(failures === 0 ? '\nTodo bien.' : `\n${failures} fallo(s).`);
 process.exit(failures === 0 ? 0 : 1);

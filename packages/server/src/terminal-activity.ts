@@ -65,10 +65,10 @@ export class ActivityBook {
  *
  *  - `none`: ya tiene la CLI corriendo (o se esta lanzando): nada que despertar.
  *  - `spawn`: dormida o terminada, se lanza —el camino de siempre—.
- *  - `restart`: tiene proceso, pero su servidor murio sin que la app lo pidiera
- *    (`server-closed`, M2). El TUI no termina solo y no se reengancha a nada:
- *    se termina, se espera su salida y se lanza de nuevo, que relanza el
- *    servidor y vuelve a enganchar la sesion.
+ *  - `restart`: tiene proceso, pero no puede seguir: su servidor murio sin que
+ *    la app lo pidiera (`server-closed`, M2), o la CLI no pudo validar la
+ *    cuenta al abrir (`account-check-failed`, §12.21). Ninguna de las dos sale
+ *    sola: se termina, se espera su salida y se lanza de nuevo.
  */
 export type WakeAction = 'none' | 'spawn' | 'restart';
 
@@ -79,5 +79,5 @@ export function wakeActionFor(state: {
 }): WakeAction {
   if (state.launching) return 'none';
   if (!state.alive) return 'spawn';
-  return state.offlineReason === 'server-closed' ? 'restart' : 'none';
+  return state.offlineReason !== null ? 'restart' : 'none';
 }
