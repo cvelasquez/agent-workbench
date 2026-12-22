@@ -29,6 +29,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { repoRoot, startDemoServer } from './environment.mjs';
 import { assertDemoHistory, assertOnlySimulatedAgents } from './isolation.mjs';
+import { holdMainQuestion } from './live-question.mjs';
 
 const LOCALES_DIR = path.join(repoRoot, 'packages', 'web', 'src', 'i18n', 'locales');
 
@@ -96,6 +97,9 @@ try {
   throw error;
 }
 
+// La pregunta de la conversacion principal llega despues de abrir la CLI: si no, no se contesta.
+const question = holdMainQuestion(demo);
+
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -139,6 +143,7 @@ try {
   // La pestana principal, con su conversacion cargada. Los turnos dentro de una
   // tanda plegada no son visibles, asi que se espera a que esten en el DOM.
   await page.locator('.tab', { hasText: demo.tabs[0].label }).click();
+  await question.askNow(page);
   await page.locator('.turn').nth(8).waitFor({ state: 'attached', timeout: 30_000 });
 
   const projectRow = (name) =>
