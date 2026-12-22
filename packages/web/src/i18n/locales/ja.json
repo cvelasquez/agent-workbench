@@ -1223,6 +1223,8 @@
   "support.dismiss": "今はしない",
   "support.link": "支援する",
   "support.notice": "Agent Workbench が役に立っているなら、プロジェクトの支援をご検討ください。",
+  "support.starLink": "GitHub でスターを付ける",
+  "support.starNotice": "Agent Workbench が役に立っているなら、GitHub のスターが、ほかの人に見つけてもらう助けになります。",
   "tabs.aria.opening": "起動中",
   "tabs.aria.working": "作業中",
   "tabs.branchMenu.current": "このタブ",

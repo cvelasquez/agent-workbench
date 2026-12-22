@@ -1343,6 +1343,8 @@
   "support.dismiss": "Не сейчас",
   "support.link": "Поддержать",
   "support.notice": "Если Agent Workbench вам полезен, подумайте о поддержке проекта.",
+  "support.starLink": "Поставить звезду на GitHub",
+  "support.starNotice": "Если Agent Workbench вам полезен, звезда на GitHub поможет другим его найти.",
   "tabs.aria.opening": "открывается",
   "tabs.aria.working": "работает",
   "tabs.branchMenu.current": "эта вкладка",

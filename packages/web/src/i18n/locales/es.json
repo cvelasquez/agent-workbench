@@ -1263,6 +1263,8 @@
   "support.dismiss": "Ahora no",
   "support.link": "Apoyar",
   "support.notice": "Si Agent Workbench te resulta útil, considera apoyar el proyecto.",
+  "support.starLink": "Dar una estrella en GitHub",
+  "support.starNotice": "Si Agent Workbench te resulta útil, una estrella en GitHub ayuda a que más gente lo encuentre.",
   "tabs.aria.opening": "abriendo",
   "tabs.aria.working": "trabajando",
   "tabs.branchMenu.current": "esta pestaña",

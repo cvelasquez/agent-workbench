@@ -442,7 +442,7 @@ android/     the Android app, in Kotlin: the SSH tunnel, the interface, the noti
 
 ## 프로젝트 후원
 
-Agent Workbench가 유용하다면 [Buy Me a Coffee](https://buymeacoffee.com/cvelasquez)로 후원을 고려해 주세요. 앱은 버전마다 한 번, 닫을 수 있는 배너로 후원을 제안하며, 다음 버전이 나올 때까지 다시 표시하지 않습니다.
+Agent Workbench가 유용하다면 [GitHub에서 스타를 눌러 주세요](https://github.com/cvelasquez/agent-workbench). 더 많은 사람이 찾는 데 도움이 됩니다. [Buy Me a Coffee](https://buymeacoffee.com/cvelasquez)로 후원할 수도 있습니다. 앱은 버전마다 한 번, 닫을 수 있는 배너로 이를 제안하며, 다음 버전이 나올 때까지 다시 표시하지 않습니다.
 
 ---
 

@@ -46,7 +46,10 @@
  */
 
 import { mkdir, readdir, readFile, rm, writeFile, utimes } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tsImport } from 'tsx/esm/api';
 import {
   buildModeKeys,
   buildAnswerKeys,
@@ -107,8 +110,11 @@ import {
 } from '../../web/src/composer-paste.ts';
 import { setLocale } from '../../web/src/i18n/index.ts';
 import {
+  REPO_URL,
+  STAR_OPENED_STORAGE_KEY,
   SUPPORT_NOTICE_STORAGE_KEY,
   SUPPORT_URL,
+  parseStoredStarOpened,
   parseStoredSupportNotice,
   shouldShowSupportNotice,
 } from '../../web/src/support.ts';
@@ -1258,6 +1264,58 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
     readPrefsCookie(`${PREFS_COOKIE}=${encodePrefsCookie(new Map([[SUPPORT_NOTICE_STORAGE_KEY, '0.4.0']]))}`).get(SUPPORT_NOTICE_STORAGE_KEY) === '0.4.0');
   const rootPkg = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'));
   check('apoyo: el funding del package.json es la direccion de la app', rootPkg.funding?.url === SUPPORT_URL, String(rootPkg.funding?.url));
+  // La estrella (§6.28, 22-12-2026): el cartel la pide hasta que alguien abre GitHub desde la app.
+  check('estrella: solo cuenta un "true" guardado; con otra cosa se vuelve a pedir',
+    parseStoredStarOpened('true') === true && ['', 'false', '1', 'TRUE', 'true '].every((raw) => parseStoredStarOpened(raw) === null));
+  const buildNpm = await readFile(new URL('../../../scripts/build-npm.mjs', import.meta.url), 'utf8');
+  check('estrella: la direccion es la del repositorio que publica el paquete', buildNpm.includes(`const REPO_URL = '${REPO_URL}';`), String(REPO_URL));
+  {
+    const webImport = (file) => tsImport(`../../web/src/${file}`, {
+      parentURL: import.meta.url,
+      tsconfig: fileURLToPath(new URL('../../web/tsconfig.json', import.meta.url)),
+    });
+    const { SupportNotice, StarLink } = await webImport('SupportNotice.tsx');
+    const { ShortcutsDialog } = await webImport('ShortcutsDialog.tsx');
+    const webRequire = createRequire(new URL('../../web/src/SupportNotice.tsx', import.meta.url));
+    const { createElement } = webRequire('react');
+    const { renderToStaticMarkup } = webRequire('react-dom/server');
+    const before = { document: globalThis.document, window: globalThis.window };
+    let cookie = '';
+    // Una ventana con estas preferencias en la cookie, y nada en su `localStorage`.
+    const openWindow = (prefs) => {
+      cookie = `${PREFS_COOKIE}=${encodePrefsCookie(new Map(prefs))}`;
+      globalThis.document = { get cookie() { return cookie; }, set cookie(line) { cookie = line.split(';')[0]; } };
+      globalThis.window = { localStorage: { getItem: () => null, setItem() {} } };
+    };
+    const notice = () => renderToStaticMarkup(createElement(SupportNotice));
+    const asks = (markup) => ({ star: markup.includes(`href="${REPO_URL}"`), donate: markup.includes(`href="${SUPPORT_URL}"`) });
+    try {
+      openWindow([[SUPPORT_NOTICE_STORAGE_KEY, '0.4.0']]);
+      const first = notice();
+      check('estrella: el cartel pide la estrella primero, y la donacion sigue al lado',
+        asks(first).star && asks(first).donate && first.indexOf(REPO_URL) < first.indexOf(SUPPORT_URL), first);
+      openWindow([[SUPPORT_NOTICE_STORAGE_KEY, 'dev']]);
+      check('estrella: con la version ya mostrada no hay cartel', notice() === '', notice());
+
+      openWindow([[SUPPORT_NOTICE_STORAGE_KEY, '0.4.0']]);
+      let closed = 0;
+      StarLink({ onOpen: () => { closed += 1; } }).props.onClick();
+      check('estrella: abrir GitHub se recuerda en la cookie de preferencias, y avisa para cerrar el cartel',
+        closed === 1 && readPrefsCookie(cookie).get(STAR_OPENED_STORAGE_KEY) === 'true' && readPrefsCookie(cookie).get(SUPPORT_NOTICE_STORAGE_KEY) === '0.4.0', cookie);
+      const later = notice();
+      check('estrella: desde ahi el cartel no la vuelve a pedir, y es el de la donacion de siempre',
+        !asks(later).star && asks(later).donate, later);
+      const dialog = renderToStaticMarkup(createElement(ShortcutsDialog, { agent: null, onClose() {} }));
+      check('estrella: el dialogo de atajos ofrece las dos siempre', asks(dialog).star && asks(dialog).donate);
+      const noticeSource = await readFile(new URL('../../web/src/SupportNotice.tsx', import.meta.url), 'utf8');
+      check('estrella: en el cartel, abrir GitHub tambien lo cierra', /<StarLink className="banner-support-link" onOpen=\{close\} \/>/.test(noticeSource));
+    } finally {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete globalThis[key];
+        else globalThis[key] = value;
+      }
+    }
+  }
   check('ilegible o con otra forma, ninguna',
     readPrefsCookie(`${PREFS_COOKIE}=%7Bno-json`).size === 0 &&
       readPrefsCookie(`${PREFS_COOKIE}=${encodeURIComponent('["es"]')}`).size === 0 &&

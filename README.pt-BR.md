@@ -810,7 +810,9 @@ comentários do código estão em espanhol. As capturas de tela deste README vê
 
 ## Apoie o projeto
 
-Se o Agent Workbench é útil para você, considere apoiá-lo:
+Se o Agent Workbench é útil para você,
+[dê uma estrela no GitHub](https://github.com/cvelasquez/agent-workbench): isso
+ajuda mais gente a encontrá-lo. Você também pode apoiá-lo no
 [Buy Me a Coffee](https://buymeacoffee.com/cvelasquez). O app sugere isso uma vez
 por versão, em uma faixa que você pode fechar, e não volta a sugerir até a
 próxima.

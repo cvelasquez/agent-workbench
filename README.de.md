@@ -866,8 +866,10 @@ README stammen aus `pnpm demo:shots`, mit erfundenen Daten.
 
 ## Das Projekt unterstützen
 
-Wenn Agent Workbench für Sie nützlich ist, überlegen Sie, das Projekt zu
-unterstützen: [Buy Me a Coffee](https://buymeacoffee.com/cvelasquez). Die App
+Wenn Agent Workbench für Sie nützlich ist,
+[geben Sie ihm einen Stern auf GitHub](https://github.com/cvelasquez/agent-workbench):
+Das hilft anderen, es zu finden. Unterstützen können Sie das Projekt auch über
+[Buy Me a Coffee](https://buymeacoffee.com/cvelasquez). Die App
 schlägt das einmal pro Version vor, in einer Leiste, die Sie schließen können,
 und dann erst wieder mit der nächsten Version.
 

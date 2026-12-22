@@ -789,7 +789,9 @@ made-up data.
 
 ## Support the project
 
-If Agent Workbench is useful to you, consider supporting it:
+If Agent Workbench is useful to you,
+[star it on GitHub](https://github.com/cvelasquez/agent-workbench): it helps other
+people find it. You can also support it on
 [Buy Me a Coffee](https://buymeacoffee.com/cvelasquez). The app suggests it
 once per version, in a strip you can close, and never again until the next one.
 

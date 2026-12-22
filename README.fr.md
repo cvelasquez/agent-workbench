@@ -867,7 +867,9 @@ README viennent de `pnpm demo:shots`, sur des données inventées.
 
 ## Soutenir le projet
 
-Si Agent Workbench vous est utile, pensez à le soutenir :
+Si Agent Workbench vous est utile,
+[mettez-lui une étoile sur GitHub](https://github.com/cvelasquez/agent-workbench) :
+cela aide d'autres personnes à le trouver. Vous pouvez aussi le soutenir sur
 [Buy Me a Coffee](https://buymeacoffee.com/cvelasquez). L'application le
 propose une fois par version, dans un bandeau que vous pouvez fermer, et plus
 jamais avant la suivante.

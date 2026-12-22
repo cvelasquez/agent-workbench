@@ -144,6 +144,11 @@ in the middle, the right panel, and a console at the bottom.
 - **The sound and notification buttons:** a sound, and optional system
   notifications, when an agent finishes or is waiting for you.
 
+Once per version, a strip below the header asks for a star on GitHub and offers
+a way to support the project. **Not now** closes it, and it goes away on its own
+after 30 seconds. Once you've opened GitHub from the app, it doesn't ask for the
+star again. Both links are always in **?**.
+
 ### The projects sidebar
 
 Your projects and their conversations, from every CLI, grouped by folder.

@@ -818,7 +818,9 @@ de `pnpm demo:shots`, sobre datos inventados.
 
 ## Apoyar el proyecto
 
-Si Agent Workbench te resulta útil, considera apoyarlo:
+Si Agent Workbench te resulta útil,
+[dale una estrella en GitHub](https://github.com/cvelasquez/agent-workbench):
+ayuda a que más gente lo encuentre. También puedes apoyarlo en
 [Buy Me a Coffee](https://buymeacoffee.com/cvelasquez). La app lo sugiere una
 vez por versión, en una franja que puedes cerrar, y no vuelve a hacerlo hasta la
 siguiente.

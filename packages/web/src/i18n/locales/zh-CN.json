@@ -1223,6 +1223,8 @@
   "support.dismiss": "暂不",
   "support.link": "支持",
   "support.notice": "如果 Agent Workbench 对你有用，请考虑支持这个项目。",
+  "support.starLink": "在 GitHub 上点 Star",
+  "support.starNotice": "如果 Agent Workbench 对你有用，在 GitHub 上点个 Star 能让更多人发现它。",
   "tabs.aria.opening": "正在打开",
   "tabs.aria.working": "工作中",
   "tabs.branchMenu.current": "当前标签页",

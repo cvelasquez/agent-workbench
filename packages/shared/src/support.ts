@@ -6,3 +6,6 @@
  */
 
 export const SUPPORT_URL = 'https://buymeacoffee.com/cvelasquez';
+
+/** El repositorio, donde se deja la estrella. La misma que publica `scripts/build-npm.mjs`. */
+export const REPO_URL = 'https://github.com/cvelasquez/agent-workbench';

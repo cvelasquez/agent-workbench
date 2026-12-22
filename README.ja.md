@@ -442,7 +442,7 @@ android/     the Android app, in Kotlin: the SSH tunnel, the interface, the noti
 
 ## プロジェクトを支援する
 
-Agent Workbench が役に立っているなら、支援をご検討ください：[Buy Me a Coffee](https://buymeacoffee.com/cvelasquez)。アプリ内でも、バージョンごとに一度だけ、閉じられる帯で支援を案内します。次のバージョンまで、再び表示されることはありません。
+Agent Workbench が役に立っているなら、[GitHub でスターを付けてください](https://github.com/cvelasquez/agent-workbench)。ほかの人に見つけてもらう助けになります。[Buy Me a Coffee](https://buymeacoffee.com/cvelasquez) で支援することもできます。アプリ内でも、バージョンごとに一度だけ、閉じられる帯で案内します。次のバージョンまで、再び表示されることはありません。
 
 ---
 

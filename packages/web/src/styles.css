@@ -273,6 +273,16 @@ kbd {
   font-weight: 600;
 }
 
+/* La estrella es la accion del cartel; la donacion va al lado, sin competirle. */
+.banner-support-action {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.banner-support-other {
+  color: var(--accent);
+}
+
 .banner-support-dismiss {
   margin-left: auto;
 }
@@ -7687,6 +7697,16 @@ kbd {
   .app-narrow .banner {
     padding-left: 12px;
     padding-right: 12px;
+  }
+
+  /* El cartel de apoyo tiene dos enlaces y un boton: el texto arriba y ellos abajo. */
+  .app-narrow .banner-support {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .app-narrow .banner-support > span:first-child {
+    flex: 1 1 100%;
   }
 
   .narrow-body {

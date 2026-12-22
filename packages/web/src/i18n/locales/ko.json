@@ -1223,6 +1223,8 @@
   "support.dismiss": "나중에",
   "support.link": "후원하기",
   "support.notice": "Agent Workbench가 유용하다면 프로젝트 후원을 고려해 주세요.",
+  "support.starLink": "GitHub에서 스타 누르기",
+  "support.starNotice": "Agent Workbench가 유용하다면 GitHub 스타를 눌러 주세요. 더 많은 사람이 찾는 데 도움이 됩니다.",
   "tabs.aria.opening": "여는 중",
   "tabs.aria.working": "작업 중",
   "tabs.branchMenu.current": "이 탭",
