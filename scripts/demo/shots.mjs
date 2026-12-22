@@ -131,6 +131,11 @@ try {
   await page.locator('.tab').nth(demo.tabs.length - 1).waitFor({ timeout: 30_000 });
   await page.locator('.project-row').nth(5).waitFor({ timeout: 30_000 });
 
+  // La oferta de la ayuda (§6.41) sale una sola vez, al pie de la barra, y ahi
+  // taparia el ultimo proyecto de la captura 4: se descarta como lo haria el usuario.
+  await page.locator('.sidebar-help-offer-dismiss').click({ timeout: 15_000 });
+  await page.locator('.sidebar-help-offer').waitFor({ state: 'detached', timeout: 5_000 });
+
   // La pestana principal, con su conversacion cargada. Los turnos dentro de una
   // tanda plegada no son visibles, asi que se espera a que esten en el DOM.
   await page.locator('.tab', { hasText: demo.tabs[0].label }).click();
@@ -165,13 +170,17 @@ try {
     1. Vista completa: conversacion, barra lateral y arbol con src/cart abierto.
     Mas ancha que las demas (16-11-2026): la barra del hilo suma la flecha,
     "Rama" y el narrador, y a 1600 px el buscador quedaba en "Search t". El
-    panel tiene ancho fijo, asi que los 200 px van a la conversacion.
+    panel tiene ancho fijo, asi que lo que se suma va a la conversacion. Son 1728 y
+    no 1800 (22-12-2026): el boton de copiar, que sale con el mouse encima, tapaba
+    el final del primer renglon del ultimo mensaje; a 1728 le quedan 22 px libres.
   */
-  await page.setViewportSize({ width: 1800, height: 900 });
+  await page.setViewportSize({ width: 1728, height: 900 });
   await panelTab('panel.tab.files').click();
   await openCartDir();
   // Que el medidor y los combos hayan leido el archivo antes de capturar.
   await page.waitForFunction(() => document.body.innerText.includes('1M'), null, { timeout: 15_000 });
+  // El mouse sobre el ultimo mensaje del agente: su "Responder" (§6.42) solo se ve asi.
+  await page.locator('.turn', { has: page.locator('.turn-reply') }).last().hover();
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(outDir, 'captura-conversacion.png') });
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -250,12 +259,11 @@ try {
   });
 
   /*
-    6. Buscar en todo: la copia propia se mide y se activa desde su dialogo, y
+    6. Buscar en todo: la copia propia se activa desde su dialogo, y
     se busca una palabra que esta en conversaciones de varias CLIs.
   */
   await page.locator('.sidebar-header').getByRole('button', { name: ui('vault.name'), exact: true }).click();
   await page.locator('.vault-modal').waitFor();
-  await page.locator('.vault-modal button', { hasText: exactly(ui('vault.dialog.measure')) }).click();
   const activate = page.locator('.vault-modal .primary-button', { hasText: exactly(ui('vault.dialog.activate')) });
   await activate.waitFor({ timeout: 60_000 });
   await activate.click();
