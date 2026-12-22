@@ -270,9 +270,11 @@ const kind = (local, remote, base) => decideByBase(local, remote, base).kind;
 // 3. El almacen: cambiar una nota sin teclearla
 // ---------------------------------------------------------------------------
 
+const openStores = [];
 const storeAt = async (name) => {
   const store = new NotesStore(path.join(root, name, 'notes.json'), path.join(root, name, 'notes-images'));
   await store.load();
+  openStores.push(store);
   return store;
 };
 const imagesOnDisk = async (name) => (await readdir(path.join(root, name, 'notes-images')).catch(() => [])).filter((entry) => entry !== 'files').sort();
@@ -1280,6 +1282,10 @@ for (const closed of [false, true]) {
 check('nada de lo anterior dejo un aviso en el log, salvo el del archivo tomado',
   warnings.every((line) => line.includes('tomado')), show(warnings.filter((line) => !line.includes('tomado')).slice(0, 5)));
 
+// Un almacen guarda medio segundo despues de cada cambio: sin sacarlo antes, el de
+// las ultimas pruebas escribia en la carpeta mientras se borraba, y a veces el
+// chequeo terminaba con ENOTEMPTY y todo lo demas bien (22-12-2026).
+await Promise.all(openStores.map((store) => store.flush()));
 await rm(root, { recursive: true, force: true });
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
 process.exit(failures === 0 ? 0 : 1);
