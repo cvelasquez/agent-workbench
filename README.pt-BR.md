@@ -62,7 +62,7 @@ CLI.
 | **Nove idiomas** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français e Deutsch. Segue o idioma do seu navegador. |
 | **Tema** | Claro, escuro ou o do sistema. O terminal fica escuro por padrão, para que as cores das CLIs continuem legíveis. |
 
-Com o Codex, a conversa também oferece controles de modelo e permissões, planos e cartões para aprovações de comandos, edições de arquivos, entrada no terminal, ferramentas MCP, opções de planos e perguntas reconhecidas, inclusive em terminais estreitos. Os controles disponíveis dependem da versão do Codex; menus não reconhecidos continuam na CLI. O Antigravity CLI aceita imagens, cartões de perguntas, planos e documentos Markdown, e mostra os subagentes em execução. As sugestões do Claude Code podem ser aceitas na caixa de mensagem.
+Com o Codex, a conversa também oferece controles de modelo e permissões, planos e cartões para aprovações de comandos, edições de arquivos, entrada no terminal, ferramentas MCP, opções de planos e perguntas reconhecidas, inclusive em terminais estreitos. Os controles disponíveis dependem da versão do Codex; menus não reconhecidos continuam na CLI. O Antigravity CLI aceita imagens, cartões de permissões e de perguntas, planos e documentos Markdown, e mostra os subagentes em execução. As sugestões do Claude Code podem ser aceitas na caixa de mensagem.
 
 A voz usa o suporte de áudio da própria CLI no computador em que ela roda. Mantenha pressionado o botão de ditado, ou Espaço por um segundo na caixa de mensagem, para começar a ditar; a conversa ao vivo tem seu próprio controle. Com o Claude Code, o que você diz vai aparecendo na caixa de mensagem enquanto você fala. O ditado do Claude Code precisa ser ligado uma vez em cada computador: enquanto estiver desligado, o app avisa e oferece **Ligar**. O Agent Workbench não grava nem transcreve o áudio por conta própria.
 
@@ -612,14 +612,15 @@ no [`ARCHITECTURE.md`](ARCHITECTURE.md#4-what-is-read-from-each-cli).
   sessão: nada sobre a sua configuração nem sobre as suas contas.
 
 **Variáveis de ambiente.** As CLIs herdam o seu ambiente como está, sem nenhuma
-variável de login adicionada. Duas exceções: o app **remove**
-`CLAUDE_CODE_CHILD_SESSION` — que desativa o salvamento do histórico — e mostra
-um aviso quando faz isso; e **adiciona** uma variável ao servidor do OpenCode,
-`OPENCODE_SERVER_PASSWORD`, com aquela senha de cada inicialização. Ela não é a
-senha de nenhuma conta, e não chega a nenhuma aba: cada aba do OpenCode a recebe
-na linha de comando (`attach --password`), onde outros programas rodando com o
-seu usuário podem vê-la. Ela só serve para aquele servidor e deixa de funcionar
-quando você fecha o app.
+variável de login adicionada. Três exceções: o app **remove**
+`CLAUDE_CODE_CHILD_SESSION` (que desativa o salvamento do histórico) e mostra um
+aviso quando faz isso; **define** `TERM` em cada terminal que abre, para que as
+CLIs desenhem a tela corretamente; e **adiciona** uma variável ao servidor do
+OpenCode, `OPENCODE_SERVER_PASSWORD`, com aquela senha de cada inicialização.
+Ela não é a senha de nenhuma conta, e não chega a nenhuma aba: cada aba do
+OpenCode a recebe na linha de comando (`attach --password`), onde outros
+programas rodando com o seu usuário podem vê-la. Ela só serve para aquele
+servidor e deixa de funcionar quando você fecha o app.
 
 **O que o Pi envia por conta própria.** Ao iniciar, o Pi consulta o pi.dev para
 saber a versão mais recente e o catálogo de modelos dele, e informa lá cada

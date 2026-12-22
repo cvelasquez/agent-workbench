@@ -3,6 +3,69 @@
 All notable changes to Agent Workbench. Versions follow
 [semantic versioning](https://semver.org).
 
+## 1.4.0 - 2026-12-22
+
+### Added
+
+- **Reply to a message of the agent**, as in a chat app and with every CLI. The
+  button is at the foot of each of its messages: the message goes quoted above
+  what you write, and the agent gets your text first, with the quote below it.
+  Select part of the message to quote only that part, and click a quote to go
+  back to the original. The quote is saved with your draft, and comes back to
+  the message box with your message when you stop it, edit it or go back. A
+  command such as `/compact` goes alone, and the quote waits for your next
+  message.
+- **Images the agent names show in the conversation**, as thumbnails under the
+  paragraph that names them: a screenshot it just took, for example, in the
+  project or outside it. Click one to see it large. A folder or a file outside
+  the project that the agent names opens in the system's file explorer, with
+  the file selected: the app never opens or runs it. On a phone the thumbnails
+  show, but nothing opens in the explorer.
+
+### Changed
+
+- **The notice shown once per version, and ?, ask for a star on GitHub first**,
+  with the donation next to it. Once you've opened GitHub from the app, the
+  notice doesn't ask for the star again.
+
+### Fixed
+
+- **Security, on Windows: opening a file or a folder from the app could run a
+  command.** If its path had an `&` and no spaces, Windows ran what came after
+  the `&`. It happened with **Open with the default app** and the folder
+  buttons in Files, with a folder the agent names in the conversation, and with
+  the backup's **Open folder**, in every version before this one. Opening
+  something no longer goes through the command prompt. If you use Agent
+  Workbench on Windows, update.
+- **Antigravity CLI works end to end again**, checked with version 1.6.1:
+  - Choosing **Plan** no longer leaves the CLI in its automatic mode. The app
+    now watches the CLI's screen while it changes the mode, and presses nothing
+    if a menu is open there.
+  - Its permission requests and its questions show as cards you answer in the
+    conversation.
+  - Notes, scheduled messages and editing a queued message work while the CLI
+    runs something in the background.
+  - The effort includes **Very high**, and the context meter counts against the
+    same limit the CLI does.
+  - A command that fails shows as failed, a tab with a pending question says
+    it's waiting for you, and one with a plan to review says it's idle.
+  - Files it names as `file:///` links open in Files.
+  - An error of the model shows as one notice, which goes away if the CLI
+    retries and gets an answer.
+  - If the CLI opened without internet, the tab says it couldn't verify your
+    account and offers **Relaunch**. It used to lose every message silently.
+  - The status line dialog no longer offers to ask its own agent to set it up:
+    since 1.5.24 that agent can't edit the CLI's folder.
+- **Codex and Antigravity CLI get symbols and emoji whole on Windows.** Arrows,
+  curly quotes, long dashes and emoji were lost from what the app sent them;
+  only older versions of Windows may still drop some. Codex also keeps the line
+  break after a very short first line.
+- **Going back with Codex finds more messages**: those with paragraphs, lists,
+  quotes or tables, and those taller than its screen. **↩** and **Edit** failed
+  on them.
+- **Plans shows again what Claude Code writes in its temp folder.** It had
+  listed nothing from there since Claude Code 2.1.330.
+
 ## 1.3.1 - 2026-12-17
 
 ### Changed

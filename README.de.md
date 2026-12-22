@@ -61,7 +61,7 @@ Das Terminal bleibt das Terminal: Alles, was Sie tippen, geht direkt an die CLI.
 | **Neun Sprachen** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français und Deutsch. Die App folgt der Sprache Ihres Browsers. |
 | **Design** | Hell, dunkel oder wie das System. Das Terminal bleibt standardmäßig dunkel, damit die Farben der CLIs lesbar bleiben. |
 
-Bei Codex bietet die Unterhaltung auch Steuerelemente für Modell und Berechtigungen, Pläne sowie Karten für erkannte Befehlsfreigaben, Dateiänderungen, Terminaleingaben, MCP-Werkzeuge, Planentscheidungen und Fragen, auch in schmalen Terminals. Die verfügbaren Steuerelemente hängen von Ihrer Codex-Version ab; nicht erkannte Menüs bleiben in der CLI. Antigravity CLI unterstützt Bilder, Fragekarten, Pläne und Markdown-Dokumente und zeigt laufende Unteragenten. Vorschläge von Claude Code lassen sich im Eingabefeld übernehmen.
+Bei Codex bietet die Unterhaltung auch Steuerelemente für Modell und Berechtigungen, Pläne sowie Karten für erkannte Befehlsfreigaben, Dateiänderungen, Terminaleingaben, MCP-Werkzeuge, Planentscheidungen und Fragen, auch in schmalen Terminals. Die verfügbaren Steuerelemente hängen von Ihrer Codex-Version ab; nicht erkannte Menüs bleiben in der CLI. Antigravity CLI unterstützt Bilder, Karten für Berechtigungen und Fragen, Pläne und Markdown-Dokumente und zeigt laufende Unteragenten. Vorschläge von Claude Code lassen sich im Eingabefeld übernehmen.
 
 Die Sprachfunktionen nutzen die Audio-Unterstützung der CLI auf dem Computer, auf dem sie läuft. Halten Sie die Diktier-Schaltfläche oder im Eingabefeld eine Sekunde lang die Leertaste gedrückt, um zu diktieren; Live-Gespräche haben ein eigenes Steuerelement. Mit Claude Code erscheint das Gesprochene schon beim Sprechen im Eingabefeld. Das Diktat von Claude Code wird auf jedem Computer einmal eingeschaltet: Solange es aus ist, sagt die App das und bietet **Einschalten** an. Agent Workbench nimmt selbst keinen Ton auf und transkribiert ihn nicht.
 
@@ -652,15 +652,16 @@ Datei, steht in [`ARCHITECTURE.md`](ARCHITECTURE.md#4-what-is-read-from-each-cli
   Konten.
 
 **Umgebungsvariablen.** Die CLIs erben Ihre Umgebung unverändert, ohne
-zusätzliche Anmeldevariablen. Zwei Ausnahmen: Die App **entfernt**
-`CLAUDE_CODE_CHILD_SESSION` – die Variable schaltet das Speichern der Historie
-ab – und weist Sie mit einem Hinweis darauf hin, wenn sie das tut; und sie
-**fügt** dem OpenCode-Server eine Variable **hinzu**, `OPENCODE_SERVER_PASSWORD`,
-mit jenem Passwort, das bei jedem Start neu ist. Es ist kein Passwort eines
-Kontos und gelangt in die Umgebung keines Tabs: Jeder OpenCode-Tab erhält es in
-seiner Befehlszeile (`attach --password`), wo andere Programme, die unter Ihrem
-Benutzer laufen, es sehen können. Es gilt nur für diesen Server und wird
-ungültig, wenn Sie die App schließen.
+zusätzliche Anmeldevariablen. Drei Ausnahmen: Die App **entfernt**
+`CLAUDE_CODE_CHILD_SESSION` (die Variable schaltet das Speichern der Historie
+ab) und weist Sie mit einem Hinweis darauf hin, wenn sie das tut; sie **setzt**
+`TERM` in jedem Terminal, das sie öffnet, damit die CLIs ihren Bildschirm
+richtig zeichnen; und sie **fügt** dem OpenCode-Server eine Variable **hinzu**,
+`OPENCODE_SERVER_PASSWORD`, mit jenem Passwort, das bei jedem Start neu ist. Es
+ist kein Passwort eines Kontos und gelangt in die Umgebung keines Tabs: Jeder
+OpenCode-Tab erhält es in seiner Befehlszeile (`attach --password`), wo andere
+Programme, die unter Ihrem Benutzer laufen, es sehen können. Es gilt nur für
+diesen Server und wird ungültig, wenn Sie die App schließen.
 
 **Was Pi von sich aus sendet.** Beim Start fragt Pi bei pi.dev die neueste
 Version und den Modellkatalog ab und meldet dort jede Installation und jedes

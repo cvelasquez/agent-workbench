@@ -61,7 +61,7 @@ Le terminal reste le terminal : tout ce que vous tapez va directement à la CLI.
 | **Neuf langues** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français et Deutsch. L'interface suit la langue de votre navigateur. |
 | **Thème** | Clair, sombre ou celui du système. Le terminal reste sombre par défaut, pour que les couleurs des CLI restent lisibles. |
 
-Avec Codex, la conversation propose aussi les commandes de modèle et de permissions, les plans et des cartes pour les approbations de commandes, les modifications de fichiers, la saisie dans le terminal, les outils MCP, les choix de plan et les questions reconnus, y compris dans les terminaux étroits. Les commandes disponibles dépendent de votre version de Codex ; les menus non reconnus restent dans la CLI. Antigravity CLI prend en charge les images, les cartes de questions, les plans et les documents Markdown, et affiche les sous-agents en cours d'exécution. Les suggestions de Claude Code peuvent être acceptées dans la zone de saisie.
+Avec Codex, la conversation propose aussi les commandes de modèle et de permissions, les plans et des cartes pour les approbations de commandes, les modifications de fichiers, la saisie dans le terminal, les outils MCP, les choix de plan et les questions reconnus, y compris dans les terminaux étroits. Les commandes disponibles dépendent de votre version de Codex ; les menus non reconnus restent dans la CLI. Antigravity CLI prend en charge les images, les cartes d'autorisation et de question, les plans et les documents Markdown, et affiche les sous-agents en cours d'exécution. Les suggestions de Claude Code peuvent être acceptées dans la zone de saisie.
 
 La voix utilise les fonctions audio propres à la CLI sur l'ordinateur où elle tourne. Maintenez le bouton de dictée, ou la touche Espace pendant une seconde dans la zone de saisie, pour commencer à dicter ; la conversation en direct a sa propre commande. Avec Claude Code, ce que vous dites s'affiche dans la zone de saisie au fur et à mesure que vous parlez. La dictée de Claude Code s'active une fois sur chaque ordinateur : tant qu'elle est désactivée, l'app le signale et propose **Activer**. Agent Workbench n'enregistre pas le son et ne le transcrit pas lui-même.
 
@@ -654,17 +654,18 @@ fichier par fichier, se trouve dans
   session, de répondre à une question et d'arrêter une session : rien sur
   votre configuration ni sur vos comptes.
 
-**Variables d'environnement.** Les CLI héritent de votre environnement tel
-quel, sans aucune variable de connexion ajoutée. Deux exceptions :
-l'application **retire** `CLAUDE_CODE_CHILD_SESSION` — qui désactive
-l'enregistrement de l'historique — et vous le signale par un bandeau quand elle
-le fait ; et elle **ajoute** une variable au serveur OpenCode,
-`OPENCODE_SERVER_PASSWORD`, avec ce mot de passe propre à chaque démarrage. Ce
-n'est le mot de passe d'aucun compte, et la variable n'atteint aucun onglet :
-chaque onglet OpenCode reçoit le mot de passe sur sa ligne de commande
-(`attach --password`), où d'autres programmes lancés sous votre utilisateur
-peuvent le voir. Il ne sert que pour ce serveur et cesse de fonctionner quand
-vous fermez l'application.
+**Variables d'environnement.** Les CLI héritent de votre environnement tel quel,
+sans aucune variable de connexion ajoutée. Trois exceptions : l'application
+**retire** `CLAUDE_CODE_CHILD_SESSION` (qui désactive l'enregistrement de
+l'historique) et vous le signale par un bandeau quand elle le fait ; elle
+**définit** `TERM` dans chaque terminal qu'elle ouvre, pour que les CLI
+dessinent correctement leur écran ; et elle **ajoute** une variable au serveur
+OpenCode, `OPENCODE_SERVER_PASSWORD`, avec ce mot de passe propre à chaque
+démarrage. Ce n'est le mot de passe d'aucun compte, et la variable n'atteint
+aucun onglet : chaque onglet OpenCode reçoit le mot de passe sur sa ligne de
+commande (`attach --password`), où d'autres programmes lancés sous votre
+utilisateur peuvent le voir. Il ne sert que pour ce serveur et cesse de
+fonctionner quand vous fermez l'application.
 
 **Ce que Pi envoie de son côté.** Au démarrage, Pi consulte pi.dev pour
 connaître sa dernière version et son catalogue de modèles, et y signale chaque

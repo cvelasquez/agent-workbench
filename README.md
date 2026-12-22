@@ -61,7 +61,7 @@ CLI.
 | **Nine languages** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français and Deutsch. It follows your browser's language. |
 | **Theme** | Light, dark or the system's. The terminal stays dark by default, so the CLIs' colors stay readable. |
 
-With Codex, the conversation also offers model and permission controls, plans, and cards for recognized command approvals, file edits, terminal input, MCP tools, plan choices and questions, including in narrow terminals. Available controls depend on your Codex version; unrecognized menus stay in the CLI. Antigravity CLI supports images, question cards, plans and Markdown artifacts, and shows running subagents. Claude Code suggestions can be accepted in the message box.
+With Codex, the conversation also offers model and permission controls, plans, and cards for recognized command approvals, file edits, terminal input, MCP tools, plan choices and questions, including in narrow terminals. Available controls depend on your Codex version; unrecognized menus stay in the CLI. Antigravity CLI supports images, permission and question cards, plans and Markdown artifacts, and shows running subagents. Claude Code suggestions can be accepted in the message box.
 
 Voice uses the CLI's own audio support on the computer running it. Hold the dictation button, or Space for a second in the message box, to start dictating; live conversation has its own control. With Claude Code, what you say shows up in the message box as you speak. Claude Code's dictation has to be turned on once on each computer: while it's off, the app says so and offers **Turn on**. Agent Workbench does not record audio or transcribe it itself.
 
@@ -597,13 +597,15 @@ what their section says. The full list, file by file, is in
   your accounts.
 
 **Environment variables.** The CLIs inherit your environment as it is, with no
-login variables added. Two exceptions: the app **removes**
-`CLAUDE_CODE_CHILD_SESSION` —which turns off history saving— and tells you with
-a banner when it does; and it **adds** one variable to the OpenCode server,
-`OPENCODE_SERVER_PASSWORD`, with that per-start password. It isn't any account's
-password, and it doesn't reach any tab: each OpenCode tab gets it on its command
-line (`attach --password`), where other programs running as your user can see
-it. It only works for that server and stops working when you close the app.
+login variables added. Three exceptions: the app **removes**
+`CLAUDE_CODE_CHILD_SESSION` (which turns off history saving) and tells you with
+a banner when it does; it **sets** `TERM` in every terminal it opens, so the
+CLIs draw their screen correctly; and it **adds** one variable to the OpenCode
+server, `OPENCODE_SERVER_PASSWORD`, with that per-start password. It isn't any
+account's password, and it doesn't reach any tab: each OpenCode tab gets it on
+its command line (`attach --password`), where other programs running as your
+user can see it. It only works for that server and stops working when you close
+the app.
 
 **What Pi sends on its own.** When it starts, Pi checks pi.dev for its latest
 version and its model catalog, and it reports each install and update there.

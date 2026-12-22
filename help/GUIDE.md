@@ -1,6 +1,6 @@
 # Agent Workbench guide
 
-This guide describes Agent Workbench 1.3.1.
+This guide describes Agent Workbench 1.4.0.
 
 Agent Workbench is a visual workbench for the coding-agent CLIs you already
 use: Claude Code, Codex, OpenCode, Antigravity CLI and Pi. It runs on your
@@ -275,7 +275,10 @@ Alt+P shows or hides it. Its tabs:
   Ctrl+click (⌘+click on a Mac) opens a link in another browser tab, as the line
   below it says; its × hides that line on that device. If a file you're
   reading changes on disk, the viewer tells you and shows the new version when
-  you ask. You can [edit a text file](#editing-a-file) and save it.
+  you ask. You can [edit a text file](#editing-a-file) and save it. Right-click a
+  file or a folder to copy its path or to **Open with the default app**, which
+  does the same as double-clicking it in the file explorer: a program or a
+  script runs.
 - **Plans**: the plans and `.md` documents the conversation wrote, rendered. One
   click puts a document's path in your message. If a plan changes on disk while
   you read it, the viewer tells you.
@@ -399,7 +402,10 @@ The pickers in the conversation bar depend on the CLI:
 - **Codex**: the model and the permissions, depending on your Codex version.
 - **Antigravity CLI**: the mode, the model and the effort. The app changes the
   mode watching the CLI's screen: if a menu is open there, answer it or close it
-  first.
+  first. If the app says the CLI doesn't offer that mode right now, it has
+  usually just opened, and one of its modes takes a few seconds to show up: try
+  again. If it says the mode couldn't be confirmed, it stopped rather than
+  guess: change it yourself in the **CLI** tab, with Shift+Tab.
 - **Pi**: the model and the thinking level. Pi has no permission modes.
 - **OpenCode**: none in the app; use the CLI's own commands.
 

@@ -30,10 +30,14 @@ one is discarded even if it's more convenient.
   The environment is inherited as is. **An adapter may only remove variables,
   never add them**, and each removal the user should know about is surfaced as
   a notice.
-- One declared exception: `OPENCODE_SERVER_PASSWORD`, a random 48-hex password
-  generated on every start, given **only** to the `opencode serve` process the
-  app launches, because that command has no flag to receive it. It isn't an
-  account credential, it's never logged and never sent to the browser.
+- Two declared exceptions, neither of them of any account.
+  `OPENCODE_SERVER_PASSWORD`, a random 48-hex password generated on every start,
+  is given **only** to the `opencode serve` process the app launches, because
+  that command has no flag to receive it; it's never logged and never sent to
+  the browser. And `TERM=xterm-256color`, in every terminal the app opens
+  (`terminal-type.ts`), says what kind of terminal the page is: node-pty sets it
+  on macOS and Linux but not on Windows, and without it Claude Code draws an
+  input box that none of the app's screen readers recognize.
 
 ### 1.2 The CLI binaries are used unmodified and unbundled
 
@@ -174,6 +178,9 @@ packages/
       terminal-registry.ts    the ptys and their life cycle
       session-index.ts        the projects sidebar, built from every adapter's history
       path-guard.ts           resolveInside: the only way a client path becomes a real one
+      named-paths.ts          what the agent names in the conversation, inside the project or not
+      media-passes.ts         images and PDFs: the pass, and the route that serves them
+      reveal.ts               opening something with the system, never through a shell
       cli-folders.ts          the CLIs' own folders, kept out of the Files tab
       file-write.ts           saving a file edited in the Files viewer, one of two writes in a project
       memory-hub.ts           shared memory, the other write inside a project
@@ -181,6 +188,8 @@ packages/
       queued-submits.ts       messages a CLI hands back to its editor on interrupt
       app-prompt-queue.ts     the queue the app keeps for a CLI that doesn't write one
       live-question.ts        a question read from the CLI's screen, before its history has it
+      mode-cycle.ts           changing a CLI's mode one key at a time, watching its screen
+      windows-keys.ts         symbols and emoji as keys, for the CLIs that lose them on Windows
       plan-limits-board.ts    the account's plan limits, from every CLI that publishes them
       scheduled-messages/     messages scheduled for a day and time, and which instance sends each one
       project-locations.ts    where a project whose folder moved is now, on this PC
@@ -264,7 +273,7 @@ and the socket talk only to that interface.
 |---|---|
 | where the binary is, and what to say if it's missing | `locate()`, `missingMessage()` |
 | with which arguments it's launched: read-only for a review, the effort and model chosen in Settings | `launch()` → `LaunchPlan` (or a promise of one) |
-| how a message is written into the pty | `input` |
+| how a message is written into the pty, a quoted one included, and what Windows needs as keys | `input` |
 | with which environment | `environment()` — may remove, never add |
 | what to do once the process is running | `onSpawned()` → `LaunchHook` |
 | what history exists and how it's followed | `history` → `HistorySource`, `SessionFollower` |
@@ -274,6 +283,7 @@ and the socket talk only to that interface.
 | how its queue is taken back to the message box to edit it | `queueEdit`, or absent |
 | how its rewind menu is driven | `rewind`, or absent |
 | a question that is still only on its screen | `screenQuestions`, or absent |
+| which mode its screen shows, when its mode cycle isn't always the same | `readMode()`, or absent |
 | the suggestion it draws in its empty box | `promptSuggestion`, or absent |
 | how dictated text is collected from its box | `nativeVoiceDictation`, or absent |
 | how a scheduled message is sent when it doesn't say it's ready | `scheduled`, or absent |
@@ -291,9 +301,9 @@ Rules the interface can't enforce by itself, and that every adapter follows:
   (Pi), the app clears that editor and gives the text back to the message box
   (`queued-submits.ts`), only when the session's history shows the turn ended.
   Three declared exceptions drive a CLI's own menus, and read the emulated
-  screen before every key: the answer to Claude Code's resume dialog, its
-  rewind menu, and taking a CLI's queue back to the message box
-  (`queue-edit.ts` in each adapter that can).
+  screen before every key: the answer to Claude Code's resume dialog, the rewind
+  menus of Claude Code and Codex, and taking a CLI's queue back to the message
+  box (`queue-edit.ts` in each adapter that can).
 - **A capability is a measurement, not a promise.**
 
 ### 3.5 Capabilities
@@ -486,31 +496,35 @@ from the Files tab and keeping the CLIs' folders out of it, separate branches
 (created and removed against throwaway repositories, notes that must not be
 lost, links that must not be followed, the conflict check leaving no object in
 the repository, reviews, merging only by fast-forward, and no git write or
-rebase outside its module),
-the shared memory bridge, every adapter's event mapping, the history copy, handoff, global
-search, remote access (pairing codes, device credentials, what a paired device
-is refused, and that with it off nothing of it is accepted), the plan limits
-(which reading wins, and the Claude Code status line script run through Git
-Bash and PowerShell), the question read from the screen and the queue taken
-back to the message box (against measured screens of each CLI), scheduled
-messages (what happens at the time in each state of the tab, against a fake
-clock and fake tabs, two instances that never send one twice, and, for the CLIs
-that don't say when they're ready, their measured ready screens and the check
-that the message showed up in the conversation), relocating a project, the CLIs'
-own voice (against measured screens), the narrator, the notes in the backup (a
-tampered copy, a file that hasn't arrived yet, a note both PCs changed, which is
-merged or kept as two without losing a line, also over random sequences), each
-PC's list of separate branches (a tampered one, a folder that isn't a worktree,
-two PCs end to end), the effort a CLI is launched with (no level that isn't its
-own reaches the command line), which tab or console you go back to when you
-close one, the images and PDFs of the Files tab (recognized by their bytes,
-their pass and its route) and whether a document changed on disk, going back
-with Codex (the new file it continues the conversation in, against measured
-screens), a note sent to a new conversation of a CLI that doesn't say when it's
-ready, the help project (rewritten only when it changes, without following a
-link or deleting what the app didn't write, and read-only with every CLI), and
-the nine locale files. The Android app has its own tests, on the JVM
-(section 7).
+rebase outside its module), the shared memory bridge, every adapter's event
+mapping, the history copy, handoff, global search, remote access (pairing
+codes, device credentials, what a paired device is refused, and that with it
+off nothing of it is accepted), the plan limits (which reading wins, and the
+Claude Code status line script run through Git Bash and PowerShell), the
+question read from the screen and the queue taken back to the message box
+(against measured screens of each CLI), scheduled messages (what happens at the
+time in each state of the tab, against a fake clock and fake tabs, two
+instances that never send one twice, and, for the CLIs that don't say when
+they're ready, their measured ready screens and the check that the message
+showed up in the conversation), relocating a project, the CLIs' own voice
+(against measured screens), the narrator, the notes in the backup (a tampered
+copy, a file that hasn't arrived yet, a note both PCs changed, which is merged
+or kept as two without losing a line, also over random sequences), each PC's
+list of separate branches (a tampered one, a folder that isn't a worktree, two
+PCs end to end), the effort a CLI is launched with (no level that isn't its own
+reaches the command line), which tab or console you go back to when you close
+one, the images and PDFs of the Files tab (recognized by their bytes, their
+pass and its route) and whether a document changed on disk, what the agent
+names outside the project (an image replaced after the message, a CLI's folder,
+a network path) and opening it without a shell, replying to a message (the
+format of the quote, and what comes back when it's stopped or edited), the
+symbols sent as keys on Windows, changing a CLI's mode while watching its
+screen, going back with Codex (the new file it continues the conversation in,
+against measured screens), a note sent to a new conversation of a CLI that
+doesn't say when it's ready, the help project (rewritten only when it changes,
+without following a link or deleting what the app didn't write, and read-only
+with every CLI), and the nine locale files. The Android app has its own tests,
+on the JVM (section 7).
 
 Two rules for writing one:
 

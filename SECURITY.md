@@ -45,11 +45,19 @@ Only the latest published version is supported.
   it launches.
 - The browser never names an absolute path: every path is resolved inside the
   folder of a tab the server itself opened.
-- Images and PDFs from the Files tab travel through a route that takes a pass,
-  never a file name. The server hands it out after the same checks as reading
-  the file, and it expires in ten minutes and works only for the computer or
-  paired device that asked for it. Files are recognized by their bytes, and SVG
-  and HTML are never served.
+- **What the agent names in a conversation** can be shown or opened even outside
+  the project. The browser names a message and a position in it, never a path,
+  and the server takes the path from the text it read from the CLI. Outside the
+  project it reads only the first bytes of a file named like an image, and shows
+  it if it is one; anything else only opens in the system's file explorer,
+  which doesn't open or run the file. A CLI's folder and network paths are always
+  refused, and a paired device can't open the explorer.
+- Images and PDFs, from the Files tab or from the conversation, travel through a
+  route that takes a pass, never a file name. The server hands it out after the
+  same checks as reading the file, and it expires in ten minutes and works only
+  for the computer or paired device that asked for it. Files are recognized by
+  their bytes, and SVG and HTML are never served.
+- Opening a file or a folder with the system never goes through a shell.
 - Nothing is written in any CLI's folder, and the Files tab doesn't show those
   folders even when they fall inside a project. Inside a project, the only
   writes are the shared-memory files, after a preview and your confirmation,
@@ -75,15 +83,16 @@ The full list of what is read and what is never opened, per CLI, is in
 ## What counts
 
 Anything that breaks one of the statements above: a way to reach the server
-from another origin or machine, to read or write outside a tab's folder, to
-make the app open a credentials file, or to execute a command through a crafted
-session id, file name or history file. With remote access: a way in without
-pairing, a pairing code that works twice or survives its attempts, a revoked
-device that still gets in, or a paired device doing what only the host may.
-With the Android app: a pairing QR still good after it was used or cancelled,
-a key line that allows more than the tunnel, a way to make the app connect to
-a host whose fingerprint changed, a secret stored unencrypted on the phone, or
-a share that makes the app read or send its own files.
+from another origin or machine, to read or write outside a tab's folder in any
+way not described above, to make the app open a credentials file, or to execute
+a command through a crafted session id, path, file name or history file. With
+remote access: a way in without pairing, a pairing code that works twice or
+survives its attempts, a revoked device that still gets in, or a paired device
+doing what only the host may. With the Android app: a pairing QR still good
+after it was used or cancelled, a key line that allows more than the tunnel, a
+way to make the app connect to a host whose fingerprint changed, a secret
+stored unencrypted on the phone, or a share that makes the app read or send its
+own files.
 
 Reaching the machine over SSH is outside the app: it's your system's SSH server,
 with your user's login. The README recommends a key restricted to the tunnel.

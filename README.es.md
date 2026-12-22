@@ -60,7 +60,7 @@ La terminal sigue siendo la terminal: todo lo que escribes va directo a la CLI.
 | **Nueve idiomas** | English, Español, 简体中文, 日本語, Português (Brasil), Русский, 한국어, Français y Deutsch. Sigue el idioma de tu navegador. |
 | **Tema** | Claro, oscuro o el del sistema. La terminal queda oscura por defecto, para que los colores de las CLIs se sigan leyendo bien. |
 
-Con Codex, la conversación también ofrece controles de modelo y permisos, planes y tarjetas para aprobaciones de comandos, ediciones de archivos, entrada a terminal, herramientas MCP, opciones de planes y preguntas reconocidas, incluso en terminales angostas. Los controles disponibles dependen de tu versión de Codex; los menús no reconocidos se resuelven en la CLI. Antigravity CLI admite imágenes, tarjetas de preguntas, planes y documentos Markdown, y muestra los subagentes en ejecución. Puedes aceptar las sugerencias de Claude Code en el cuadro de mensaje.
+Con Codex, la conversación también ofrece controles de modelo y permisos, planes y tarjetas para aprobaciones de comandos, ediciones de archivos, entrada a terminal, herramientas MCP, opciones de planes y preguntas reconocidas, incluso en terminales angostas. Los controles disponibles dependen de tu versión de Codex; los menús no reconocidos se resuelven en la CLI. Antigravity CLI admite imágenes, tarjetas de permisos y de preguntas, planes y documentos Markdown, y muestra los subagentes en ejecución. Puedes aceptar las sugerencias de Claude Code en el cuadro de mensaje.
 
 La voz usa el soporte de audio de la propia CLI en el equipo donde se ejecuta. Mantén pulsado el botón de dictado, o Espacio durante un segundo en el cuadro de escritura, para empezar a dictar; la conversación en vivo tiene su propio control. Con Claude Code, lo que dices va apareciendo en el cuadro de escritura mientras hablas. El dictado de Claude Code se enciende una vez en cada equipo: mientras está apagado, la app lo avisa y ofrece **Encender**. Agent Workbench no graba ni transcribe el audio por su cuenta.
 
@@ -618,14 +618,15 @@ está en [`ARCHITECTURE.md`](ARCHITECTURE.md#4-what-is-read-from-each-cli).
   configuración ni tus cuentas.
 
 **Variables de entorno.** Las CLIs heredan tu entorno tal cual, sin variables de
-inicio de sesión agregadas. Dos excepciones: la app **quita**
-`CLAUDE_CODE_CHILD_SESSION` —que apaga el guardado del historial— y te lo avisa
-con un cartel cuando lo hace; y **agrega** una variable al servidor de
-OpenCode, `OPENCODE_SERVER_PASSWORD`, con esa contraseña de cada arranque. No
-es la contraseña de ninguna cuenta, y no llega a ninguna pestaña: cada pestaña
-de OpenCode la recibe en su línea de comando (`attach --password`), donde otros
-programas que corren con tu usuario pueden verla. Solo sirve para ese servidor
-y deja de servir cuando cierras la app.
+inicio de sesión agregadas. Tres excepciones: la app **quita**
+`CLAUDE_CODE_CHILD_SESSION` (que apaga el guardado del historial) y te lo avisa
+con un cartel cuando lo hace; **define** `TERM` en cada terminal que abre, para
+que las CLIs dibujen bien su pantalla; y **agrega** una variable al servidor de
+OpenCode, `OPENCODE_SERVER_PASSWORD`, con esa contraseña de cada arranque. No es
+la contraseña de ninguna cuenta, y no llega a ninguna pestaña: cada pestaña de
+OpenCode la recibe en su línea de comando (`attach --password`), donde otros
+programas que corren con tu usuario pueden verla. Solo sirve para ese servidor y
+deja de servir cuando cierras la app.
 
 **Lo que Pi manda por su cuenta.** Al arrancar, Pi consulta en pi.dev su última
 versión y su catálogo de modelos, y reporta ahí cada instalación y cada
