@@ -94,6 +94,13 @@ remote-execution vector.
   Never a CLI's folder (its real path is compared too) or a network path. The
   explorer is launched directly (`explorer.exe /select,`), never through `cmd`,
   and the file itself is never opened.
+- **Opening something with the system never goes through a shell**
+  (`reveal.ts`). On Windows the app launches `explorer.exe` by its full path,
+  with the path in quotes it writes itself: a folder opens in the explorer and a
+  file with its program, as `start` would. `cmd /c start` reads the line again,
+  so an `&` in a path without spaces would run whatever follows it, and `cmd`
+  expands a `%VAR%` even inside quotes. On macOS and Linux, `open` and
+  `xdg-open`, also without a shell.
 
 **Remote access doesn't loosen any of this** (`remote-access.ts`,
 `remote-access-service.ts`, `security.ts`). Another computer on the network uses

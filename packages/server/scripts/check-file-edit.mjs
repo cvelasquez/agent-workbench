@@ -28,6 +28,10 @@
  *    imagen por sus bytes, de afuera solo la cabeza de lo que se llama como
  *    una, nunca la carpeta de una CLI ni por un enlace, nunca de red, la que
  *    cambio despues del mensaje, y el explorador sin `cmd`.
+ *  - **Abrir con la app del sistema** (§6.4, 21-12-2026): el explorador
+ *    directo, con la ruta entre comillas armadas por la app, y nada de
+ *    `reveal.ts` por `cmd`, donde un `&` en una ruta sin espacios ejecutaba lo
+ *    que seguia.
  *
  * Trabaja sobre una carpeta temporal propia y un home falso. No lanza ninguna
  * CLI ni toca un proyecto real.
@@ -656,6 +660,56 @@ let cliLink = false;
   check('8.16 y mostrar en la carpeta va al explorador, nunca a revealPath (cmd)',
     /case 'files\.namedReveal':[\s\S]{0,900}showInFolder\(found\.absolute, found\.kind === 'directory'\)/.test(namedCase) &&
       !namedCase.includes('revealPath('));
+}
+
+// --- 9. Abrir con la app del sistema, sin cmd (§6.4, 21-12-2026) -------------------------
+{
+  const { readFileSync } = await import('node:fs');
+  const { revealCommand } = await import('../src/reveal.ts');
+  const explorer = (argument) => ({ command: 'C:\\Windows\\explorer.exe', args: [argument], verbatim: true });
+
+  // Por `cmd /c start`, un & en una ruta sin espacios era otro comando, y un %VAR% se expandia.
+  const folder = revealCommand('D:\\proyecto\\a&calc', 'win32', 'C:\\Windows');
+  const odd = revealCommand('C:\\Mis cosas\\R&D, 2026 ^!%OS%.pdf', 'win32', 'C:\\Windows');
+  const driveRoot = revealCommand('C:\\', 'win32', 'C:\\Windows');
+  check('9.1 en Windows, el explorador directo, con la ruta entera entre comillas armadas aca y la linea tal cual',
+    json(folder) === json(explorer('"D:\\proyecto\\a&calc"')) &&
+      json(odd) === json(explorer('"C:\\Mis cosas\\R&D, 2026 ^!%OS%.pdf"')) &&
+      json(driveRoot) === json(explorer('"C:\\"')),
+    json({ folder, odd, driveRoot }));
+  check('9.2 una comilla o un NUL no se escriben en la linea',
+    revealCommand('C:\\a"&calc&"', 'win32', 'C:\\Windows') === null && revealCommand('C:\\a\u0000', 'win32', 'C:\\Windows') === null &&
+      revealCommand('/home/ana/a\u0000', 'linux') === null);
+  const otherRoot = revealCommand('C:\\x', 'win32', 'D:\\Win');
+  // Sin SystemRoot en el entorno (pasar undefined toma el valor por defecto, que lo lee).
+  const savedRoot = process.env.SystemRoot;
+  delete process.env.SystemRoot;
+  let noRoot;
+  try {
+    noRoot = revealCommand('C:\\x', 'win32');
+  } finally {
+    if (savedRoot !== undefined) process.env.SystemRoot = savedRoot;
+  }
+  check('9.3 el explorador por su ruta entera, la del sistema, nunca por el nombre suelto',
+    otherRoot?.command === 'D:\\Win\\explorer.exe' && noRoot?.command === 'C:\\Windows\\explorer.exe',
+    json({ otherRoot, noRoot }));
+  check('9.4 en macOS y Linux, open y xdg-open con la ruta como un argumento aparte',
+    json(revealCommand('/Users/ana/R&D.pdf', 'darwin')) === json({ command: 'open', args: ['/Users/ana/R&D.pdf'], verbatim: false }) &&
+      json(revealCommand('/home/ana/a&b', 'linux')) === json({ command: 'xdg-open', args: ['/home/ana/a&b'], verbatim: false }));
+
+  // El fuente, sin comentarios: lo que se lanza sale de esas funciones, y nada pasa por cmd.
+  const code = readFileSync(new URL('../src/reveal.ts', import.meta.url), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '');
+  const body = (name) => {
+    const at = code.indexOf(`function ${name}(`);
+    return at === -1 ? '' : code.slice(at, code.indexOf('\n}', at));
+  };
+  check('9.5 revealPath y showInFolder lanzan lo que arman esas funciones, y nada de reveal.ts pasa por cmd ni por un shell',
+    /const plan = revealCommand\(absolutePath\);\s*if \(plan !== null\) launch\(plan\);/.test(body('revealPath')) &&
+      /const plan = showInFolderCommand\(absolutePath, isDirectory\);\s*if \(plan !== null\) launch\(plan\);/.test(body('showInFolder')) &&
+      /spawn\(plan\.command, plan\.args, \{[^}]*windowsVerbatimArguments: plan\.verbatim,/.test(body('launch')) &&
+      (code.match(/spawn\(/g) ?? []).length === 1 && !/\bcmd\b|ComSpec|['"]start['"]|\bshell\s*:/i.test(code));
 }
 
 await rm(root, { recursive: true, force: true });

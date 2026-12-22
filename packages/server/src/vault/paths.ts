@@ -187,9 +187,11 @@ const RESERVED_WINDOWS_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
  *
  * **Se conserva solo lo que se sabe inofensivo**: letras, marcas y digitos de
  * cualquier alfabeto, espacio, `.`, `_` y `-`. El resto pasa a `_`. No es una
- * lista de prohibidos porque el nombre termina en `cmd.exe /c start "" <ruta>`
- * (`reveal.ts`), y ahi un `&`, un `^` o un `%` sin espacios alrededor parte el
- * comando (C12): una carpeta `R&D` o un titulo generado alcanzan.
+ * lista de prohibidos porque el nombre terminaba en `cmd.exe /c start "" <ruta>`
+ * (`reveal.ts`), y ahi un `&`, un `^` o un `%` sin espacios alrededor partia el
+ * comando (C12): una carpeta `R&D` o un titulo generado alcanzaban. Desde el
+ * 21-12-2026 `reveal.ts` no pasa por `cmd` (§6.4), y la regla se queda: es el
+ * nombre de la carpeta de cada proyecto en la copia, y cambiarla la cambiaria.
  *
  * Ademas: sin puntos ni espacios al final (Windows los quita y el nombre deja
  * de ser el que se escribio), con `_` delante de `CON`, `NUL`, `COM1`… y a lo
