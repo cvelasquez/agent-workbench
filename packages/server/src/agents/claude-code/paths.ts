@@ -79,6 +79,35 @@ export function scratchRoot(cwd: string, sessionId: string): string {
 }
 
 /**
+ * La carpeta temporal que **la conversacion misma** dice usar (§4.18,
+ * 21-12-2026): la madre del `scratchpadDirectory` de sus lineas `environment`.
+ *
+ * Desde la 2.1.330 la CLI ya no nombra su temporal como `scratchRoot`: la
+ * llama `<temporal>/claude/<16 hex>/<sessionId>/` o `<temporal>/claude/s/<numero>/`,
+ * segun la version, y ninguna de las dos se puede calcular desde afuera. Pero
+ * toda conversacion la anuncia en su JSONL antes de escribir ahi, y eso es lo
+ * que se lee: sigue siendo la carpeta de esa conversacion, y no se recorre.
+ *
+ * Solo se acepta con la forma de las medidas: absoluta, llamada `scratchpad` y
+ * dentro de `<temporal>/claude`, la misma temporal que `scratchRoot`. Asi una
+ * linea rara no lleva la lectura de los documentos a otra carpeta. null si no.
+ */
+export function declaredScratchRoot(scratchpadDirectory: unknown): string | null {
+  if (typeof scratchpadDirectory !== 'string' || scratchpadDirectory.length === 0) return null;
+  if (scratchpadDirectory.length > 1024 || scratchpadDirectory.includes('\u0000')) return null;
+  if (!path.isAbsolute(scratchpadDirectory)) return null;
+  const scratchpad = path.normalize(scratchpadDirectory).replace(/[\\/]+$/, '');
+  if (path.basename(scratchpad) !== 'scratchpad') return null;
+  const folder = path.dirname(scratchpad);
+  const base = path.join(tmpdir(), 'claude');
+  // NTFS no distingue mayusculas: la temporal puede venir escrita de otra forma.
+  const windows = process.platform === 'win32';
+  const relative = windows ? path.relative(base.toLowerCase(), folder.toLowerCase()) : path.relative(base, folder);
+  if (relative.length === 0 || relative.startsWith('..') || path.isAbsolute(relative)) return null;
+  return folder;
+}
+
+/**
  * Archivo JSONL que va a escribir una sesion.
  *
  * Se sabe de antemano porque el UUID lo generamos nosotros y se lo pasamos a la

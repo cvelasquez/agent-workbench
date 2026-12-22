@@ -293,6 +293,13 @@ import {
 } from './remote.js';
 import { parseServerText, type ServerText } from './server-text.js';
 import {
+  FILES_CHECK_MAX_PATH_CHARS,
+  NAMED_PATHS_MAX,
+  NAMED_PATH_KINDS,
+  NAMED_PLACES,
+  type NamedPathInfo,
+} from './thread-paths.js';
+import {
   parseAppSettingsChange,
   parseAppSettingsStatus,
   type AppSettingsChange,
@@ -888,8 +895,6 @@ export interface ClientFileMediaMessage {
 
 /** Cuantas rutas lleva como mucho un `files.check`. */
 export const FILES_CHECK_MAX_PATHS = 100;
-/** El largo de cada una: una ruta mas larga no es de un proyecto real. */
-export const FILES_CHECK_MAX_PATH_CHARS = 512;
 
 /**
  * Pregunta cuales de esas rutas son archivos del `cwd` de la pestana (§6.33).
@@ -957,6 +962,56 @@ export interface ClientRevealFileMessage {
   type: 'files.reveal';
   terminalId: TerminalId;
   path: string;
+}
+
+/** Cuantos mensajes lleva como mucho un `files.named`. */
+export const FILES_NAMED_MAX_EVENTS = 50;
+/** El largo de un id de mensaje que se acepta: los de las CLIs son uuid o poco mas. */
+export const FILES_NAMED_MAX_EVENT_ID_CHARS = 200;
+
+/**
+ * Pregunta que nombran esos mensajes del agente que se pueda mostrar o abrir
+ * (§6.33.1, 21-12-2026): las imagenes, del proyecto o de afuera, y las carpetas
+ * y los archivos de afuera.
+ *
+ * Viajan **ids de mensajes, nunca rutas** (§2.4): el servidor lee el texto de
+ * cada uno con `namedPathsOf`, el mismo parser que la pagina, y contesta lo que
+ * existe y pasa sus guardas. Un id que el servidor no tiene, o un mensaje que no
+ * es del agente, no nombra nada. Solo lo manda una pagina cuyo servidor dijo
+ * `namedPaths` en `hello`.
+ */
+export interface ClientNamedPathsMessage {
+  type: 'files.named';
+  terminalId: TerminalId;
+  /** Eco: la respuesta lo trae. */
+  requestId: string;
+  eventIds: string[];
+}
+
+/**
+ * La direccion de la miniatura de una imagen que nombro un mensaje del agente
+ * (§6.33.1): el mensaje y la posicion de la ruta en `namedPathsOf` de su texto.
+ * Se contesta con un pase, como `files.media` (§6.4.1).
+ */
+export interface ClientNamedMediaMessage {
+  type: 'files.namedMedia';
+  terminalId: TerminalId;
+  requestId: string;
+  eventId: string;
+  index: number;
+}
+
+/**
+ * Muestra en el explorador del sistema lo que nombro un mensaje del agente
+ * (§6.33.1): una carpeta, abierta, o un archivo, elegido dentro de la suya.
+ * **Nunca abre ni ejecuta el archivo.** Un equipo remoto no lo puede pedir: se
+ * abriria en el escritorio del anfitrion (§14).
+ */
+export interface ClientNamedRevealMessage {
+  type: 'files.namedReveal';
+  terminalId: TerminalId;
+  eventId: string;
+  index: number;
 }
 
 /**
@@ -1722,6 +1777,9 @@ export type ClientMessage =
   | ClientFileMediaMessage
   | ClientWriteFileMessage
   | ClientRevealFileMessage
+  | ClientNamedPathsMessage
+  | ClientNamedMediaMessage
+  | ClientNamedRevealMessage
   | ClientReadPlanMessage
   | ClientCreateNoteMessage
   | ClientUpdateNoteMessage
@@ -1850,6 +1908,13 @@ export interface ServerHelloMessage {
    * archivos, como antes.
    */
   fileCheck: boolean;
+  /**
+   * Este servidor contesta `files.named`, `files.namedMedia` y
+   * `files.namedReveal` (§6.33.1): el hilo muestra las imagenes que nombra el
+   * agente y abre lo que nombra fuera del proyecto. Ausente, un servidor
+   * anterior, es false: el hilo queda como antes.
+   */
+  namedPaths: boolean;
   /**
    * Este servidor guarda un archivo editado en el visor (`files.write`, Hito
    * 46, §6.36). Ausente, un servidor anterior, es false: el visor no ofrece
@@ -2386,6 +2451,38 @@ export interface ServerFileMediaMessage {
   terminalId: TerminalId;
   requestId: string;
   path: string;
+  url: string | null;
+}
+
+/** Lo que nombra un mensaje del agente que se puede mostrar o abrir. */
+export interface NamedPathsOfEvent {
+  eventId: string;
+  paths: NamedPathInfo[];
+}
+
+/**
+ * Respuesta a `files.named`, solo al socket que pregunto: un elemento por
+ * mensaje pedido que el servidor tiene, con lo que existe y pasa las guardas.
+ * Lo demas no esta, cae en la carpeta de una CLI o es de red, y no se dice cual.
+ */
+export interface ServerNamedPathsMessage {
+  type: 'files.namedChecked';
+  terminalId: TerminalId;
+  requestId: string;
+  events: NamedPathsOfEvent[];
+}
+
+/**
+ * Respuesta a `files.namedMedia`, solo al socket que pregunto: la direccion con
+ * el pase, o null si ya no se puede mostrar. Sin cartel de error: la ruta sigue
+ * en el texto, como antes.
+ */
+export interface ServerNamedMediaMessage {
+  type: 'files.namedMediaReady';
+  terminalId: TerminalId;
+  requestId: string;
+  eventId: string;
+  index: number;
   url: string | null;
 }
 
@@ -3079,6 +3176,8 @@ export type ServerMessage =
   | ServerFilesCheckedMessage
   | ServerDocsCheckedMessage
   | ServerFileMediaMessage
+  | ServerNamedPathsMessage
+  | ServerNamedMediaMessage
   | ServerFileSavedMessage
   | ServerFileSearchMessage
   | ServerConversationPlansMessage
@@ -3201,6 +3300,35 @@ function parseSelection(value: unknown): AnswerSelection | null {
   if (record === null || record['kind'] !== 'free') return null;
   const text = asString(record['text']);
   return text === null ? null : { kind: 'free', text };
+}
+
+/** Un id de mensaje que se puede pedir en `files.named`: no vacio y de un largo razonable. */
+function isNamedEventId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= FILES_NAMED_MAX_EVENT_ID_CHARS;
+}
+
+/** La posicion de una ruta en `namedPathsOf`: un entero dentro del tope. */
+function asNamedIndex(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < NAMED_PATHS_MAX ? value : null;
+}
+
+/** Una ruta nombrada que confirmo el servidor (`NamedPathInfo`), o null. */
+export function parseNamedPathInfo(value: unknown): NamedPathInfo | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const index = asNamedIndex(record['index']);
+  const place = asLiteral(record['place'], NAMED_PLACES);
+  const namedPath = asNonEmptyString(record['path']);
+  const kind = asLiteral(record['kind'], NAMED_PATH_KINDS);
+  if (index === null || place === null || namedPath === null || namedPath.length > FILES_CHECK_MAX_PATH_CHARS || kind === null) return null;
+  return { index, place, path: namedPath, kind, replaced: kind === 'image' && record['replaced'] === true };
+}
+
+function parseNamedPathsOfEvent(value: unknown): NamedPathsOfEvent | null {
+  const record = asRecord(value);
+  if (record === null || !isNamedEventId(record['eventId'])) return null;
+  const paths = asArrayFiltered(record['paths'], parseNamedPathInfo);
+  return paths === null ? null : { eventId: record['eventId'], paths };
 }
 
 export function parseClientMessage(raw: string): ClientMessage | null {
@@ -3536,6 +3664,36 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return terminalId === null || revealPath === null
         ? null
         : { type: 'files.reveal', terminalId, path: revealPath };
+    }
+    case 'files.named': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      const rawIds = record['eventIds'];
+      if (terminalId === null || requestId === null || !Array.isArray(rawIds)) return null;
+      // Como `files.check`: un id sin forma se descarta solo, y pasado el tope, el resto.
+      const eventIds: string[] = [];
+      for (const candidate of rawIds) {
+        if (eventIds.length >= FILES_NAMED_MAX_EVENTS) break;
+        if (isNamedEventId(candidate) && !eventIds.includes(candidate)) eventIds.push(candidate);
+      }
+      return { type: 'files.named', terminalId, requestId, eventIds };
+    }
+    case 'files.namedMedia': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      const eventId = record['eventId'];
+      const index = asNamedIndex(record['index']);
+      return terminalId === null || requestId === null || !isNamedEventId(eventId) || index === null
+        ? null
+        : { type: 'files.namedMedia', terminalId, requestId, eventId, index };
+    }
+    case 'files.namedReveal': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const eventId = record['eventId'];
+      const index = asNamedIndex(record['index']);
+      return terminalId === null || !isNamedEventId(eventId) || index === null
+        ? null
+        : { type: 'files.namedReveal', terminalId, eventId, index };
     }
     case 'notes.create': {
       const noteId = asNonEmptyString(record['noteId']);
@@ -4067,6 +4225,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         remoteClient: record['remoteClient'] === true,
         fileCheck: record['fileCheck'] === true,
         fileWrite: record['fileWrite'] === true,
+        namedPaths: record['namedPaths'] === true,
         // Ausente en un servidor anterior al hito 66: no hay ayuda que ofrecer.
         helpProject: parseHelpProjectInfo(record['helpProject']),
       };
@@ -4471,6 +4630,27 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return terminalId === null || requestId === null || mediaPath === null
         ? null
         : { type: 'files.mediaReady', terminalId, requestId, path: mediaPath, url };
+    }
+    case 'files.namedChecked': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      // Filtrada: un mensaje o una ruta que este lado no entiende no se lleva a los demas.
+      const events = asArrayFiltered(record['events'], parseNamedPathsOfEvent);
+      return terminalId === null || requestId === null || events === null
+        ? null
+        : { type: 'files.namedChecked', terminalId, requestId, events };
+    }
+    case 'files.namedMediaReady': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const requestId = asNonEmptyString(record['requestId']);
+      const eventId = record['eventId'];
+      const index = asNamedIndex(record['index']);
+      const rawUrl = record['url'];
+      // Solo una direccion de pase de este servidor, como `files.mediaReady`.
+      const url = typeof rawUrl === 'string' && FILE_MEDIA_URL_PATTERN.test(rawUrl) ? rawUrl : null;
+      return terminalId === null || requestId === null || !isNamedEventId(eventId) || index === null
+        ? null
+        : { type: 'files.namedMediaReady', terminalId, requestId, eventId, index, url };
     }
     case 'files.saved': {
       const terminalId = asNonEmptyString(record['terminalId']);

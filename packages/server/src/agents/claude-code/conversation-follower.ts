@@ -31,6 +31,7 @@ import {
   pastedImagePaths,
   sameFilePath,
   stripFileReference,
+  scratchRootOf,
   toPlanRefs,
   toConversationEvent,
   toTurnDuration,
@@ -61,6 +62,13 @@ const MAX_ATTACHMENT_LINKS = 100;
  * es una lista para leer, no un listado de carpeta.
  */
 const MAX_PLAN_REFS = 50;
+
+/**
+ * Cuantas carpetas temporales distintas se recuerdan de una conversacion. Cada
+ * version de la CLI que la retoma puede anunciar otra (§4.18): en un mes de
+ * historial, ninguna paso de tres.
+ */
+const MAX_SCRATCH_ROOTS = 8;
 
 /**
  * Lo que recibe el seguidor ademas de los topes de transporte.
@@ -220,6 +228,14 @@ export class ConversationFollower implements JsonlLineSink {
     return this.planFiles;
   }
 
+  /**
+   * Las carpetas temporales que la conversacion anuncio, de la mas nueva a la
+   * mas vieja (§4.18): de ahi se leen sus documentos `tmp:`.
+   */
+  getScratchRoots(): readonly string[] {
+    return this.scratchRoots;
+  }
+
   /** La configuracion que rige esta pestana. La relee el hub. */
   setConfiguredAlias(alias: string | null): void {
     this.configuredAlias = alias;
@@ -346,6 +362,7 @@ export class ConversationFollower implements JsonlLineSink {
     this.attachmentRoots.clear();
     this.pastedPaths.clear();
     this.planFiles = [];
+    this.scratchRoots = [];
     this.subagents.reset();
     this.promptQueue.reset();
     this.branch.reset();
@@ -447,7 +464,15 @@ export class ConversationFollower implements JsonlLineSink {
       nombra sigue su camino normal —un `Write` si es una tarjeta— asi que esto
       no devuelve.
     */
-    for (const ref of toPlanRefs(record, this.target)) {
+    /*
+      La carpeta temporal de la conversacion (§4.18): la CLI la anuncia antes de
+      escribir ahi, y desde la 2.1.330 no se puede calcular. Va primero la mas
+      nueva, que es donde escribe ahora.
+    */
+    const scratch = scratchRootOf(record);
+    if (scratch !== null) this.noteScratchRoot(scratch);
+
+    for (const ref of toPlanRefs(record, { ...this.target, scratchRoots: this.scratchRoots })) {
       if (this.planFiles.includes(ref)) continue;
       // Tope: una conversacion larga que escribe documentos en cada turno no
       // puede llenar la solapa ni el mensaje del socket. Gana lo primero que
@@ -563,6 +588,16 @@ export class ConversationFollower implements JsonlLineSink {
    * modo plan, mas el `Write`).
    */
   private planFiles: string[] = [];
+
+  /** Las temporales anunciadas, la mas nueva primero y sin repetir (§4.18). */
+  private scratchRoots: string[] = [];
+
+  private noteScratchRoot(folder: string): void {
+    const same = (other: string): boolean =>
+      process.platform === 'win32' ? other.toLowerCase() === folder.toLowerCase() : other === folder;
+    if (same(this.scratchRoots[0] ?? '')) return;
+    this.scratchRoots = [folder, ...this.scratchRoots.filter((other) => !same(other))].slice(0, MAX_SCRATCH_ROOTS);
+  }
 
   /** Los que aparecieron en esta pasada, para avisarlos. */
   private freshPlans: string[] = [];

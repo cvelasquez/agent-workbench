@@ -49,6 +49,7 @@ import type {
   AgentStatus,
   LoadedImage,
   PartsUpdate,
+  PlanTarget,
   SessionFollower,
   TurnUpdate,
 } from './agents/adapter.js';
@@ -154,6 +155,15 @@ function sameSubagents(a: readonly ConversationSubagent[], b: readonly Conversat
     a.length === b.length &&
     a.every((item, index) => item.toolUseId === b[index]?.toolUseId && item.background === b[index]?.background)
   );
+}
+
+/**
+ * La pestana de sus documentos: su carpeta, su sesion y las temporales que
+ * anuncio la conversacion (§4.18).
+ */
+function planTargetOf(entry: Entry): PlanTarget {
+  const scratchRoots = entry.follower.getScratchRoots?.() ?? [];
+  return { cwd: entry.cwd, sessionId: entry.sessionId, scratchRoots };
 }
 
 interface Entry {
@@ -548,10 +558,7 @@ export class ConversationHub extends EventEmitter {
       plans:
         plans === null
           ? []
-          : await plans.describe(
-              { cwd: entry.cwd, sessionId: entry.sessionId },
-              entry.follower.getPlanFiles(),
-            ),
+          : await plans.describe(planTargetOf(entry), entry.follower.getPlanFiles()),
       liveQuestion: entry.liveShown,
     };
   }
@@ -1293,6 +1300,21 @@ export class ConversationHub extends EventEmitter {
     return rewindTargetFrom(entry.follower.getTail(Number.MAX_SAFE_INTEGER).events, eventId);
   }
 
+  /**
+   * Los mensajes del agente con esos ids, de lo que se ve (§6.33.1): de su
+   * texto salen las rutas que el hilo muestra o abre, y la pagina nombra solo
+   * el mensaje (§2.4). Un id que no esta, o de un mensaje que no es del agente,
+   * no vuelve. null si nadie mira la conversacion.
+   */
+  agentEvents(terminalId: TerminalId, eventIds: readonly string[]): ConversationEvent[] | null {
+    const entry = this.entries.get(terminalId);
+    if (entry === undefined) return null;
+    const wanted = new Set(eventIds);
+    return entry.follower
+      .getTail(Number.MAX_SAFE_INTEGER)
+      .events.filter((event) => event.role === 'assistant' && wanted.has(event.eventId));
+  }
+
   getPage(
     terminalId: TerminalId,
     beforeEventId: string,
@@ -1403,7 +1425,7 @@ export class ConversationHub extends EventEmitter {
     const plans = entry.adapter.history.plans;
     if (plans === null) return null;
     if (!entry.follower.getPlanFiles().includes(fileName)) return null;
-    return plans.read({ cwd: entry.cwd, sessionId: entry.sessionId }, fileName);
+    return plans.read(planTargetOf(entry), fileName);
   }
 
   /**
@@ -1417,7 +1439,7 @@ export class ConversationHub extends EventEmitter {
     const plans = entry?.adapter.history.plans ?? null;
     if (entry === undefined || plans === null || plans.locate === undefined) return UNKNOWN_VERSION;
     if (!entry.follower.getPlanFiles().includes(fileName)) return UNKNOWN_VERSION;
-    const absolute = await plans.locate({ cwd: entry.cwd, sessionId: entry.sessionId }, fileName);
+    const absolute = await plans.locate(planTargetOf(entry), fileName);
     return absolute === null ? UNKNOWN_VERSION : versions.check(absolute);
   }
 
@@ -1750,10 +1772,7 @@ export class ConversationHub extends EventEmitter {
         this.emit(
           'plans',
           terminalId,
-          await plans.describe(
-            { cwd: entry.cwd, sessionId: entry.sessionId },
-            entry.follower.getPlanFiles(),
-          ),
+          await plans.describe(planTargetOf(entry), entry.follower.getPlanFiles()),
         );
       }
       if (result.parts.length > 0) this.emit('parts', terminalId, result.parts);

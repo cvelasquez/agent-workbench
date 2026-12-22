@@ -30,6 +30,7 @@
 
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { FolderIcon } from './FolderIcon.js';
 import { t } from './i18n/index.js';
 
 interface ImageViewerProps {
@@ -37,9 +38,16 @@ interface ImageViewerProps {
   /** Lo que se lee al pie. Un nombre de archivo, o de donde salio. */
   caption: string;
   onClose: () => void;
+  /**
+   * La muestra en su carpeta, en el explorador del sistema: las imagenes que
+   * nombra el agente (§6.33.1). Ausente, o null en un equipo remoto: sin boton.
+   */
+  onReveal?: (() => void) | null;
+  /** La ayuda de ese boton: dice que archivo se muestra. */
+  revealTitle?: string;
 }
 
-export function ImageViewer({ src, caption, onClose }: ImageViewerProps): JSX.Element {
+export function ImageViewer({ src, caption, onClose, onReveal = null, revealTitle }: ImageViewerProps): JSX.Element {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
@@ -63,6 +71,11 @@ export function ImageViewer({ src, caption, onClose }: ImageViewerProps): JSX.El
       </div>
       <div className="viewer-bar">
         <span className="viewer-caption">{caption}</span>
+        {onReveal !== null && (
+          <button className="viewer-reveal" onClick={onReveal} title={revealTitle} aria-label={revealTitle}>
+            <FolderIcon />
+          </button>
+        )}
         <button className="viewer-close" onClick={onClose} title={t('common.closeEsc')}>
           ×
         </button>

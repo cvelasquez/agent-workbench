@@ -288,10 +288,10 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
   const view = readFileSync(new URL('../../web/src/ConversationView.tsx', import.meta.url), 'utf8');
   const socket = readFileSync(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
   check('6.21 solo es enlace lo que el servidor confirmo, y solo se pregunta con el servidor que contesta',
-    hook.includes("if (kind === 'file') return { open: () => onOpen(path), folder: false };") &&
+    hook.includes("if (kind === 'file') return { open: () => onOpen(path), explorer: false };") &&
       /if \(!enabled \|\| terminalId === null \|\| cwd\.length === 0\) return;/.test(hook));
   check('6.22 solo el texto del agente: lo del usuario se muestra tal cual',
-    hook.includes("if (event.role !== 'assistant') continue;") && /<Markdown text=\{part\.text\} needle=\{needle\} codeLink=\{fileLinks\?\.code\} localLink=\{fileLinks\?\.link\} \/>/.test(view));
+    hook.includes("if (event.role !== 'assistant') continue;") && /<Markdown\s+text=\{part\.text\}\s+needle=\{needle\}\s+codeLink=\{fileLinks\?\.code\}\s+localLink=\{fileLinks\?\.link\}/.test(view));
   check('6.23 el servidor anuncia que contesta, y contesta por el guardia de rutas',
     socket.includes('fileCheck: true,') && socket.includes('await existingPaths(cwd, message.paths, await folders)'));
 
@@ -300,10 +300,121 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
   const remote = readFileSync(new URL('../src/remote-access.ts', import.meta.url), 'utf8');
   check('6.29 una carpeta abre el explorador solo sin acceso remoto, y el servidor le niega files.reveal a un remoto',
     app.includes('onOpenFolder: remoteClient ? null : revealPath') &&
-      hook.includes("if (kind === 'directory' && onOpenFolder !== null) return { open: () => onOpenFolder(path), folder: true };") &&
+      hook.includes("if (kind === 'directory' && onOpenFolder !== null) return { open: () => onOpenFolder(path), explorer: true };") &&
       remote.includes("'files.reveal',"));
   check('6.30 y abrirla pasa por el guardia de rutas y nunca abre la carpeta de una CLI',
     /case 'files\.reveal':[\s\S]{0,400}resolveInside\(cwd, message\.path, \{ mustExist: true \}\)[\s\S]{0,300}\(await folders\)\.contains\(absolute\)/.test(socket));
+
+  // --- Lo de afuera y las imagenes (§6.33.1, 21-12-2026) ---
+  //
+  // El agente deja la ruta de una captura en la temporal y el hilo la muestra;
+  // una carpeta o un archivo de afuera se abre en el explorador. Lo que se
+  // rompe sin verse: que una ruta de red pase, que algo del proyecto se lea
+  // como de afuera, que la pagina y el servidor numeren distinto las rutas de un
+  // mensaje, o que la pagina mande una ruta en vez de un mensaje.
+  const out = (mention, root = win) => shared.outsidePathOf(mention, root);
+  check('6.40 una absoluta de afuera, en la forma de Windows: con la unidad en mayuscula y \\',
+    out('C:\\Users\\ana\\AppData\\Local\\Temp\\claude\\x\\scratchpad\\captura.png') === 'C:\\Users\\ana\\AppData\\Local\\Temp\\claude\\x\\scratchpad\\captura.png' &&
+      out('c:/Users/ana/fotos/') === 'C:\\Users\\ana\\fotos' && out('"C:\\Otro\\informe final.pdf"') === 'C:\\Otro\\informe final.pdf' &&
+      out('C:\\Otro\\app.ts:12') === 'C:\\Otro\\app.ts' && out('D:\\Otro\\a\\..\\b.png') === 'D:\\Otro\\b.png');
+  check('6.41 lo del proyecto, el proyecto mismo, lo relativo, una unidad sola, el home y una ruta de red no son de afuera',
+    out('D:\\Mi Proyecto\\docs\\a.png') === null && out('d:/mi proyecto/x.png') === null && out('D:\\Mi Proyecto') === null &&
+      out('D:\\Mi Proyecto\\') === null && out('docs/a.png') === null && out('C:\\') === null && out('~/x.png') === null &&
+      out('\\\\servidor\\share\\x.png') === null && out('//servidor/share/x.png') === null && out('\\\\?\\C:\\x.png') === null &&
+      out('C:\\x\\a.png:oculto') === null && out('C:\\x\\..\\..\\..') === null && out('https://ejemplo.com/a.png') === null);
+  check('6.42 fuera de Windows: absoluta con /, nunca // ni una unidad',
+    out('/home/ana/fotos/a.png', posix) === '/home/ana/fotos/a.png' && out('/home/ana/proyecto/a.png', posix) === null &&
+      out('//servidor/a.png', posix) === null && out('C:/x/a.png', posix) === null && out('/', posix) === null);
+  check('6.43 la de Codex, /D:/, afuera del proyecto',
+    out('/D:/Otro/captura.png', codexWin) === 'D:\\Otro\\captura.png' && out('/D:/Otro/captura.png', win) === null);
+
+  const mention = (value, root = win) => shared.namedMentionOf(value, root);
+  check('6.44 que interesa mostrar o abrir: cualquier cosa de afuera, y del proyecto solo una imagen',
+    json(mention('C:\\Otro\\x.mp4')) === json({ place: 'outside', path: 'C:\\Otro\\x.mp4' }) &&
+      json(mention('media/foto.PNG')) === json({ place: 'project', path: 'media/foto.PNG' }) &&
+      json(mention('D:\\Mi Proyecto\\media\\foto.jpg')) === json({ place: 'project', path: 'media/foto.jpg' }) &&
+      mention('src/app.ts') === null && mention('main') === null && mention('media/dibujo.svg') === null);
+  check('6.45 el destino de un enlace: un file:/// de afuera y una ruta con unidad',
+    json(shared.namedLinkMentionOf('file:///C:/Users/ana/Temp/captura%201.png', win)) === json({ place: 'outside', path: 'C:\\Users\\ana\\Temp\\captura 1.png' }) &&
+      json(shared.namedLinkMentionOf('<C:/Otro/a b.png>', win)) === json({ place: 'outside', path: 'C:\\Otro\\a b.png' }) &&
+      shared.namedLinkMentionOf('https://ejemplo.com/a.png', win) === null && shared.namedLinkMentionOf('file://servidor/a.png', win) === null);
+
+  const message = [
+    'La captura quedo en `C:\\Temp\\claude\\s\\1\\scratchpad\\antes.png` y [la otra](C:/Temp/despues.png).',
+    'Tambien en `c:\\temp\\claude\\s\\1\\scratchpad\\ANTES.png` (la misma), `media/foto.png`, `src/app.ts` y `C:\\Temp\\salida\\`.',
+  ].join('\n');
+  check('6.46 las rutas de un mensaje: primero lo de acentos graves, despues los enlaces, sin repetir (en Windows sin mayusculas)',
+    json(shared.namedPathsOf(message, win)) === json([
+      { place: 'outside', path: 'C:\\Temp\\claude\\s\\1\\scratchpad\\antes.png' },
+      { place: 'project', path: 'media/foto.png' },
+      { place: 'outside', path: 'C:\\Temp\\salida' },
+      { place: 'outside', path: 'C:\\Temp\\despues.png' },
+    ]), json(shared.namedPathsOf(message, win)));
+  const crowded = Array.from({ length: shared.NAMED_PATHS_MAX + 5 }, (_, index) => `\`C:\\x\\f${index}.png\``).join(' ');
+  check('6.47 con tope por mensaje', shared.namedPathsOf(crowded, win).length === shared.NAMED_PATHS_MAX);
+  check('6.48 la misma clave para la misma ruta, en Windows sin mayusculas',
+    shared.namedMentionKey({ place: 'outside', path: 'C:\\A\\b.png' }, 'win32') === shared.namedMentionKey({ place: 'outside', path: 'C:\\a\\B.PNG' }, 'win32') &&
+      shared.namedMentionKey({ place: 'outside', path: '/a/b.png' }, 'linux') !== shared.namedMentionKey({ place: 'outside', path: '/A/b.png' }, 'linux') &&
+      shared.namedMentionKey({ place: 'project', path: 'a.png' }, 'win32') !== shared.namedMentionKey({ place: 'outside', path: 'a.png' }, 'win32'));
+
+  const placed = paths.assignToFirst([['k1'], [], ['k2', 'k1']], [{ key: 'k1' }, { key: 'k2' }, { key: 'k3' }]);
+  check('6.49 cada imagen va con el primer bloque que la nombra; la que ninguno nombra, al final',
+    json(placed) === json({ placed: [[{ key: 'k1' }], [], [{ key: 'k2' }]], rest: [{ key: 'k3' }] }), json(placed));
+
+  // El protocolo: mensajes y posiciones, nunca rutas.
+  const client = (message) => shared.parseClientMessage(json(message));
+  const server = (message) => shared.parseServerMessage(json(message));
+  const askMany = Array.from({ length: shared.FILES_NAMED_MAX_EVENTS + 5 }, (_, index) => `ev${index}`);
+  const asked = client({ type: 'files.named', terminalId: 't1', requestId: 'r1', eventIds: ['a', 'a', 7, '', 'x'.repeat(shared.FILES_NAMED_MAX_EVENT_ID_CHARS + 1), 'b'] });
+  check('6.50 files.named lleva ids de mensajes: sin repetir, sin los que no tienen forma, y con tope',
+    json(asked) === json({ type: 'files.named', terminalId: 't1', requestId: 'r1', eventIds: ['a', 'b'] }) &&
+      client({ type: 'files.named', terminalId: 't1', requestId: 'r1', eventIds: askMany }).eventIds.length === shared.FILES_NAMED_MAX_EVENTS &&
+      client({ type: 'files.named', terminalId: 't1', requestId: 'r1' }) === null, json(asked));
+  check('6.51 la miniatura y el explorador se piden por mensaje y posicion: una posicion fuera del tope, o una ruta, no pasan',
+    json(client({ type: 'files.namedMedia', terminalId: 't1', requestId: 'r2', eventId: 'a', index: 3 })) ===
+      json({ type: 'files.namedMedia', terminalId: 't1', requestId: 'r2', eventId: 'a', index: 3 }) &&
+      client({ type: 'files.namedMedia', terminalId: 't1', requestId: 'r2', eventId: 'a', index: shared.NAMED_PATHS_MAX }) === null &&
+      client({ type: 'files.namedMedia', terminalId: 't1', requestId: 'r2', eventId: 'a', index: 1.5 }) === null &&
+      json(client({ type: 'files.namedReveal', terminalId: 't1', eventId: 'a', index: 0, path: 'C:\\Windows' })) ===
+        json({ type: 'files.namedReveal', terminalId: 't1', eventId: 'a', index: 0 }) &&
+      client({ type: 'files.namedReveal', terminalId: 't1', eventId: 'a', index: -1 }) === null);
+  const confirmed = server({
+    type: 'files.namedChecked', terminalId: 't1', requestId: 'r1',
+    events: [
+      { eventId: 'a', paths: [
+        { index: 0, place: 'outside', path: 'C:\\x\\a.png', kind: 'image', replaced: true },
+        { index: 1, place: 'outside', path: 'C:\\x', kind: 'directory', replaced: true },
+        { index: 2, place: 'afuera', path: 'C:\\x', kind: 'file', replaced: false },
+        { index: 3, place: 'outside', path: 'C:\\x\\b.exe', kind: 'ejecutable', replaced: false },
+      ] },
+      { eventId: '', paths: [] },
+    ],
+  });
+  check('6.52 files.namedChecked: lo que no se entiende se descarta solo, y replaced es solo de una imagen',
+    json(confirmed?.events) === json([{ eventId: 'a', paths: [
+      { index: 0, place: 'outside', path: 'C:\\x\\a.png', kind: 'image', replaced: true },
+      { index: 1, place: 'outside', path: 'C:\\x', kind: 'directory', replaced: false },
+    ] }]), json(confirmed));
+  const mediaReady = { type: 'files.namedMediaReady', terminalId: 't1', requestId: 'r2', eventId: 'a', index: 0, url: '/api/files/media/' + 'a'.repeat(22) };
+  check('6.53 files.namedMediaReady solo acepta una direccion de pase de este servidor',
+    server(mediaReady)?.url === mediaReady.url && server({ ...mediaReady, url: 'file:///C:/x/a.png' })?.url === null &&
+      server({ ...mediaReady, url: 'https://ejemplo.com/a.png' })?.url === null);
+  check('6.54 un servidor anterior no dice namedPaths, y la pagina no pregunta', hello({}).namedPaths === false && hello({ namedPaths: true }).namedPaths === true);
+
+  // El cableado, leido como texto.
+  const viewSource = view;
+  check('6.55 la pagina pregunta por mensajes solo con el servidor que contesta, y no depende de la solapa Archivos',
+    app.includes('namedEnabled: namedPaths,') && /if \(!namedEnabled \|\| terminalId === null \|\| cwd\.length === 0\) return;/.test(hook) &&
+      hook.includes("connection.send({ type: 'files.named', terminalId, requestId, eventIds });") && !/type: 'files\.reveal'/.test(hook));
+  check('6.56 lo de afuera se abre por mensaje y posicion, solo lo que el servidor confirmo, y nunca desde un equipo remoto',
+    hook.includes("if (mention === null || mention.place !== 'outside' || onOpenFolder === null) return null;") &&
+      hook.includes("connection.send({ type: 'files.namedReveal', terminalId, eventId, index });") &&
+      remote.includes("'files.namedReveal',"));
+  check('6.57 una miniatura solo de una imagen que no cambio despues del mensaje, y con tope por mensaje',
+    hook.includes(".filter((path) => path.kind === 'image' && !path.replaced)") && hook.includes('.slice(0, MAX_IMAGES_PER_EVENT)'));
+  check('6.58 el hilo las dibuja debajo del bloque que las nombra, y no en lo que escribio el usuario',
+    viewSource.includes('const shownImages = mine ? NO_NAMED_IMAGES : (fileLinks?.imagesOf(event.eventId) ?? NO_NAMED_IMAGES);') &&
+      viewSource.includes('afterBlocks={') && viewSource.includes('<NamedImages key={at} images={group} links={fileLinks} />'));
 }
 
 // --- 7. Editar un archivo (Hito 46, §6.36) ---------------------------------------------

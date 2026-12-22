@@ -530,7 +530,8 @@ try {
   {
     // Hito 56: ubicar un proyecto cambia la configuracion del anfitrion (project-locations.json), como Ajustes.
     const hostOnly = ['agent.voice', 'remote.configure', 'remote.pairing.start', 'remote.pairing.cancel', 'remote.device.rename', 'remote.device.revoke', 'location.preview', 'location.apply', 'location.remove'];
-    const opensOnHost = ['files.reveal', 'vault.reveal', 'vault.openSession', 'vault.exportProject'];
+    // 21-12-2026 (§6.33.1): mostrar en su carpeta lo que nombra el agente abre el explorador del anfitrion.
+    const opensOnHost = ['files.reveal', 'files.namedReveal', 'vault.reveal', 'vault.openSession', 'vault.exportProject'];
     check('administrar el acceso remoto es sólo del anfitrión',
       hostOnly.every((type) => remoteRefusal(type, true)?.key === 'remoteHostOnly'));
     check('lo que abre una ventana en el anfitrión se le niega',
@@ -824,6 +825,10 @@ try {
       /case 'files\.media':[\s\S]{0,900}owner: deviceId === null \? HOST_OWNER : deviceOwner\(deviceId\),/.test(socket));
     check('15.8 un remoto puede ver imágenes y PDF y preguntar si cambiaron',
       remoteRefusal('files.media', true) === null && remoteRefusal('docs.check', true) === null);
+    // §6.33.1: las imágenes que nombra el agente, con un pase de quien lo pidió; el teléfono las ve, pero no abre el explorador.
+    check('15.9 un remoto ve las imágenes que nombra el agente, con un pase suyo',
+      remoteRefusal('files.named', true) === null && remoteRefusal('files.namedMedia', true) === null &&
+        /case 'files\.namedMedia':[\s\S]{0,1200}owner: deviceId === null \? HOST_OWNER : deviceOwner\(deviceId\),/.test(socket));
   }
 } finally {
   await rm(workDir, { recursive: true, force: true });

@@ -25,7 +25,7 @@ import type {
 } from '@agent-workbench/shared';
 import { pastedImageMediaType } from '../../paste-paths.js';
 import { TRANSPORT_LIMITS, cut, type EventLimits } from '../transport-limits.js';
-import { scratchRoot } from './paths.js';
+import { declaredScratchRoot, scratchRoot } from './paths.js';
 
 /**
  * Envoltorios que escribe la CLI cuando el usuario le da una orden **a ella**.
@@ -850,8 +850,10 @@ export function toConversationEvent(
  *       que motivo el panel: **no** tiene ninguna linea `plan_mode`.
  *
  *  2. `tmp:<relativa>` — un `.md` escrito en la carpeta temporal de **esta**
- *     sesion (`scratchRoot`). Es donde viven las especificaciones de los hitos
- *     23 a 25 de este mismo repositorio.
+ *     sesion. Es donde viven las especificaciones de los hitos 23 a 25 de este
+ *     mismo repositorio. Desde el 21-12-2026, la que la conversacion anuncio
+ *     (`target.scratchRoots`, `scratchRootOf`), y si no, `scratchRoot`: la CLI
+ *     cambio el nombre de esa carpeta en la 2.1.330 (§4.18).
  *
  *  3. `proj:<relativa>` — un `.md` escrito dentro del `cwd` de la pestana.
  *
@@ -872,10 +874,7 @@ export function toConversationEvent(
  * `plans-store.ts` la vuelve a resolver con el guardia de rutas antes de abrir
  * nada (CLAUDE.md 2.4).
  */
-export function toPlanRefs(
-  record: Record<string, unknown>,
-  target: { cwd: string; sessionId: string },
-): string[] {
+export function toPlanRefs(record: Record<string, unknown>, target: DocumentTarget): string[] {
   const attachment = recordOf(record['attachment']);
   if (attachment !== null) {
     const type = attachment['type'];
@@ -913,10 +912,7 @@ export function toPlanRefs(
  * de verdad lo dice `describePlans` despues, y lo que resuelve fuera de su
  * raiz lo para el guardia de rutas al abrirlo.
  */
-function documentRefOf(
-  value: unknown,
-  target: { cwd: string; sessionId: string },
-): string | null {
+function documentRefOf(value: unknown, target: DocumentTarget): string | null {
   if (typeof value !== 'string' || value.length === 0) return null;
 
   const plan = planFileNameOf(value);
@@ -929,13 +925,53 @@ function documentRefOf(
   // Relativa: es relativa al `cwd` de la sesion, que es donde corre la CLI.
   const absolute = path.isAbsolute(value) ? value : path.resolve(target.cwd, value);
 
-  if (target.sessionId.length > 0) {
-    const inScratch = relativeInside(scratchRoot(target.cwd, target.sessionId), absolute);
+  for (const root of scratchRootsOf(target)) {
+    const inScratch = relativeInside(root, absolute);
     if (inScratch !== null) return `tmp:${inScratch}`;
   }
 
   const inProject = relativeInside(target.cwd, absolute);
   return inProject === null ? null : `proj:${inProject}`;
+}
+
+/**
+ * La pestana cuyos documentos se reconocen (hito 31), con las carpetas
+ * temporales que la conversacion anuncio, de la mas nueva a la mas vieja.
+ */
+export interface DocumentTarget {
+  cwd: string;
+  sessionId: string;
+  scratchRoots?: readonly string[];
+}
+
+/**
+ * Las carpetas temporales donde un `.md` cuenta como de esta sesion, en el
+ * orden en que se prueban: las que anuncio la conversacion (§4.18) y, al
+ * final, la que se calcula, que es la de las versiones anteriores a la 2.1.330.
+ */
+export function scratchRootsOf(target: DocumentTarget): string[] {
+  const roots = [...(target.scratchRoots ?? [])];
+  if (target.cwd.length > 0 && target.sessionId.length > 0) roots.push(scratchRoot(target.cwd, target.sessionId));
+  return roots;
+}
+
+/**
+ * La carpeta temporal que anuncia una linea `environment` (§4.18), o null si la
+ * linea es otra o no trae una con forma. La CLI la escribe al empezar y al
+ * reanudar, con lo que una conversacion retomada con otra version puede tener
+ * mas de una.
+ *
+ * ```
+ * {"type":"attachment","attachment":{"type":"environment","snapshot":{
+ *   "workingDirectory":"D:\\…","scratchpadDirectory":"C:\\…\\Temp\\claude\\s\\…\\scratchpad"}}}
+ * ```
+ */
+export function scratchRootOf(record: Record<string, unknown>): string | null {
+  if (record['type'] !== 'attachment') return null;
+  const attachment = recordOf(record['attachment']);
+  if (attachment === null || attachment['type'] !== 'environment') return null;
+  const snapshot = recordOf(attachment['snapshot']);
+  return snapshot === null ? null : declaredScratchRoot(snapshot['scratchpadDirectory']);
 }
 
 /**

@@ -3169,6 +3169,18 @@ button.reply-quote-head:hover .reply-quote-text {
   width: fit-content;
 }
 
+/*
+  Las imagenes que nombra el agente (§6.33.1), debajo del parrafo que las
+  nombra: del tamano de las pegadas, y una al lado de la otra si son varias.
+*/
+.named-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 8px;
+}
+
 .part-mine {
   white-space: pre-wrap;
 }
@@ -7365,6 +7377,25 @@ kbd {
 }
 
 .viewer-close:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* Mostrarla en su carpeta (§6.33.1): del alto de la X, con el icono de las carpetas de Archivos. */
+.viewer-reveal {
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  color: #d8dee9;
+  border: 1px solid rgba(216, 222, 233, 0.35);
+  border-radius: 5px;
+}
+.viewer-reveal svg {
+  width: 15px;
+  height: 15px;
+}
+.viewer-reveal:hover {
   border-color: var(--accent);
   color: var(--accent);
 }

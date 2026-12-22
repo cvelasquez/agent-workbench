@@ -146,7 +146,7 @@ export function pdfViewerAvailable(): boolean {
 }
 
 /** Cuanto se reusa una direccion ya pedida al volver a mostrar el documento: el pase vence a los 10 minutos de darse. */
-const MEDIA_REUSE_MS = 5 * 60_000;
+export const MEDIA_REUSE_MS = 5 * 60_000;
 
 interface MediaPreviewProps {
   media: FileMedia;

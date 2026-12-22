@@ -18,6 +18,8 @@
  * por eso una URL dentro de `` `codigo` `` no se toca.
  */
 
+import { FILE_TARGET_SOURCE, pathOfFileUri } from '@agent-workbench/shared';
+
 /**
  * Una URL desnuda.
  *
@@ -28,12 +30,13 @@
  */
 const URL_SOURCE = String.raw`https?:\/\/[^\s<>"'\`]+`;
 
-/**
- * El destino de un enlace a un archivo de la PC, `file:///C:/x/y.html`. A
- * diferencia de los otros puede traer espacios y parentesis sin codificar: los
- * escribe un modelo copiando la ruta.
- */
-export const FILE_TARGET_SOURCE = String.raw`file:(?:[^()\r\n]|\([^()\r\n]*\))+`;
+/*
+  El destino de un enlace a un archivo de la PC (`FILE_TARGET_SOURCE`) y como
+  se lee (`pathOfFileUri`) viven en `shared` desde el 21-12-2026: el servidor
+  lee el texto del agente igual que la pagina (§6.33.1). Se siguen exportando
+  de aca para quien ya los importaba.
+*/
+export { FILE_TARGET_SOURCE, pathOfFileUri };
 
 const INLINE = new RegExp(
   [
@@ -137,24 +140,6 @@ export function parseMarkdownLink(raw: string): { label: string; href: string } 
     ? destination.slice(1, -1)
     : destination;
   return href.length === 0 ? null : { label: match[1] ?? '', href };
-}
-
-/**
- * La ruta que nombra un `file:///…`, decodificada y sin el esquema. null si es
- * otra cosa, o un archivo de otra maquina.
- */
-export function pathOfFileUri(href: string): string | null {
-  const rest = /^file:\/\/(?:localhost(?=\/))?(.+)$/i.exec(href)?.[1];
-  if (rest === undefined) return null;
-  let path = rest;
-  try {
-    path = decodeURIComponent(rest);
-  } catch {
-    // Un `%` suelto en un nombre: no venia codificada.
-  }
-  // La unidad de Windows va despues de la barra: `file:///C:/x`.
-  path = path.replace(/^\/(?=[A-Za-z]:[\\/])/, '');
-  return /^(?:[A-Za-z]:[\\/]|\/)/.test(path) ? path : null;
 }
 
 /**

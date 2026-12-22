@@ -18,7 +18,7 @@
  * ponerlo.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from './i18n/index.js';
 import { nextInlineToken, parseFileLink, parseMarkdownLink } from './inline-markup.js';
 
@@ -56,8 +56,11 @@ export type LocalLinkResolver = (href: string) => (() => void) | null;
 /** Una mencion entre acentos graves que se puede abrir. */
 export interface CodeLink {
   open: () => void;
-  /** Una carpeta: se abre en el explorador del sistema, no en Archivos, y la ayuda lo dice. */
-  folder: boolean;
+  /**
+   * Se abre en el explorador del sistema, no en Archivos, y la ayuda lo dice:
+   * una carpeta, o algo de afuera del proyecto (§6.33.1).
+   */
+  explorer: boolean;
 }
 
 /** La mencion que quien renderiza sabe abrir, o null si no la reconoce. */
@@ -139,7 +142,7 @@ function renderInline(
               role="link"
               tabIndex={0}
               title={
-                target.folder
+                target.explorer
                   ? t('thread.openFolder', { path: token.text })
                   : t('thread.openInFiles', { path: token.text })
               }
@@ -286,6 +289,8 @@ function CodeBlock({ code, language }: { code: string; language: string | null }
 
 interface Block {
   key: string;
+  /** Las lineas de las que salio, tal cual: lo que mira `afterBlocks`. */
+  source: string;
   node: JSX.Element;
 }
 
@@ -319,9 +324,16 @@ interface MarkdownProps {
    * texto de la mencion y devuelve la accion, o null si no la reconoce.
    */
   codeLink?: CodeLinkResolver;
+  /**
+   * Lo que va debajo de cada bloque (un parrafo, una lista, una tabla): recibe
+   * el texto de cada uno, en orden, y devuelve que dibujar despues de cada uno,
+   * y uno mas al final, despues de todos. En el hilo, las miniaturas de las
+   * imagenes que nombra (§6.33.1). Ausente: nada.
+   */
+  afterBlocks?: (sources: readonly string[]) => readonly ReactNode[];
 }
 
-export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownProps): JSX.Element {
+export function Markdown({ text, needle = '', localLink, codeLink, afterBlocks }: MarkdownProps): JSX.Element {
   const links: InlineLinks = { local: localLink, code: codeLink };
   const lines = text.split('\n');
   const blocks: Block[] = [];
@@ -329,6 +341,7 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
 
   while (index < lines.length) {
     const line = lines[index] ?? '';
+    const start = index;
     const key = `b${index}`;
 
     // --- bloque de codigo ---
@@ -344,6 +357,7 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
       index += 1; // el cierre
       blocks.push({
         key,
+        source: lines.slice(start, index).join('\n'),
         node: <CodeBlock key={key} code={body.join('\n')} language={language} />,
       });
       continue;
@@ -355,8 +369,8 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
     }
 
     if (RULE.test(line)) {
-      blocks.push({ key, node: <hr key={key} className="md-rule" /> });
       index += 1;
+      blocks.push({ key, source: line, node: <hr key={key} className="md-rule" /> });
       continue;
     }
 
@@ -366,6 +380,7 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
       const level = Math.min((heading[1] ?? '#').length, 6);
       blocks.push({
         key,
+        source: line,
         node: (
           <p key={key} className={`md-heading md-h${level}`}>
             {renderInline(heading[2] ?? '', needle, key, links)}
@@ -387,6 +402,7 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
       }
       blocks.push({
         key,
+        source: lines.slice(start, index).join('\n'),
         node: (
           <div key={key} className="md-table-wrap">
             <table className="md-table">
@@ -422,6 +438,7 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
       }
       blocks.push({
         key,
+        source: lines.slice(start, index).join('\n'),
         node: (
           <blockquote key={key} className="md-quote">
             {renderInline(body.join('\n'), needle, key, links)}
@@ -436,7 +453,7 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
       const ordered = NUMBERED.test(line);
       // El numero con el que arranca: un bloque de codigo en el medio parte la
       // lista en dos, y la segunda tiene que seguir en el 3, no volver al 1.
-      const start = ordered ? Number(NUMBERED.exec(line)?.[1] ?? '1') : 1;
+      const firstNumber = ordered ? Number(NUMBERED.exec(line)?.[1] ?? '1') : 1;
       const items: string[] = [];
       while (index < lines.length) {
         const current = lines[index] ?? '';
@@ -461,8 +478,9 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
       ));
       blocks.push({
         key,
+        source: lines.slice(start, index).join('\n'),
         node: ordered ? (
-          <ol key={key} className="md-list" start={start === 1 ? undefined : start}>
+          <ol key={key} className="md-list" start={firstNumber === 1 ? undefined : firstNumber}>
             {children}
           </ol>
         ) : (
@@ -495,6 +513,7 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
     }
     blocks.push({
       key,
+      source: lines.slice(start, index).join('\n'),
       node: (
         <p key={key} className="md-paragraph">
           {renderInline(paragraph.join('\n'), needle, key, links)}
@@ -503,5 +522,21 @@ export function Markdown({ text, needle = '', localLink, codeLink }: MarkdownPro
     });
   }
 
-  return <div className="md">{blocks.map((block) => block.node)}</div>;
+  const after = afterBlocks?.(blocks.map((block) => block.source)) ?? [];
+  return (
+    <div className="md">
+      {blocks.map((block, at) => {
+        const extra = after[at];
+        return extra === undefined || extra === null ? (
+          block.node
+        ) : (
+          <Fragment key={block.key}>
+            {block.node}
+            {extra}
+          </Fragment>
+        );
+      })}
+      {after[blocks.length] ?? null}
+    </div>
+  );
 }

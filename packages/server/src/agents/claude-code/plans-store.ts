@@ -10,7 +10,7 @@
  * |---|---|---|
  * | `cli:<archivo>` | `plansRoot()` | el plan del modo plan, lo de siempre |
  * | `proj:<relativa>` | el `cwd` de la pestana | un `.md` que el agente escribio en el proyecto |
- * | `tmp:<relativa>` | `scratchRoot(cwd, sessionId)` | uno de la carpeta temporal de esa sesion |
+ * | `tmp:<relativa>` | la temporal que anuncio la conversacion, o `scratchRoot(cwd, sessionId)` (§4.18) | uno de la carpeta temporal de esa sesion |
  *
  * Este modulo es lo unico que abre esos archivos, y es **solo lectura**: no se
  * escribe nada en ninguna de las tres raices (CLAUDE.md 2.1).
@@ -33,7 +33,8 @@ import path from 'node:path';
 import type { PlanContent, PlanOrigin, SessionPlan } from '@agent-workbench/shared';
 import { versionOfFile } from '../../doc-version.js';
 import { resolveInside } from '../../path-guard.js';
-import { plansRoot, scratchRoot } from './paths.js';
+import { scratchRootsOf, type DocumentTarget } from './jsonl-events.js';
+import { plansRoot } from './paths.js';
 
 /**
  * Tope de lo que se manda al navegador.
@@ -46,11 +47,11 @@ import { plansRoot, scratchRoot } from './paths.js';
  */
 const MAX_PLAN_BYTES = 256 * 1024;
 
-/** La pestana: de ella salen dos de las tres raices. */
-export interface PlanTarget {
-  cwd: string;
-  sessionId: string;
-}
+/**
+ * La pestana: de ella salen dos de las tres raices. La temporal, de las que
+ * anuncio la conversacion (§4.18) o, si no anuncio ninguna, de la sesion.
+ */
+export type PlanTarget = DocumentTarget;
 
 const PREFIXES: Record<string, PlanOrigin> = {
   'cli:': 'cli-plans',
@@ -118,42 +119,51 @@ function parseRef(ref: string): PlanRef | null {
 }
 
 /**
- * La ruta absoluta de una ref, ya validada contra la raiz de su origen.
+ * Donde esta una ref: la ruta absoluta, ya validada contra la raiz de su
+ * origen, y la que se le muestra al usuario para ponerla en su mensaje.
+ *
+ * La que se muestra no resuelve los enlaces: es la raiz del origen mas la
+ * relativa, la misma que arma el arbol de archivos para una fila (§6.4). Un
+ * proyecto abierto por una junction se nombra como lo abrio el usuario.
+ *
+ * Una de la temporal se busca en cada carpeta que anuncio la conversacion, de
+ * la mas nueva a la mas vieja (§4.18): la primera donde esta. Si no esta en
+ * ninguna, la primera que el guardia deja nombrar, para decir que ya no esta.
  *
  * null si la ref no tiene forma, si su raiz no se puede armar —una pestana sin
  * `cwd`, o sin sesion para la temporal— o si el guardia la rechaza.
  */
-async function resolveRef(ref: PlanRef, target: PlanTarget): Promise<string | null> {
-  if (ref.origin === 'cli-plans') return path.join(plansRoot(), ref.path);
+async function resolveRef(ref: PlanRef, target: PlanTarget): Promise<{ absolute: string; shown: string } | null> {
+  if (ref.origin === 'cli-plans') {
+    const absolute = path.join(plansRoot(), ref.path);
+    return { absolute, shown: absolute };
+  }
   if (target.cwd.length === 0) return null;
 
-  const root =
-    ref.origin === 'scratch'
-      ? target.sessionId.length === 0
-        ? null
-        : scratchRoot(target.cwd, target.sessionId)
-      : target.cwd;
-  if (root === null) return null;
-
-  try {
-    return await resolveInside(root, ref.path);
-  } catch {
-    // Sale del proyecto, o es un enlace que apunta afuera. No se abre.
-    return null;
+  const roots = ref.origin === 'scratch' ? scratchRootsOf(target) : [target.cwd];
+  let fallback: { absolute: string; shown: string } | null = null;
+  for (const root of roots) {
+    let absolute: string;
+    try {
+      absolute = await resolveInside(root, ref.path);
+    } catch {
+      // Sale de su raiz, es un enlace que apunta afuera, o la carpeta ya no esta. No se abre.
+      continue;
+    }
+    const found = { absolute, shown: path.join(root, ref.path) };
+    if (roots.length === 1) return found;
+    fallback ??= found;
+    if (await isFile(absolute)) return found;
   }
+  return fallback;
 }
 
-/**
- * La ruta completa que se le muestra al usuario para ponerla en su mensaje.
- *
- * No es la de `resolveRef`, que resuelve los enlaces: es la raiz del origen mas
- * la relativa, la misma que arma el arbol de archivos para una fila (§6.4). Un
- * proyecto abierto por una junction se nombra como lo abrio el usuario.
- */
-function shownPathOf(ref: PlanRef, target: PlanTarget): string {
-  if (ref.origin === 'cli-plans') return path.join(plansRoot(), ref.path);
-  if (ref.origin === 'scratch') return path.join(scratchRoot(target.cwd, target.sessionId), ref.path);
-  return path.join(target.cwd, ref.path);
+async function isFile(absolute: string): Promise<boolean> {
+  try {
+    return (await stat(absolute)).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** El nombre sin extension, que es lo que se muestra. */
@@ -196,13 +206,13 @@ export async function describePlans(
       sizeBytes: 0,
     };
 
-    const absolute = await resolveRef(parsed, target);
-    if (absolute !== null) {
+    const located = await resolveRef(parsed, target);
+    if (located !== null) {
       try {
-        const info = await stat(absolute);
+        const info = await stat(located.absolute);
         if (info.isFile()) {
           plan.exists = true;
-          plan.absolutePath = shownPathOf(parsed, target);
+          plan.absolutePath = located.shown;
           plan.modifiedAt = info.mtimeMs;
           plan.sizeBytes = info.size;
         }
@@ -222,8 +232,9 @@ export async function readPlan(target: PlanTarget, ref: string): Promise<PlanCon
   const parsed = parseRef(ref);
   if (parsed === null) return null;
 
-  const absolute = await resolveRef(parsed, target);
-  if (absolute === null) return null;
+  const located = await resolveRef(parsed, target);
+  if (located === null) return null;
+  const { absolute } = located;
 
   try {
     const content = await readFile(absolute);
@@ -247,5 +258,5 @@ export async function readPlan(target: PlanTarget, ref: string): Promise<PlanCon
  */
 export async function locatePlan(target: PlanTarget, ref: string): Promise<string | null> {
   const parsed = parseRef(ref);
-  return parsed === null ? null : resolveRef(parsed, target);
+  return parsed === null ? null : ((await resolveRef(parsed, target))?.absolute ?? null);
 }

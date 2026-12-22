@@ -112,7 +112,9 @@ import { imageKey } from './queued-images.js';
 import { findQuotedEvent, quotableText, quoteToUse } from './reply-quote.js';
 import { ThreadQuote } from './ReplyQuote.js';
 import type { ConversationFeed } from './useConversation.js';
-import type { FileLinks } from './useFileLinks.js';
+import type { FileLinks, NamedImage } from './useFileLinks.js';
+import { NamedImages } from './NamedImages.js';
+import { assignToFirst } from './project-paths.js';
 import { isPromptEvent } from './rewind-ui.js';
 
 /**
@@ -1974,6 +1976,10 @@ function MessageBlock({
   const { event } = card;
   const mine = event.role === 'user';
   const cardRef = useRef<HTMLElement | null>(null);
+  const fileLinks = useContext(FileLinksContext);
+  // Las imagenes que nombra (§6.33.1), con la primera parte de texto que las nombra.
+  const shownImages = mine ? NO_NAMED_IMAGES : (fileLinks?.imagesOf(event.eventId) ?? NO_NAMED_IMAGES);
+  const namedImages = namedImagesByPart(card.parts, shownImages, fileLinks);
   // Lo que se cita al responder: lo que dijo, no las herramientas de su tarjeta (Antigravity y Pi las traen).
   const quotable = mine || onReply === undefined ? null : quotableText(card.parts);
   // Con la hora de este mensaje: la pregunta de un proceso anterior de la CLI ya no espera (§5.5.3).
@@ -2037,6 +2043,7 @@ function MessageBlock({
           failure={part.kind === 'question' ? (answerFailed[part.toolUseId] ?? null) : null}
           questionLock={questionLock}
           onAnswer={onAnswer}
+          namedImages={namedImages?.[index] ?? NO_NAMED_IMAGES}
         />
       ))}
 
@@ -2370,6 +2377,29 @@ interface PartViewProps {
   failure: string | null;
   questionLock: QuestionCardLock;
   onAnswer: (toolUseId: string, selections: AnswerSelection[]) => void;
+  /** Las imagenes que nombra el agente y van con esta parte (§6.33.1). */
+  namedImages: readonly NamedImage[];
+}
+
+/** Ninguna imagen: la misma lista siempre, para no cambiar nada entre dibujos. */
+const NO_NAMED_IMAGES: readonly NamedImage[] = [];
+
+/**
+ * Que imagenes nombradas van con cada parte de un mensaje (§6.33.1): la primera
+ * parte de texto que nombra cada una. Una que ningun texto nombra (no deberia
+ * pasar) va al final del ultimo. null si no hay ninguna.
+ */
+function namedImagesByPart(
+  parts: readonly ConversationPart[],
+  images: readonly NamedImage[],
+  links: FileLinks | null,
+): (readonly NamedImage[])[] | null {
+  if (images.length === 0 || links === null) return null;
+  const groups = parts.map((part) => (part.kind === 'text' ? links.keysIn(part.text) : []));
+  const { placed, rest } = assignToFirst(groups, images);
+  const lastText = parts.map((part) => part.kind).lastIndexOf('text');
+  if (rest.length > 0 && lastText !== -1) placed[lastText] = [...(placed[lastText] ?? []), ...rest];
+  return placed;
 }
 
 function PartView({
@@ -2384,6 +2414,7 @@ function PartView({
   failure,
   questionLock,
   onAnswer,
+  namedImages,
 }: PartViewProps): JSX.Element | null {
   const fileLinks = useContext(FileLinksContext);
   switch (part.kind) {
@@ -2395,7 +2426,24 @@ function PartView({
         <OwnText text={part.text} truncated={part.truncated} needle={needle} eventId={eventId} />
       ) : (
         <div className="part-text">
-          <Markdown text={part.text} needle={needle} codeLink={fileLinks?.code} localLink={fileLinks?.link} />
+          <Markdown
+            text={part.text}
+            needle={needle}
+            codeLink={fileLinks?.code}
+            localLink={fileLinks?.link}
+            afterBlocks={
+              namedImages.length === 0 || fileLinks === null
+                ? undefined
+                : (sources) => {
+                    // Debajo del primer bloque que nombra cada una; las demas, al final.
+                    const { placed, rest } = assignToFirst(
+                      sources.map((source) => fileLinks.keysIn(source)),
+                      namedImages,
+                    );
+                    return [...placed, rest].map((group, at) => <NamedImages key={at} images={group} links={fileLinks} />);
+                  }
+            }
+          />
           {part.truncated && <span className="part-truncated"> {t('thread.truncated')}</span>}
         </div>
       );

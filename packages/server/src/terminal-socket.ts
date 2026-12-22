@@ -31,6 +31,7 @@ import {
   type CodexPermissionBlockReason,
   type PermissionMode,
   type ConversationEvent,
+  type NamedPathsOfEvent,
   type ConversationQuestionPart,
   type ConversationState,
   type ConversationSubagent,
@@ -38,6 +39,7 @@ import {
   type ImageReferenceStyle,
   type IndexStatus,
   type MemoryStatus,
+  type ProjectRoot,
   type ProjectSummary,
   type QueuedPrompt,
   type ServerErrorCode,
@@ -87,6 +89,7 @@ import { TabFocus } from './tab-focus.js';
 import { NarratorState } from './narrator-state.js';
 import { HANDOFF_DELIVERY_TIMEOUT_MS, continueSession, type ContinueDeps } from './handoff/handoff.js';
 import { InvalidPathError, resolveInside } from './path-guard.js';
+import { inspectNamedPaths, locateNamed, locateNamedAt } from './named-paths.js';
 import { attachmentLine, attachmentReference, textWithAttachments } from './attachments.js';
 import {
   PasteFileError,
@@ -115,7 +118,7 @@ import {
 import type { PtyScreen } from './pty-screen.js';
 import { QueuedSubmitBook, reclaimQueuedSubmits } from './queued-submits.js';
 import type { RepoHub } from './repo-hub.js';
-import { revealPath } from './reveal.js';
+import { revealPath, showInFolder } from './reveal.js';
 import type { SessionIndex } from './session-index.js';
 import { AppSettingsChangeError, type AppSettingsService } from './app-settings-service.js';
 import { TerminalOpenError, type OutputListener, type TerminalRegistry } from './terminal-registry.js';
@@ -1854,6 +1857,19 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       return descriptor.cwd;
     };
 
+    /**
+     * Como lee la pagina las rutas que nombra el agente en una pestana
+     * (§6.33.1): su carpeta, el sistema de este servidor y su CLI. null si la
+     * pestana ya no esta.
+     */
+    const namedRootOf = (terminalId: TerminalId): ProjectRoot | null => {
+      const descriptor = registry.get(terminalId);
+      if (descriptor === null || descriptor.cwd.length === 0) return null;
+      return descriptor.agent === null
+        ? { cwd: descriptor.cwd, platform: process.platform }
+        : { cwd: descriptor.cwd, platform: process.platform, agent: descriptor.agent };
+    };
+
     const sendPathError = (error: unknown, fallback: ServerText): void => {
       if (error instanceof InvalidPathError) {
         sendError(socket, 'invalid-path', error.text);
@@ -1915,6 +1931,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       remoteClient: deviceId !== null,
       fileCheck: true,
       fileWrite: true,
+      namedPaths: true,
       helpProject: helpProject.info(),
     });
     send(socket, terminalListMessage());
@@ -3601,6 +3618,88 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
             } catch (error) {
               sendPathError(error, serverText('pathOpenFailed'));
             }
+          })();
+          break;
+
+        /*
+          Lo que nombran mensajes del agente y el hilo puede mostrar o abrir
+          (§6.33.1): las imagenes, del proyecto o de afuera, y las carpetas y los
+          archivos de afuera. La pagina nombra mensajes, nunca rutas (§2.4): las
+          rutas salen del texto de cada uno (`named-paths.ts`). Sin error para
+          ningun caso, como `files.check`: lo que no esta queda como texto.
+        */
+        case 'files.named':
+          void (async () => {
+            const { terminalId, requestId, eventIds } = message;
+            const root = namedRootOf(terminalId);
+            const events = root === null ? [] : (conversations.agentEvents(terminalId, eventIds) ?? []);
+            const closed = await folders;
+            const checked: NamedPathsOfEvent[] =
+              root === null
+                ? []
+                : await Promise.all(
+                    events.map(async (event) => ({
+                      eventId: event.eventId,
+                      paths: await inspectNamedPaths(event, root, closed).catch(() => []),
+                    })),
+                  );
+            send(socket, { type: 'files.namedChecked', terminalId, requestId, events: checked });
+          })();
+          break;
+
+        /*
+          La miniatura de una imagen que nombro el agente (§6.33.1): un pase como
+          el de Archivos (§6.4.1), y al servir se vuelve a ubicar la misma ruta
+          con las mismas guardas. null si ya no es una imagen que se pueda mostrar.
+        */
+        case 'files.namedMedia':
+          void (async () => {
+            const { terminalId, requestId, eventId, index } = message;
+            const root = namedRootOf(terminalId);
+            const event = root === null ? undefined : conversations.agentEvents(terminalId, [eventId])?.[0];
+            const closed = await folders;
+            const found =
+              root === null || event === undefined ? null : await locateNamedAt(event, index, root, closed).catch(() => null);
+            const url =
+              root === null || found === null || found.kind !== 'image' || found.mediaType === null
+                ? null
+                : mediaUrl(
+                    mediaPasses.issue({
+                      owner: deviceId === null ? HOST_OWNER : deviceOwner(deviceId),
+                      mediaType: found.mediaType,
+                      fileName: path.basename(found.absolute),
+                      locate: async () => {
+                        const again = await locateNamed(found.mention, root.cwd, closed, root.platform);
+                        if (again === null || again.kind !== 'image') throw new Error('the named image is gone');
+                        return again.absolute;
+                      },
+                    }),
+                  );
+            send(socket, { type: 'files.namedMediaReady', terminalId, requestId, eventId, index, url });
+          })();
+          break;
+
+        /*
+          Mostrar en el explorador lo que nombro el agente (§6.33.1): una carpeta,
+          abierta, o un archivo, elegido en la suya. Nunca se abre el archivo. A
+          un equipo remoto lo frena `remoteRefusal`: se abriria en el escritorio
+          del anfitrion.
+        */
+        case 'files.namedReveal':
+          void (async () => {
+            const { terminalId, eventId, index } = message;
+            const root = namedRootOf(terminalId);
+            if (root === null) {
+              sendError(socket, 'unknown-terminal', serverText('terminalGone'));
+              return;
+            }
+            const event = conversations.agentEvents(terminalId, [eventId])?.[0];
+            const found = event === undefined ? null : await locateNamedAt(event, index, root, await folders).catch(() => null);
+            if (found === null) {
+              sendError(socket, 'invalid-path', serverText('pathMissing'));
+              return;
+            }
+            showInFolder(found.absolute, found.kind === 'directory');
           })();
           break;
 

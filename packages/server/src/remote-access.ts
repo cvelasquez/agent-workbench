@@ -370,6 +370,7 @@ const HOST_ONLY: ReadonlySet<ClientMessageType> = new Set<ClientMessageType>([
  */
 const OPENS_ON_HOST: ReadonlySet<ClientMessageType> = new Set<ClientMessageType>([
   'files.reveal',
+  'files.namedReveal',
   'vault.reveal',
   'vault.openSession',
   'vault.exportProject',

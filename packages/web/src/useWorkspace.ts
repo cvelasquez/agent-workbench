@@ -183,6 +183,8 @@ export interface Workspace {
   fileCheck: boolean;
   /** El servidor guarda un archivo editado en el visor (Hito 46, §6.36): sin esto, no se ofrece Editar. */
   fileWrite: boolean;
+  /** El servidor dice que imagenes y que rutas de afuera nombra el agente (§6.33.1): sin esto, el hilo no las muestra. */
+  namedPaths: boolean;
   /** Hito 66 (§6.41): la carpeta de ayuda del servidor; null en uno anterior, que no la tiene. */
   helpProject: HelpProjectInfo | null;
   /** Pestanas de la CLI. Son las unicas que aparecen en la barra de pestanas. */
@@ -329,6 +331,7 @@ export function useWorkspace(): Workspace {
   const [remoteClient, setRemoteClient] = useState(false);
   const [fileCheck, setFileCheck] = useState(false);
   const [fileWrite, setFileWrite] = useState(false);
+  const [namedPaths, setNamedPaths] = useState(false);
   const [helpProject, setHelpProject] = useState<HelpProjectInfo | null>(null);
   const [allTerminals, setAllTerminals] = useState<TerminalDescriptor[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -504,6 +507,7 @@ export function useWorkspace(): Workspace {
           setRemoteClient(message.remoteClient);
           setFileCheck(message.fileCheck);
           setFileWrite(message.fileWrite);
+          setNamedPaths(message.namedPaths);
           // Antes de que llegue la lista: las pestanas y la barra ya la nombran en su idioma.
           rememberHelpProject(message.helpProject, message.platform);
           setHelpProject(message.helpProject);
@@ -1045,6 +1049,7 @@ export function useWorkspace(): Workspace {
     remoteClient,
     fileCheck,
     fileWrite,
+    namedPaths,
     helpProject,
     terminals,
     shells,

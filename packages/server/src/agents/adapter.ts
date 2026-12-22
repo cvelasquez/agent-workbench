@@ -279,15 +279,26 @@ export interface ScannedSession {
  * de las tres raices salen de ella: el `cwd` del proyecto y la carpeta temporal
  * de esa sesion.
  */
+/**
+ * La pestana cuyos documentos se leen. `scratchRoots`: las carpetas temporales
+ * que anuncio la conversacion, de la mas nueva a la mas vieja; solo las da una
+ * CLI que las anuncia (Claude Code, §4.18).
+ */
+export interface PlanTarget {
+  cwd: string;
+  sessionId: string;
+  scratchRoots?: readonly string[];
+}
+
 export interface PlanSource {
-  describe(target: { cwd: string; sessionId: string }, refs: readonly string[]): Promise<SessionPlan[]>;
-  read(target: { cwd: string; sessionId: string }, ref: string): Promise<PlanContent | null>;
+  describe(target: PlanTarget, refs: readonly string[]): Promise<SessionPlan[]>;
+  read(target: PlanTarget, ref: string): Promise<PlanContent | null>;
   /**
    * Donde esta en el disco un plan que es un archivo, ya validado, para
    * preguntar si cambio (Hito 65, §6.31). null si no es un archivo (un plan de
    * Codex dentro de la conversacion). Opcional: sin esto, no se pregunta.
    */
-  locate?(target: { cwd: string; sessionId: string }, ref: string): Promise<string | null>;
+  locate?(target: PlanTarget, ref: string): Promise<string | null>;
 }
 
 export interface EventPage {
@@ -384,6 +395,11 @@ export interface SessionFollower {
   getPageBefore(beforeEventId: string, limit: number): EventPage;
   /** Planes nombrados por la conversacion, en orden. [] si no hay capacidad. */
   getPlanFiles(): readonly string[];
+  /**
+   * Las carpetas temporales que anuncio la conversacion (Claude Code, §4.18),
+   * para `PlanTarget.scratchRoots`. Opcional: las demas CLIs no tienen.
+   */
+  getScratchRoots?(): readonly string[];
   readImage(
     eventId: string,
     index: number,

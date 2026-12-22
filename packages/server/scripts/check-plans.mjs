@@ -21,16 +21,24 @@
  *
  * No toca `~/.claude/plans` ni la temporal real de ninguna sesion: la deteccion
  * se prueba sobre lineas armadas a mano, y las lecturas sobre una carpeta que
- * crea el propio chequeo.
+ * crea el propio chequeo. Desde el 21-12-2026 la temporal del sistema tambien
+ * es una carpeta del chequeo: antes, la de la sesion inventada quedaba en la
+ * temporal real despues de cada pasada.
+ *
+ *  - **La temporal que anuncia la conversacion** (§4.18, 21-12-2026): desde la
+ *    2.1.330 la CLI ya no la nombra como `scratchRoot`, y la solapa quedo vacia
+ *    sin que nada fallara. Se lee de sus lineas `environment`, solo con la forma
+ *    medida, y un `.md` se busca en cada una, de la mas nueva a la mas vieja.
  */
 
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { toPlanRefs } from '../src/agents/claude-code/jsonl-events.ts';
+import { scratchRootOf, toPlanRefs } from '../src/agents/claude-code/jsonl-events.ts';
+import { ConversationFollower } from '../src/agents/claude-code/conversation-follower.ts';
 import { describePlans, locatePlan, readPlan } from '../src/agents/claude-code/plans-store.ts';
 import { hashVersion } from '../src/doc-version.ts';
-import { scratchRoot } from '../src/agents/claude-code/paths.ts';
+import { declaredScratchRoot, scratchRoot, sessionFilePath } from '../src/agents/claude-code/paths.ts';
 
 let failures = 0;
 const check = (label, ok, extra = '') => {
@@ -49,6 +57,13 @@ const write = (filePath) => ({
 });
 
 const root = await mkdtemp(path.join(tmpdir(), 'check-plans-'));
+// La temporal del sistema, adentro del chequeo: la de cada sesion cuelga de ahi (arriba).
+const fakeTemp = path.join(root, 'temporal');
+await mkdir(fakeTemp, { recursive: true });
+process.env.TEMP = fakeTemp;
+process.env.TMP = fakeTemp;
+process.env.TMPDIR = fakeTemp;
+check('la temporal del sistema es la del chequeo', tmpdir() === fakeTemp, tmpdir());
 const cwd = path.join(root, 'proyecto');
 await mkdir(path.join(cwd, 'plans'), { recursive: true });
 const SESSION = '0f9c2a11-4d5e-4a6b-8c7d-9e0f1a2b3c4d';
@@ -361,6 +376,130 @@ if (linked) {
   );
 } else {
   console.log('OMITIDO el enlace hacia afuera (sin permiso para crear symlinks)');
+}
+
+// --- 5. La temporal que anuncia la conversacion (§4.18, 21-12-2026) -----------
+//
+// Medido sobre el historial del usuario: desde la 2.1.330 la CLI llama a su
+// temporal `claude/<16 hex>/<sesion>/` o `claude/s/<numero>/`, y ninguna sale de
+// `scratchRoot`. Toda conversacion la anuncia en una linea `environment` antes
+// de escribir ahi.
+{
+  const base = path.join(fakeTemp, 'claude');
+  const hexRoot = path.join(base, '5d7ee374f68b2349', SESSION);
+  const sRoot = path.join(base, 's', '123456789012');
+  const environment = (scratchpadDirectory) => ({
+    type: 'attachment',
+    uuid: `env-${scratchpadDirectory.length}`,
+    attachment: { type: 'environment', snapshot: { workingDirectory: cwd, scratchpadDirectory } },
+  });
+
+  check('5.1 la temporal de una linea environment: la carpeta de su scratchpad, en las dos formas de hoy y en la de antes',
+    scratchRootOf(environment(path.join(hexRoot, 'scratchpad'))) === hexRoot &&
+      scratchRootOf(environment(path.join(sRoot, 'scratchpad'))) === sRoot &&
+      scratchRootOf(environment(path.join(scratch, 'scratchpad'))) === scratch &&
+      scratchRootOf(environment(path.join(sRoot, 'scratchpad') + path.sep)) === sRoot,
+    JSON.stringify([scratchRootOf(environment(path.join(hexRoot, 'scratchpad'))), hexRoot]));
+  check('5.2 otra linea, u otro adjunto, no anuncia nada',
+    scratchRootOf({ type: 'attachment', attachment: { type: 'file', filename: path.join(sRoot, 'scratchpad') } }) === null &&
+      scratchRootOf({ type: 'user', attachment: { type: 'environment', snapshot: { scratchpadDirectory: path.join(sRoot, 'scratchpad') } } }) === null &&
+      scratchRootOf({ type: 'attachment', attachment: { type: 'environment' } }) === null);
+  const rejected = [
+    path.join(root, 'afuera', 'scratchpad'),
+    path.join(base, 'scratchpad'),
+    path.join(sRoot, 'notas'),
+    path.join(base, '..', 'afuera', 'scratchpad'),
+    'claude/s/1/scratchpad',
+    `${path.join(sRoot, 'scratchpad')}\u0000`,
+    42,
+    '',
+  ];
+  check('5.3 solo con la forma medida: absoluta, llamada scratchpad y dentro de <temporal>/claude',
+    rejected.every((value) => declaredScratchRoot(value) === null),
+    JSON.stringify(rejected.map((value) => declaredScratchRoot(value))));
+  if (process.platform === 'win32') {
+    check('5.4 en Windows, la temporal escrita con otras mayusculas es la misma',
+      declaredScratchRoot(path.join(base.toUpperCase(), 's', '9', 'scratchpad')) === path.join(base.toUpperCase(), 's', '9'));
+  }
+
+  const inHex = write(path.join(hexRoot, 'scratchpad', 'informe.md'));
+  check('5.5 control: sin la temporal anunciada, un .md de la de hoy no se reconoce (el error del 21-12-2026)',
+    JSON.stringify(toPlanRefs(inHex, target)) === '[]');
+  check('5.6 con ella, es de la temporal: la misma ref de siempre',
+    JSON.stringify(toPlanRefs(inHex, { ...target, scratchRoots: [hexRoot] })) === '["tmp:scratchpad/informe.md"]',
+    JSON.stringify(toPlanRefs(inHex, { ...target, scratchRoots: [hexRoot] })));
+
+  // De punta a punta: el seguidor lee las lineas, anota las temporales y reconoce lo que se escribe en ellas.
+  const lines = [
+    environment(path.join(sRoot, 'scratchpad')),
+    write(path.join(sRoot, 'scratchpad', 'a.md')),
+    // Retomada con otra version: otra temporal.
+    environment(path.join(hexRoot, 'scratchpad')),
+    write(path.join(hexRoot, 'scratchpad', 'b.md')),
+    write(path.join(hexRoot, 'scratchpad', 'igual.md')),
+    // La de otra conversacion, que esta no anuncio.
+    write(path.join(base, 's', '999999999999', 'scratchpad', 'ajeno.md')),
+    // Una linea environment rara no lleva la lectura a otro lado.
+    environment(path.join(root, 'afuera', 'scratchpad')),
+    write(path.join(root, 'afuera', 'scratchpad', 'raro.md')),
+  ].map((line, index) => JSON.stringify({ ...line, uuid: `l${index}`, timestamp: '2026-12-21T10:00:00.000Z', sessionId: SESSION }));
+  const jsonl = path.join(root, 'conversacion.jsonl');
+  await writeFile(jsonl, lines.join('\n') + '\n', 'utf8');
+  const follower = new ConversationFollower(jsonl, undefined, { target });
+  await follower.poll();
+  const refs = follower.getPlanFiles();
+  const roots = follower.getScratchRoots();
+  check('5.7 el seguidor anota las temporales anunciadas, la mas nueva primero, y nada mas',
+    JSON.stringify(roots) === JSON.stringify([hexRoot, sRoot]), JSON.stringify(roots));
+  check('5.8 y reconoce lo escrito en cualquiera de ellas, no en la de otra conversacion ni en una rara',
+    JSON.stringify(refs) === '["tmp:scratchpad/a.md","tmp:scratchpad/b.md","tmp:scratchpad/igual.md"]', JSON.stringify(refs));
+
+  await mkdir(path.join(sRoot, 'scratchpad'), { recursive: true });
+  await mkdir(path.join(hexRoot, 'scratchpad'), { recursive: true });
+  await writeFile(path.join(sRoot, 'scratchpad', 'a.md'), '# A\n', 'utf8');
+  await writeFile(path.join(hexRoot, 'scratchpad', 'b.md'), '# B\n', 'utf8');
+  await writeFile(path.join(sRoot, 'scratchpad', 'igual.md'), '# vieja\n', 'utf8');
+  await writeFile(path.join(hexRoot, 'scratchpad', 'igual.md'), '# nueva\n', 'utf8');
+  const withRoots = { ...target, scratchRoots: roots };
+  const docs = await describePlans(withRoots, [...refs, 'tmp:scratchpad/no-esta.md']);
+  check('5.9 cada uno se encuentra en la temporal donde esta, con su ruta completa',
+    docs.length === 4 && docs[0].exists && docs[0].absolutePath === path.join(sRoot, 'scratchpad', 'a.md') &&
+      docs[1].exists && docs[1].absolutePath === path.join(hexRoot, 'scratchpad', 'b.md'),
+    JSON.stringify(docs.map((doc) => [doc.exists, doc.absolutePath])));
+  check('5.10 el mismo nombre en dos: el de la mas nueva',
+    docs[2].absolutePath === path.join(hexRoot, 'scratchpad', 'igual.md') &&
+      (await readPlan(withRoots, 'tmp:scratchpad/igual.md'))?.text.startsWith('# nueva') === true);
+  check('5.11 uno que no esta en ninguna se lista como que no esta, y se ubica en la mas nueva para avisar que se borro',
+    docs[3].exists === false && docs[3].absolutePath === '' &&
+      (await locatePlan(withRoots, 'tmp:scratchpad/no-esta.md')) === path.join(hexRoot, 'scratchpad', 'no-esta.md'));
+  check('5.12 se leen y se ubican por las mismas raices',
+    (await readPlan(withRoots, 'tmp:scratchpad/a.md'))?.text.startsWith('# A') === true &&
+      (await locatePlan(withRoots, 'tmp:scratchpad/b.md')) === path.join(hexRoot, 'scratchpad', 'b.md') &&
+      (await readPlan(withRoots, 'tmp:../../otra/x.md')) === null);
+  await follower.close();
+
+  const hub = await readFile(new URL('../src/conversation-hub.ts', import.meta.url), 'utf8');
+  check('5.13 el hub pasa las temporales de la conversacion en los cuatro usos',
+    (hub.match(/planTargetOf\(entry\)/g) ?? []).length === 4 && hub.includes('entry.follower.getScratchRoots?.() ?? []') &&
+      !/\{ cwd: entry\.cwd, sessionId: entry\.sessionId \}/.test(hub));
+
+  // La pestana lee por el seguidor de Claude Code, que envuelve a este: el hub le pide a el las temporales.
+  // Busca su archivo en `~/.claude/projects`, asi que el home es una carpeta del chequeo.
+  const fakeHome = path.join(root, 'home');
+  process.env.USERPROFILE = fakeHome;
+  process.env.HOME = fakeHome;
+  check('5.14a control: el home es el del chequeo', homedir() === fakeHome, homedir());
+  const sessionFile = sessionFilePath(cwd, SESSION);
+  await mkdir(path.dirname(sessionFile), { recursive: true });
+  await writeFile(sessionFile, lines.join('\n') + '\n', 'utf8');
+  const { ClaudeCodeSessionFollower } = await import('../src/agents/claude-code/session-follower.ts');
+  const { ModelVariantRegistry } = await import('../src/agents/claude-code/model-variants.ts');
+  const tabFollower = new ClaudeCodeSessionFollower(cwd, SESSION, new ModelVariantRegistry());
+  await tabFollower.start();
+  await tabFollower.poll();
+  check('5.14 el seguidor de la pestana pasa las temporales que anoto el suyo',
+    JSON.stringify(tabFollower.getScratchRoots()) === JSON.stringify([hexRoot, sRoot]), JSON.stringify(tabFollower.getScratchRoots()));
+  await tabFollower.close();
 }
 
 await rm(root, { recursive: true, force: true });

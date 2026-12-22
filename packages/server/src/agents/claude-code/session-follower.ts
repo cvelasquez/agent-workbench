@@ -195,6 +195,10 @@ export class ClaudeCodeSessionFollower implements SessionFollower {
     return this.inner.getPlanFiles();
   }
 
+  getScratchRoots(): readonly string[] {
+    return this.inner.getScratchRoots();
+  }
+
   /**
    * Siempre false: esta CLI publica su estado, y un permiso pendiente lo dice
    * `~/.claude/sessions/` (§4.13) sin adivinarlo por el historial.

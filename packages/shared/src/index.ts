@@ -6,6 +6,7 @@ export * from './permission-modes.js';
 export * from './codex-permissions.js';
 export * from './git.js';
 export * from './files.js';
+export * from './thread-paths.js';
 export * from './protocol.js';
 export * from './notes.js';
 export * from './memory.js';

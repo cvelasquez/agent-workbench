@@ -42,6 +42,7 @@ import { t } from './i18n/index.js';
 import { useLocale } from './i18n/useLocale.js';
 import type { DocStripView } from './useDocuments.js';
 import type { FilesView } from './useFiles.js';
+import { FolderIcon } from './FolderIcon.js';
 
 /** Lo que el arbol necesita: lo de `useFiles` y como se abre un archivo, que ahora es una pestana. */
 type TreeView = FilesView & { openFile: (path: string) => void };
@@ -50,27 +51,6 @@ interface MenuState {
   x: number;
   y: number;
   items: ContextMenuItem[];
-}
-
-/**
- * Icono de carpeta.
- *
- * SVG y no un emoji: los emoji de carpeta salen en color y con el tamano que
- * decide la fuente del sistema, que no es el mismo en Windows que en macOS.
- * Esto sigue a `currentColor` y encaja con el resto de los simbolos del panel.
- */
-function FolderIcon(): JSX.Element {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
-      <path
-        d="M1.5 3.5h4l1.2 1.6h7.8v7.4a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1V3.5z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 /**

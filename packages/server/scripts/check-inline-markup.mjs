@@ -6,10 +6,11 @@
  * Cubre lo que no se ve a ojo: el orden de las alternativas —que una URL
  * dentro de `codigo` no se convierta, que el enlace de markdown le gane a la
  * URL que lleva adentro— y el recorte de lo que en realidad era de la frase y
- * no de la direccion. Y los enlaces `file:///` (seccion 9, §6.33).
+ * no de la direccion. Y los enlaces `file:///` (seccion 9, §6.33), y lo que el
+ * hilo pone debajo de cada bloque, las miniaturas (seccion 10, §6.33.1).
  *
- * Importa el modulo de la interfaz, que no tiene JSX justamente para esto. La
- * seccion 9 dibuja ademas `Markdown.tsx` con react-dom/server, por `tsImport`.
+ * Importa el modulo de la interfaz, que no tiene JSX justamente para esto. Las
+ * secciones 9 y 10 dibujan ademas `Markdown.tsx` con react-dom/server, por `tsImport`.
  */
 
 import { createRequire } from 'node:module';
@@ -216,6 +217,29 @@ check(
   check('9.8 la busqueda lo marca por su nombre', draw(plan, { needle: 'plan.md' }).includes('implementation_<mark>plan.md</mark></span>'));
   const relative = draw('[la guia](docs/guia.md)');
   check('9.9 uno relativo que nadie reconoce sigue como se escribio', relative.includes('[la guia](docs/guia.md)'), relative);
+
+  // --- 10. Lo que va debajo de cada bloque: las miniaturas del hilo (§6.33.1) ---------
+  // El hilo pone las imagenes que nombra un parrafo debajo de ese parrafo: `afterBlocks`
+  // recibe las lineas de cada bloque y devuelve que va despues de cada uno, y al final.
+  const text = '# Titulo\n\nUn parrafo\nen dos lineas.\n\n- uno\n- dos';
+  let sources = null;
+  const after = (seen) => {
+    sources = seen;
+    return [...seen.map((_, at) => createElement('i', { key: `b${at}` }, `despues-${at}`)), createElement('i', { key: 'fin' }, 'al-final')];
+  };
+  const drawn = draw(text, { afterBlocks: after });
+  check('10.1 afterBlocks recibe las lineas de cada bloque, tal cual',
+    JSON.stringify(sources) === JSON.stringify(['# Titulo', 'Un parrafo\nen dos lineas.', '- uno\n- dos']), JSON.stringify(sources));
+  const shown = drawn.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  check('10.2 lo de cada bloque va justo despues de el, y lo del final, al final',
+    shown === 'Titulo despues-0 Un parrafo en dos lineas. despues-1 uno dos despues-2 al-final', shown);
+  let numbered = null;
+  const ordered = draw('Antes:\n\n7. siete\n8. ocho', { afterBlocks: (seen) => { numbered = seen; return []; } });
+  check('10.2b una lista numerada es sus propias lineas aunque empiece en el 7, y sigue en el 7',
+    JSON.stringify(numbered) === JSON.stringify(['Antes:', '7. siete\n8. ocho']) && ordered.includes('<ol class="md-list" start="7">'),
+    JSON.stringify(numbered));
+  check('10.3 sin nada que poner, el mismo dibujo de siempre',
+    draw(text, { afterBlocks: () => [] }) === draw(text) && draw(text, { afterBlocks: (seen) => seen.map(() => null) }) === draw(text));
 }
 
 console.log(failures === 0 ? '\nTodo bien.' : `\n${failures} fallo(s).`);

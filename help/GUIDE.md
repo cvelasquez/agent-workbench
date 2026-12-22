@@ -206,8 +206,15 @@ The messages as cards, live, with tool calls folded.
   of it first to quote only that part. In a message you sent, a click on the
   quote takes you to the original.
 - A file of the project that the agent names opens in the Files tab with one
-  click, and a folder opens in the system's file explorer. A file outside the
-  project shows only its name: hover it to see where it is.
+  click, and a folder opens in the system's file explorer.
+- An image the agent names, in the project or outside it, shows as a
+  thumbnail under the paragraph that names it. Click it to see it large; its
+  folder button shows it in the file explorer.
+- A folder or a file outside the project that the agent names opens in the
+  file explorer, with the file selected: the app never opens or runs the file.
+  A link to a file outside the project shows only its name: hover it to see
+  where it is. On a phone the thumbnails show, but nothing opens in the
+  explorer.
 - A row at the bottom says when your message reached the CLI and whether the
   agent is still working.
 - Depending on the CLI, the agent's questions show as cards you answer right
@@ -1297,6 +1304,11 @@ it also supports Markdown artifacts and shows running subagents.
 | OpenCode | Its `opencode.db` database, read-only, and from it only the sessions, messages and parts; and its model catalog, for the context window size | `auth.json`, `opencode.json`, or the accounts, credentials, permissions and shared-sessions tables |
 | Antigravity CLI | From `~/.gemini/antigravity-cli/`: each conversation's transcripts, `history.jsonl`, the last conversation of each folder, the model and status line from `settings.json`, and a temporary copy of its conversation index; from `~/.gemini/config/projects/`, each project's folder | Its MCP configuration, its entry in the system keychain, the contents of `conversations/`, and `~/.gemini/antigravity/`, which is its IDE |
 | Pi | From `~/.pi/agent/` (or `PI_CODING_AGENT_DIR`): the sessions in `sessions/`, and `models-store.json`, its model catalog, for the context window size and the model picker. From the installed Pi package: its `package.json`, to know the version without running Pi, and its built-in model list | `auth.json`, `models.json`, `settings.json` or its MCP configuration |
+
+Outside your projects, the app reads only the images the agent names in the
+conversation, to show them as thumbnails, after checking from a few bytes that
+each one really is an image. Never a CLI's folder or a network path; a folder or
+another file outside your projects only opens in the file explorer.
 
 ### What it writes
 

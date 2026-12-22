@@ -84,6 +84,16 @@ remote-execution vector.
   and works only for the credential that asked for it; revoking a device drops
   its passes. The route never receives a file name, and when it serves, it
   resolves the path and checks the signature again.
+- **What the agent names in the conversation** can be shown or opened even
+  outside the project (`named-paths.ts`): an image as a thumbnail, any other file
+  or folder in the system's file explorer. The page names a message and a
+  position, never a path: the server takes the path from the text it read from the
+  CLI, so only what the agent wrote in that conversation can be reached. Outside
+  the project, only the first bytes of a file named like an image are read, to
+  check its signature, and the image is served with a pass like the Files tab's.
+  Never a CLI's folder (its real path is compared too) or a network path. The
+  explorer is launched directly (`explorer.exe /select,`), never through `cmd`,
+  and the file itself is never opened.
 
 **Remote access doesn't loosen any of this** (`remote-access.ts`,
 `remote-access-service.ts`, `security.ts`). Another computer on the network uses
@@ -110,7 +120,8 @@ What it adds, off by default:
   the server's settings (`settings.update`), relocate a project (`location.*`)
   or use a CLI's voice, which runs on the host's microphone (`agent.voice`), and
   it isn't served what would open a window on the host's desktop
-  (`files.reveal`, `vault.reveal`, `vault.openSession`, `vault.exportProject`).
+  (`files.reveal`, `files.namedReveal`, `vault.reveal`, `vault.openSession`,
+  `vault.exportProject`).
   The UI hides or disables those; the server is what refuses them.
 - Turning it **on** needs a restart (the port); turning it **off**, or revoking
   a device, takes effect at once and closes that device's sockets with a code

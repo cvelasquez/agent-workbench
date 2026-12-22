@@ -23,6 +23,11 @@
  *    tope, solo la cabeza del archivo, las guardas de leer tambien para el pase,
  *    y la ruta que nunca recibe un nombre ni sirve lo que cambio despues del
  *    pase. Y la version con que el visor pregunta si un archivo cambio (§6.31).
+ *  - **Lo que nombra el agente** (§6.33.1, 21-12-2026): las imagenes del
+ *    proyecto y de afuera y lo de afuera que se abre en el explorador. Una
+ *    imagen por sus bytes, de afuera solo la cabeza de lo que se llama como
+ *    una, nunca la carpeta de una CLI ni por un enlace, nunca de red, la que
+ *    cambio despues del mensaje, y el explorador sin `cmd`.
  *
  * Trabaja sobre una carpeta temporal propia y un home falso. No lanza ninguna
  * CLI ni toca un proyecto real.
@@ -513,6 +518,144 @@ let cliLink = false;
   check('7.34 docs.check y files.media pasan por las guardas de leer',
     /case 'docs\.check':[\s\S]{0,900}fileVersion\(cwd, doc\.path, closed, docVersions\)/.test(socket) &&
       /case 'files\.media':[\s\S]{0,500}locateMedia\(cwd, relativePath, closed\)[\s\S]{0,700}locate: \(\) => resolveForFiles\(cwd, relativePath, closed\)/.test(socket));
+}
+
+// --- 8. Lo que nombra el agente (§6.33.1, 21-12-2026) -----------------------------------
+{
+  const { readFileSync } = await import('node:fs');
+  const { open: openFile, utimes } = await import('node:fs/promises');
+  const { MEDIA_MAX_BYTES } = await import('../src/media-passes.ts');
+  const named = await import('../src/named-paths.ts');
+  const { showInFolderCommand } = await import('../src/reveal.ts');
+
+  const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(40, 7)]);
+  await writeFile(path.join(outside, 'captura.png'), PNG);
+  await writeFile(path.join(outside, 'falsa.png'), '<html><script>alert(1)</script></html>');
+  const bigImage = path.join(outside, 'enorme.png');
+  const handle = await openFile(bigImage, 'w');
+  await handle.write(PNG, 0, PNG.length, 0);
+  await handle.truncate(MEDIA_MAX_BYTES.image + 1);
+  await handle.close();
+  await writeFile(path.join(cliDir, 'captura.png'), PNG);
+
+  const platform = process.platform;
+  const rootOf = { cwd: project, platform };
+  const at = Date.now();
+  const event = (textOf, role = 'assistant', when = at) => ({
+    eventId: 'e1',
+    role,
+    at: when,
+    parts: [{ kind: 'text', text: textOf }],
+    model: null,
+    usage: null,
+    effort: null,
+    durationMs: null,
+  });
+  const code = (value) => `\`${value}\``;
+  const mentions = [
+    path.join(outside, 'captura.png'),
+    outside,
+    path.join(outside, 'secreto.txt'),
+    path.join(outside, 'falsa.png'),
+    bigImage,
+    'media/foto.png',
+    'src/a.ts',
+    path.join(outside, 'no-esta.png'),
+    path.join(cliDir, 'captura.png'),
+    cliDir,
+    path.join(home, 'enlace-cli', 'captura.png'),
+    '\\\\servidor\\share\\captura.png',
+  ];
+  const message = event(`Te deje: ${mentions.map(code).join(', ')}.`);
+  const found = await named.inspectNamedPaths(message, rootOf, folders);
+  const kinds = Object.fromEntries(found.map((item) => [item.path, item.kind]));
+  check('8.1 una imagen de afuera, una carpeta y un archivo de afuera, y una imagen del proyecto',
+    kinds[path.join(outside, 'captura.png')] === 'image' && kinds[outside] === 'directory' &&
+      kinds[path.join(outside, 'secreto.txt')] === 'file' && kinds['media/foto.png'] === 'image',
+    json(found));
+  check('8.2 una imagen lo es por sus bytes y con el tope: una falsa o una enorme es un archivo, que solo se muestra en su carpeta',
+    kinds[path.join(outside, 'falsa.png')] === 'file' && kinds[bigImage] === 'file');
+  check('8.3 del proyecto solo las imagenes: un archivo lo abre Archivos (§6.33)', kinds['src/a.ts'] === undefined);
+  check('8.4 lo que no esta, la carpeta de una CLI (ella o algo de adentro), un enlace hacia ella y una ruta de red no se ofrecen',
+    kinds[path.join(outside, 'no-esta.png')] === undefined && kinds[path.join(cliDir, 'captura.png')] === undefined &&
+      kinds[cliDir] === undefined && kinds[path.join(home, 'enlace-cli', 'captura.png')] === undefined &&
+      found.every((item) => !item.path.startsWith('\\\\')),
+    json(Object.keys(kinds)));
+  if (!cliLink) console.log('OMITIDO el enlace hacia la carpeta de la CLI en 8.4: el sistema no dejo crear la junction');
+  check('8.5 la posicion es la de namedPathsOf del texto, que la pagina usa para pedirla',
+    found.every((item) => {
+      const mention = shared.namedPathsOf(named.agentTextOf(message), rootOf)[item.index];
+      return mention !== undefined && mention.path === item.path && mention.place === item.place;
+    }));
+  check('8.6 lo que escribio el usuario no nombra nada', (await named.inspectNamedPaths(event(code(path.join(outside, 'captura.png')), 'user'), rootOf, folders)).length === 0);
+
+  const capturaAt = found.find((item) => item.path === path.join(outside, 'captura.png'))?.index ?? -1;
+  const located = await named.locateNamedAt(message, capturaAt, rootOf, folders);
+  check('8.7 se ubica por mensaje y posicion, con el tipo de su firma; una posicion que no esta, no',
+    located?.absolute === path.join(outside, 'captura.png') && located?.mediaType === 'image/png' &&
+      (await named.locateNamedAt(message, 39, rootOf, folders)) === null);
+
+  // Cambio en el disco despues del mensaje: la miniatura mostraria otra.
+  const shot = path.join(outside, 'captura.png');
+  const asOf = (seconds) => new Date(at + seconds * 1000);
+  await utimes(shot, asOf(30), asOf(30));
+  const later = (await named.inspectNamedPaths(message, rootOf, folders)).find((item) => item.path === shot);
+  await utimes(shot, asOf(1), asOf(1));
+  const within = (await named.inspectNamedPaths(message, rootOf, folders)).find((item) => item.path === shot);
+  const undated = (await named.inspectNamedPaths({ ...message, at: 0 }, rootOf, folders)).find((item) => item.path === shot);
+  check('8.8 una imagen que cambio despues del mensaje se marca replaced; dentro del margen, o sin hora en el mensaje, no',
+    later?.replaced === true && within?.replaced === false && undated?.replaced === false, json({ later, within, undated }));
+
+  // Despues del pase: la misma ruta vuelve a pasar las guardas.
+  const swapped = path.join(outside, 'cambia.png');
+  await writeFile(swapped, PNG);
+  const swapMessage = event(code(swapped));
+  const first = await named.locateNamedAt(swapMessage, 0, rootOf, folders);
+  await rm(swapped);
+  let relinked = false;
+  if (cliLink) {
+    relinked = await linkDir(cliDir, swapped);
+  }
+  const again = first === null ? null : await named.locateNamed(first.mention, project, folders, platform);
+  check('8.9 al servir se vuelve a ubicar: borrada, o cambiada por un enlace a la carpeta de una CLI, ya no es una imagen',
+    first?.kind === 'image' && (again === null || again.kind !== 'image'), json({ first: first?.kind, again: again?.kind, relinked }));
+
+  const source = readFileSync(new URL('../src/named-paths.ts', import.meta.url), 'utf8');
+  const locateBody = source.slice(source.indexOf('export async function locateNamed('), source.indexOf('export function replacedAfter'));
+  check('8.10 de un archivo solo se lee la cabeza, y solo de uno que se llama como una imagen',
+    locateBody.length > 0 && /if \(IMAGE_PATH_EXTENSION\.test\(absolute\)\) \{\s*const head = await sniff\(absolute\);/.test(locateBody) &&
+      (locateBody.match(/sniff\(/g) ?? []).length === 1 && !/readFile\(/.test(source));
+
+  check('8.11 una ruta absoluta local, nunca de red ni sin normalizar',
+    named.isLocalAbsolute('C:\\x\\y.png', 'win32') && !named.isLocalAbsolute('C:/x/y.png', 'win32') &&
+      !named.isLocalAbsolute('\\\\servidor\\x\\y.png', 'win32') && !named.isLocalAbsolute('\\\\?\\C:\\x.png', 'win32') &&
+      !named.isLocalAbsolute('C:\\x\\..\\y.png', 'win32') && !named.isLocalAbsolute('x\\y.png', 'win32') &&
+      named.isLocalAbsolute('/home/ana/y.png', 'linux') && !named.isLocalAbsolute('//servidor/y.png', 'linux') &&
+      !named.isLocalAbsolute('/home/ana/../y.png', 'linux') && !named.isLocalAbsolute('C:\\x\u0000.png', 'win32'));
+
+  // El explorador, sin cmd: un & de la ruta no es otro comando.
+  const dir = showInFolderCommand('C:\\Mis cosas\\a&calc', true, 'win32', 'C:\\Windows');
+  const fileCmd = showInFolderCommand('C:\\Mis cosas\\a,b&c.png', false, 'win32', 'C:\\Windows');
+  check('8.12 en Windows, el explorador directo: la carpeta abierta y el archivo elegido, entre comillas armadas aca',
+    json(dir) === json({ command: 'C:\\Windows\\explorer.exe', args: ['"C:\\Mis cosas\\a&calc"'], verbatim: true }) &&
+      json(fileCmd) === json({ command: 'C:\\Windows\\explorer.exe', args: ['/select,"C:\\Mis cosas\\a,b&c.png"'], verbatim: true }),
+    json({ dir, fileCmd }));
+  check('8.13 una comilla o un NUL no se escriben en esa linea',
+    showInFolderCommand('C:\\a"&calc&"', true, 'win32') === null && showInFolderCommand('C:\\a\u0000', false, 'win32') === null);
+  check('8.14 en macOS se elige el archivo; en Linux se abre su carpeta',
+    json(showInFolderCommand('/Users/ana/x.png', false, 'darwin')) === json({ command: 'open', args: ['-R', '/Users/ana/x.png'], verbatim: false }) &&
+      json(showInFolderCommand('/home/ana/x.png', false, 'linux')) === json({ command: 'xdg-open', args: ['/home/ana'], verbatim: false }) &&
+      json(showInFolderCommand('/home/ana/fotos', true, 'linux')) === json({ command: 'xdg-open', args: ['/home/ana/fotos'], verbatim: false }));
+
+  const socket = readFileSync(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  const namedCase = socket.slice(socket.indexOf("case 'files.named':"), socket.indexOf("case 'composer.draft':"));
+  check('8.15 el socket: la pagina nombra mensajes, y las rutas salen del texto que tiene el servidor, con estas guardas',
+    socket.includes('namedPaths: true,') && /conversations\.agentEvents\(terminalId, eventIds\)/.test(namedCase) &&
+      /inspectNamedPaths\(event, root, closed\)/.test(namedCase) && /locateNamedAt\(event, index, root, closed\)/.test(namedCase) &&
+      /locate: async \(\) => \{\s*const again = await locateNamed\(found\.mention, root\.cwd, closed, root\.platform\);/.test(namedCase));
+  check('8.16 y mostrar en la carpeta va al explorador, nunca a revealPath (cmd)',
+    /case 'files\.namedReveal':[\s\S]{0,900}showInFolder\(found\.absolute, found\.kind === 'directory'\)/.test(namedCase) &&
+      !namedCase.includes('revealPath('));
 }
 
 await rm(root, { recursive: true, force: true });

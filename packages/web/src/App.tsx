@@ -265,6 +265,7 @@ export function App(): JSX.Element {
     remoteClient,
     fileCheck,
     fileWrite,
+    namedPaths,
     helpProject,
   } = workspace;
 
@@ -1267,13 +1268,15 @@ export function App(): JSX.Element {
     agent: activeAgent,
     // Con Archivos escondida en Ajustes no hay donde abrirlo: el hilo queda como texto.
     enabled: fileCheck && panels.isVisible('files'),
+    // Las imagenes y lo de afuera (§6.33.1) no se abren en Archivos: con la solapa escondida tambien.
+    namedEnabled: namedPaths,
     terminalId: activeTerminalId,
     cwd: activeTerminal?.cwd ?? '',
     platform,
     events: conversation.events,
     liveTerminalIds,
     onOpen: openFromThread,
-    // Una carpeta se abre en el explorador del sistema; desde un equipo remoto se abriria en el anfitrion.
+    // Una carpeta, y lo de afuera, se abre en el explorador del sistema; desde un equipo remoto se abriria en el anfitrion.
     onOpenFolder: remoteClient ? null : revealPath,
   });
 
