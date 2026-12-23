@@ -44,6 +44,7 @@ import {
   dictationInsertion,
   dictationPreview,
   typedSpaceRange,
+  type OpenMicrophone,
   type SpaceSnapshot,
 } from './composer-voice.js';
 import {
@@ -137,6 +138,8 @@ interface ComposerProps {
   voiceSetup?: ComposerVoiceSetup | null;
   /** La charla en vivo de la pestana se pidio colgar y sigue abierta, con el microfono prendido (§5.3.3). */
   voiceHangUp?: VoiceHangUpWait | null;
+  /** La voz de la CLI abrio el microfono desde este cuadro, o lo cerro (null): el narrador espera mientras (§6.40). */
+  onMicrophone?: (open: OpenMicrophone | null) => void;
   /**
    * true si la pestana esta dormida —restaurada y sin proceso— en vez de
    * terminada. Cambia lo que dice el cuadro: una espera que la abras, la otra
@@ -272,6 +275,7 @@ export function Composer({
   voiceBlocked = false,
   voiceSetup = null,
   voiceHangUp = null,
+  onMicrophone,
   sleeping = false,
   projectColor,
   activity,
@@ -661,6 +665,12 @@ export function Composer({
   });
   // Con un dictado en curso (grabando o transcribiendo) lo escrito todavia no esta completo.
   const dictating = voice.dictating;
+  const microphone = voice.microphone;
+  useEffect(() => {
+    if (microphone === null || terminalId === null) return;
+    onMicrophone?.({ terminalId, mode: microphone });
+    return () => onMicrophone?.(null);
+  }, [microphone, onMicrophone, terminalId]);
 
   /*
     Lo que la CLI lleva transcrito se pinta en el cuadro, en gris, donde va a

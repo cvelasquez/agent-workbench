@@ -20,6 +20,8 @@
  *  6. El registro de suscripciones que comparten el hilo y el narrador: la
  *     misma pestaña sin pisarse, y una sola suscripción tras reconectar.
  *  7. El cableado, contra el fuente: el socket, el hilo, el hook y la app.
+ *  8. Con el micrófono de la voz abierto (§5.3.3) el narrador espera: lo oiría,
+ *     y lo que leía quedaba escrito en el dictado.
  *
  * No lanza ninguna CLI ni abre un navegador: importa los módulos puros.
  */
@@ -36,6 +38,7 @@ import { NarratorState } from '../src/narrator-state.ts';
 import {
   MAX_CHUNK_CHARS,
   NarratorQueue,
+  narratorHold,
   narratorMessages,
   planReset,
   speechChunks,
@@ -55,6 +58,7 @@ import {
   wantedTag,
 } from '../../web/src/narrator-voices.ts';
 import { ConversationSubscriptions } from '../../web/src/conversation-subscriptions.ts';
+import { microphoneMode, openMicrophones, voiceAfterOrder } from '../../web/src/composer-voice.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (relative) => readFileSync(path.join(here, relative), 'utf8');
@@ -317,7 +321,7 @@ const text = (value) => ({ kind: 'text', text: value, truncated: false });
     /seenRef\.current = new Set\(events\.map\(\(event\) => event\.eventId\)\);/.test(hook) &&
     /const fresh = message\.events\.filter\(\(event\) => !seenRef\.current\.has\(event\.eventId\)\);/.test(hook));
   check('7.8 "te espera" sale del mismo cambio que el sonido, sólo de la narrada',
-    /if \(chimeFor\(before, next\) === 'attention'\) \{/.test(hook) && /const next = activity\.get\(ownedTerminal\);/.test(hook));
+    /if \(chimeFor\(before, next\) === 'attention'/.test(hook) && /const next = activity\.get\(ownedTerminal\);/.test(hook));
   check('7.9 el hook no habla con la red: sin fetch ni otra conexión',
     !/\bfetch\(|XMLHttpRequest|new WebSocket|sendBeacon/.test(hook) && !/\bfetch\(|XMLHttpRequest|new WebSocket/.test(read('../../web/src/narrator-voices.ts')));
   check('7.10 fuera de la app del teléfono: ahí no se midió la voz del WebView',
@@ -325,10 +329,54 @@ const text = (value) => ({ kind: 'text', text: value, truncated: false });
 
   const app = read('../../web/src/App.tsx');
   check('7.11 la app arma el narrador, el botón con los eventos del hilo, el parlante y el aviso',
-    /const narrator = useNarrator\(connection, activity, notifyTabs\.nameOf\);/.test(app) &&
+    /const narrator = useNarrator\(connection, activity, notifyTabs\.nameOf, microphones\);/.test(app) &&
     /<NarratorButton\s+narrator=\{narrator\}\s+terminalId=\{activeTerminalId\}\s+events=\{conversation\.events\}/.test(app) &&
     /attention=\{sound\.attention\}\s+narrator=\{narrator\}/.test(app) &&
     /<NarratorVoiceDialog narrator=\{narrator\} \/>/.test(app));
+}
+
+// --- 8. Con el micrófono abierto, el narrador espera ------------------------------
+{
+  const none = new Map();
+  const dictating = { terminalId: 't1', mode: 'dictation' };
+  const talking = { terminalId: 't1', mode: 'live' };
+  check('8.1 dictando el micrófono está abierto; al soltar, ya no',
+    microphoneMode({ phase: 'listening', mode: 'dictation' }) === 'dictation' &&
+    microphoneMode(voiceAfterOrder('dictation', false)) === null && microphoneMode(voiceAfterOrder('dictation', true)) === null && microphoneMode({ phase: 'idle', mode: null }) === null);
+  check('8.2 en una charla sigue abierto hasta que la CLI cuelga, no hasta el clic',
+    microphoneMode({ phase: 'listening', mode: 'live' }) === 'live' && microphoneMode(voiceAfterOrder('live', false)) === 'live');
+  check('8.3 una charla sin colgar cuenta aunque su pestaña no se vea',
+    json(openMicrophones(null, new Map([['t2', 'prompt']]))) === json([{ terminalId: 't2', mode: 'live' }]));
+  check('8.4 el del cuadro y los que faltan colgar, juntos; sin ninguno, nada',
+    openMicrophones(dictating, new Map([['t2', 'stuck']])).length === 2 && openMicrophones(null, none).length === 0);
+
+  const hold = (narrated, ...microphones) => json(narratorHold(narrated, microphones));
+  check('8.5 sin micrófono abierto, habla', hold('t1') === json({ waits: false, told: false }));
+  check('8.6 dictando espera, en la narrada o en otra, y después sigue con lo que faltaba',
+    hold('t1', dictating) === json({ waits: true, told: false }) && hold('t9', dictating) === json({ waits: true, told: false }));
+  check('8.7 en una charla con la narrada, lo que contesta el agente ya lo dijo la voz', hold('t1', talking) === json({ waits: true, told: true }));
+  check('8.8 en una charla con otra pestaña sólo espera: nadie contó lo de la narrada', hold('t9', talking) === json({ waits: true, told: false }));
+  check('8.9 con dos abiertos manda la charla con la narrada', hold('t2', dictating, { terminalId: 't2', mode: 'live' }) === json({ waits: true, told: true }));
+
+  const hook = read('../../web/src/useNarrator.ts');
+  check('8.10 con el micrófono abierto no arranca nada nuevo',
+    /if \(!speechAvailable\(\) \|\| currentRef\.current !== null \|\| needsGestureRef\.current \|\| holdRef\.current\.waits\) \{/.test(hook));
+  check('8.11 lo que sonaba se corta y vuelve a la fila, y al cerrarlo se sigue',
+    /if \(!waits\) \{\s*pump\(\);\s*return;\s*\}[\s\S]{0,260}currentRef\.current = null;\s*queueRef\.current\.requeue\(\{ messageId: current\.messageId, text: current\.text \}\);\s*window\.speechSynthesis\.cancel\(\);[\s\S]{0,80}\}, \[pump, refreshCounts, waits\]\);/.test(hook));
+  check('8.12 en una charla con la narrada se olvida lo pendiente, y lo que llega se anota sin leerse',
+    /if \(told\) stopAll\(\);\s*\}, \[stopAll, told\]\);/.test(hook) &&
+    /remember\(fresh\);\s*if \(!holdRef\.current\.told\) speakEvents\(fresh\);/.test(hook) &&
+    /remember\(message\.events\);\s*if \(!holdRef\.current\.told\) speakEvents\(plan\.fresh\);/.test(hook) &&
+    /if \(plan\.gap && !holdRef\.current\.told\)/.test(hook) &&
+    /chimeFor\(before, next\) === 'attention' && !holdRef\.current\.told\)/.test(hook));
+
+  const app = read('../../web/src/App.tsx');
+  const composer = read('../../web/src/Composer.tsx');
+  const voice = read('../../web/src/useComposerVoice.ts');
+  check('8.13 la app junta el micrófono del cuadro con las charlas sin colgar',
+    /const microphones = useMemo\(\(\) => openMicrophones\(microphone, voiceHangUps\), \[microphone, voiceHangUps\]\);/.test(app) && /onMicrophone=\{setMicrophone\}/.test(app));
+  check('8.14 el cuadro avisa al abrirlo, y al cerrarlo o irse de la pestaña',
+    /onMicrophone\?\.\(\{ terminalId, mode: microphone \}\);\s*return \(\) => onMicrophone\?\.\(null\);\s*\}, \[microphone, onMicrophone, terminalId\]\);/.test(composer) && /microphone: microphoneMode\(shown\),/.test(voice));
 }
 
 if (failures > 0) {

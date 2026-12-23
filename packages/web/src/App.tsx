@@ -68,6 +68,7 @@ import { usePlanLimits } from './usePlanLimits.js';
 import { THEME_ICON, themeTitle, useTheme } from './useTheme.js';
 import { useTerminalTheme } from './useTerminalTheme.js';
 import { useNotificationSound } from './useNotificationSound.js';
+import { openMicrophones, type OpenMicrophone } from './composer-voice.js';
 import { useNarrator } from './useNarrator.js';
 import { NarratorButton, NarratorGestureChip, NarratorVoiceDialog } from './NarratorControls.js';
 import { useThreadFont } from './useThreadFont.js';
@@ -288,7 +289,9 @@ export function App(): JSX.Element {
   );
   const sound = useNotificationSound(activity, notifyTabs);
   // Hito 57 (§6.40): lee en voz alta los mensajes del agente de una pestana.
-  const narrator = useNarrator(connection, activity, notifyTabs.nameOf);
+  const [microphone, setMicrophone] = useState<OpenMicrophone | null>(null);
+  const microphones = useMemo(() => openMicrophones(microphone, voiceHangUps), [microphone, voiceHangUps]);
+  const narrator = useNarrator(connection, activity, notifyTabs.nameOf, microphones);
   const threadFont = useThreadFont();
   const activeTerminal = terminals.find((t) => t.terminalId === activeTerminalId) ?? null;
 
@@ -1863,6 +1866,7 @@ export function App(): JSX.Element {
           voiceBlocked={conversation.waitingFor !== null}
           voiceSetup={voiceSetup}
           voiceHangUp={activeTerminalId === null ? null : (voiceHangUps.get(activeTerminalId) ?? null)}
+          onMicrophone={setMicrophone}
           sleeping={activeTerminal.sleeping}
           projectColor={projectColor(tabColorCwd(activeTerminal))}
           activity={activity.get(activeTerminal.terminalId)}

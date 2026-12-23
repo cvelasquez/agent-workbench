@@ -28,6 +28,7 @@ import {
   VOICE_IDLE,
   acceptsPartial,
   isHoldControl,
+  microphoneMode,
   shownVoice,
   spaceHoldMode,
   voiceAfterOrder,
@@ -105,6 +106,8 @@ export interface ComposerVoice {
   available: boolean;
   /** Un dictado en curso (grabando o transcribiendo): lo escrito todavia no esta completo. */
   dictating: boolean;
+  /** El modo que tiene el microfono abierto ahora, o null. */
+  microphone: NativeVoiceMode | null;
   /**
    * Lo que la CLI lleva transcrito del dictado en curso, para pintarlo en el
    * cuadro. null sin dictado, o sin nada todavia. Al soltar queda lo ultimo,
@@ -397,6 +400,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
     controls,
     available,
     dictating: state.mode === 'dictation' && state.phase !== 'idle',
+    microphone: microphoneMode(shown),
     partial: state.mode === 'dictation' && state.phase !== 'idle' ? partial : null,
     notice,
     dismissNotice: () => setNotice(null),

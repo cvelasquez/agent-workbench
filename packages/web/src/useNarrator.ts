@@ -15,12 +15,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationEvent, NarratorHolder, TerminalActivity, TerminalId } from '@agent-workbench/shared';
+import type { OpenMicrophone } from './composer-voice.js';
 import type { AgentConnection } from './connection.js';
 import { conversationSubscriptions } from './conversation-subscriptions.js';
 import { getLocale, t } from './i18n/index.js';
 import { insidePhoneApp } from './narrow-layout.js';
 import { chimeFor } from './notification-sound.js';
-import { NarratorQueue, narratorMessages, planReset, speechChunks, type NarratorPhrases } from './narrator-text.js';
+import { NarratorQueue, narratorHold, narratorMessages, planReset, speechChunks, type NarratorPhrases } from './narrator-text.js';
 import {
   DEFAULT_RATE,
   NARRATOR_RATE_STORAGE_KEY,
@@ -168,6 +169,7 @@ export function useNarrator(
   connection: AgentConnection,
   activity: ReadonlyMap<TerminalId, TerminalActivity>,
   nameOf: (terminalId: TerminalId) => string,
+  microphones: readonly OpenMicrophone[],
 ): NarratorState {
   const supported = useMemo(() => speechAvailable() && !insidePhoneApp(navigator.userAgent), []);
   const windowId = useMemo(() => windowIdOfThisWindow(), []);
@@ -186,6 +188,7 @@ export function useNarrator(
 
   const isOwner = holder !== null && holder.windowId === windowId;
   const ownedTerminal = isOwner ? holder.terminalId : null;
+  const { waits, told } = narratorHold(ownedTerminal, microphones);
 
   const choice = useMemo(
     () => pickVoice(rawVoices, { saved: savedVoice, uiLocale: getLocale(), browserLanguages: navigator.languages ?? [] }),
@@ -207,6 +210,8 @@ export function useNarrator(
   rateRef.current = rate;
   const needsGestureRef = useRef(needsGesture);
   needsGestureRef.current = needsGesture;
+  const holdRef = useRef({ waits, told });
+  holdRef.current = { waits, told };
   const nameOfRef = useRef(nameOf);
   nameOfRef.current = nameOf;
 
@@ -222,7 +227,7 @@ export function useNarrator(
 
   /** Dice lo próximo de la fila, si no hay nada sonando y se puede. */
   const pump = useCallback(() => {
-    if (!speechAvailable() || currentRef.current !== null || needsGestureRef.current) {
+    if (!speechAvailable() || currentRef.current !== null || needsGestureRef.current || holdRef.current.waits) {
       refreshCounts();
       return;
     }
@@ -269,6 +274,25 @@ export function useNarrator(
     if (current !== null && speechAvailable()) window.speechSynthesis.cancel();
     refreshCounts();
   }, [refreshCounts]);
+
+  // Con el micrófono abierto se calla enseguida, y al cerrarlo sigue desde el trozo que cortó.
+  useEffect(() => {
+    if (!waits) {
+      pump();
+      return;
+    }
+    const current = currentRef.current;
+    if (current === null) return;
+    currentRef.current = null;
+    queueRef.current.requeue({ messageId: current.messageId, text: current.text });
+    window.speechSynthesis.cancel();
+    refreshCounts();
+  }, [pump, refreshCounts, waits]);
+
+  // Una charla con la pestaña narrada: leer después lo que la voz ya contó sería repetirlo.
+  useEffect(() => {
+    if (told) stopAll();
+  }, [stopAll, told]);
 
   const say = useCallback(
     (messageId: string, text: string) => {
@@ -364,12 +388,12 @@ export function useNarrator(
       if (message.type === 'conversation.append' && message.terminalId === terminalId) {
         const fresh = message.events.filter((event) => !seenRef.current.has(event.eventId));
         remember(fresh);
-        speakEvents(fresh);
+        if (!holdRef.current.told) speakEvents(fresh);
       } else if (message.type === 'conversation.reset' && message.terminalId === terminalId) {
         const plan = planReset(message.events, lastSeenRef.current, seenRef.current);
-        if (plan.gap) say(`gap:${Date.now()}`, t('narrator.say.gap'));
+        if (plan.gap && !holdRef.current.told) say(`gap:${Date.now()}`, t('narrator.say.gap'));
         remember(message.events);
-        speakEvents(plan.fresh);
+        if (!holdRef.current.told) speakEvents(plan.fresh);
       }
     });
     const release = conversationSubscriptions(connection).acquire(terminalId, { needsSnapshot: resumed !== null });
@@ -407,7 +431,7 @@ export function useNarrator(
     const before = previousActivity.current;
     previousActivity.current = next;
     if (next === undefined) return;
-    if (chimeFor(before, next) === 'attention') {
+    if (chimeFor(before, next) === 'attention' && !holdRef.current.told) {
       say(`waiting:${Date.now()}`, t('narrator.say.waiting', { tab: nameOfRef.current(ownedTerminal) }));
     }
   }, [activity, ownedTerminal, say]);

@@ -84,6 +84,30 @@ export function shownVoice(state: VoiceState, hangUp: VoiceHangUpWait | null): V
   return hangUp === null ? state : VOICE_ENDING;
 }
 
+/** Un microfono abierto en esta PC por la voz de una CLI. */
+export interface OpenMicrophone {
+  terminalId: TerminalId;
+  mode: NativeVoiceMode;
+}
+
+/** El modo que tiene el microfono abierto, o null. Transcribiendo, la CLI ya lo cerro. */
+export function microphoneMode(voice: VoiceState): NativeVoiceMode | null {
+  return voice.phase === 'listening' || voice.phase === 'ending' ? voice.mode : null;
+}
+
+/**
+ * Los microfonos abiertos, para que el narrador no hable encima (§6.40): el del
+ * cuadro, y el de cada charla que se pidio colgar y sigue abierta, tambien en
+ * una pestana que no se ve.
+ */
+export function openMicrophones(
+  own: OpenMicrophone | null,
+  hangUps: ReadonlyMap<TerminalId, VoiceHangUpWait>,
+): OpenMicrophone[] {
+  const open = [...hangUps.keys()].map((terminalId): OpenMicrophone => ({ terminalId, mode: 'live' }));
+  return own === null ? open : [own, ...open];
+}
+
 /**
  * Las charlas que se pidio colgar y siguen abiertas, por pestana, despues de un
  * `agent.voice.status` (23-12-2026). Se guardan de todas las pestanas y no solo

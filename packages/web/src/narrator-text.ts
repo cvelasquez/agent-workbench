@@ -8,7 +8,8 @@
  * dice mientras trabaja, sin mirar la pestaña.
  */
 
-import type { ConversationEvent } from '@agent-workbench/shared';
+import type { ConversationEvent, TerminalId } from '@agent-workbench/shared';
+import type { OpenMicrophone } from './composer-voice.js';
 import { FILE_TARGET_SOURCE } from './inline-markup.js';
 
 /** Las frases que reemplazan lo que no se lee tal cual, en el idioma de la interfaz. */
@@ -201,6 +202,21 @@ export function narratorMessages(events: readonly ConversationEvent[], phrases: 
     });
   }
   return messages;
+}
+
+/** Qué hace el narrador mientras la voz de una CLI tiene el micrófono abierto (§5.3.3). */
+export interface NarratorHold {
+  /** Espera callado: el micrófono lo oye, y lo que leía quedaba escrito en el dictado (medido). */
+  waits: boolean;
+  /** Es una charla en vivo con la pestaña narrada: la voz ya cuenta lo que contesta el agente. */
+  told: boolean;
+}
+
+export function narratorHold(narrated: TerminalId | null, microphones: readonly OpenMicrophone[]): NarratorHold {
+  return {
+    waits: microphones.length > 0,
+    told: microphones.some((microphone) => microphone.mode === 'live' && microphone.terminalId === narrated),
+  };
 }
 
 /** Qué hacer con un `conversation.reset` de la pestaña narrada. */

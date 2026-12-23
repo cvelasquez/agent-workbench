@@ -755,6 +755,9 @@ writes and asks, so you can follow it while you look at something else.
 - **One tab at a time**, in the whole app. Turning it on in another tab, or in
   another window, moves it there, and only that window speaks; the others show
   the speaker dimmed, and a click brings it to them.
+- **It waits while the microphone is on**, so your dictation doesn't pick it up:
+  when you finish dictating, it goes on where it stopped. What's said in a live
+  conversation with that tab isn't read again.
 - **Skip this message** shows next to the speaker while it speaks. The narrated
   tab has a small speaker on it; clicking it silences what it's saying without
   turning the narrator off.
