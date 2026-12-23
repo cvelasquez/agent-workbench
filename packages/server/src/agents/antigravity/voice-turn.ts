@@ -15,14 +15,27 @@
  *
  * La linea sin hora es el pedido como lo entendio la voz. Y la respuesta del agente
  * **sigue la ultima frase de la voz**, sin repetirla: sola, empezaria por la mitad.
+ *
+ * Lo suelto ("Can you hear me well?") lo contesta la voz sola y llega aca con el
+ * pedido siguiente: va en el mismo mensaje, y su respuesta delante de la del agente.
+ * Lo suelto que ya no tuvo un pedido detras no se muestra: la CLI lo anota como
+ * contexto (`voice_call_context`, de `SYSTEM`), y con el agente quieto recien despues
+ * del mensaje siguiente del usuario, donde se leeria como la respuesta a ese mensaje.
  */
 
 export interface VoiceTurn {
   /** Lo que dijo el usuario. */
   text: string;
-  /** Lo que la voz alcanzo a decir antes de pasar el pedido: la respuesta sigue desde ahi. */
+  /**
+   * Lo que contesto la voz desde que hablo el usuario, un parrafo por vez. La
+   * respuesta del agente sigue desde ahi: la ultima frase queda abierta, y si
+   * despues hablo el usuario termina en `PARAGRAPH`.
+   */
   spoken: string | null;
 }
+
+/** Lo que separa dos cosas dichas. */
+const PARAGRAPH = '\n\n';
 
 /** Nombran la etiqueta del contexto adentro: se quitan antes de buscarla. */
 const INSTRUCTIONS = /^<voice_instructions>[\s\S]*?<\/voice_instructions>\s*/;
@@ -60,11 +73,18 @@ export function voiceTurn(request: string): VoiceTurn | null {
 
   const user = lines.filter((line) => line.speaker === 'user');
   const heard = user.some((line) => line.stamped) ? user.filter((line) => line.stamped) : user;
-  const last = lines[lines.length - 1];
-  return {
-    text: heard.map((line) => line.said).join('\n'),
-    spoken: last !== undefined && last.speaker === 'talker' && last.said.length > 0 ? last.said : null,
-  };
+
+  // Lo que dijo la voz antes de que hable el usuario es la respuesta anterior, que ya esta escrita.
+  const since = heard[0] === undefined ? lines.slice(-1) : lines.slice(lines.indexOf(heard[0]));
+  let spoken: string | undefined;
+  for (const line of since) {
+    if (line.speaker === 'talker') {
+      if (line.said.length > 0) spoken = afterSpoken(spoken, line.said);
+    } else if (spoken !== undefined && heard.includes(line) && !spoken.endsWith(PARAGRAPH)) {
+      spoken += PARAGRAPH;
+    }
+  }
+  return { text: heard.map((line) => line.said).join('\n'), spoken: spoken ?? null };
 }
 
 /** Lo que solo es Markdown a principio de linea: pegado a una frase dejaria de serlo. */
@@ -73,7 +93,8 @@ const MARKDOWN_BLOCK = /^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|~~~)/;
 /** Lo que dijo la voz y lo que escribio el agente a continuacion, en un solo texto. */
 export function afterSpoken(spoken: string | undefined, written: string): string {
   if (spoken === undefined) return written;
-  if (written.length === 0) return spoken;
-  if (MARKDOWN_BLOCK.test(written)) return `${spoken}\n\n${written}`;
+  if (written.length === 0) return spoken.trimEnd();
+  if (spoken.endsWith(PARAGRAPH)) return `${spoken}${written}`;
+  if (MARKDOWN_BLOCK.test(written)) return `${spoken}${PARAGRAPH}${written}`;
   return /^[,.;:!?)]/.test(written) ? `${spoken}${written}` : `${spoken} ${written}`;
 }

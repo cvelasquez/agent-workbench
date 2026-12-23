@@ -3280,6 +3280,25 @@ const sizeOf = (screen) => `${screen.name} ${screen.cols}${screen.rows === undef
   check('163 dos cosas dichas seguidas van las dos', unwrapUserInput(userContent(context(asked, second))).text === 'In one sentence, what does this project do?\nNice. And where would you add a wishlist?');
   check('163 sin una linea con hora, vale la que la voz le paso al agente', unwrapUserInput(userContent(context(rephrased, started))).text === 'Summarize what this project does in one sentence.');
   check('163 si lo ultimo lo dijo el usuario, la respuesta no sigue a nadie', unwrapUserInput(userContent(context(chatted, second))).spoken === null);
+
+  // Lo suelto lo contesta la voz sola, y al agente le llega con el pedido siguiente (medido).
+  const hello = '[2026-12-23T10:33:20-08:00] user: "Hello. Can you hear me well?"';
+  const clear = '[2026-12-23T10:33:21-08:00] talker: "Loud and clear. I can hear you perfectly."';
+  const wish = '[2026-12-23T10:33:28-08:00] user: "Nice. And where would you add a wish list?"';
+  const spot = '[2026-12-23T10:33:30-08:00] talker: "To find the best spot,"';
+  const loose = unwrapUserInput(userContent(context(hello, clear, wish, spot)));
+  check('163 lo que la voz contesto sola tambien queda, en su parrafo', loose.text === 'Hello. Can you hear me well?\nNice. And where would you add a wish list?' && loose.spoken === 'Loud and clear. I can hear you perfectly.\n\nTo find the best spot,', show(loose));
+  const answered = (lines, ...steps) => feeder(new TranscriptMapper()).feed([spokenStep(0, context(...lines)), ...steps]);
+  check('163 y va delante de la respuesta del agente, que sigue la ultima frase', textOf(answered([hello, clear, wish, spot], planner(1, [], { content: 'I would look at src first.' }))[1]) === 'Loud and clear. I can hear you perfectly.\n\nTo find the best spot, I would look at src first.');
+  check('163 si despues hablo el usuario, la respuesta empieza en otro parrafo', textOf(answered([hello, clear, wish], planner(1, [], { content: 'I would add it in src.' }))[1]) === 'Loud and clear. I can hear you perfectly.\n\nI would add it in src.');
+  const looking = answered([hello, clear, wish], planner(1, [call('list_dir', { Path: 'src' })]), result(2, 'src'), planner(3, [], { content: 'In src.' }));
+  check('163 y delante de una herramienta, sin renglones de mas', textOf(looking[1]) === 'Loud and clear. I can hear you perfectly.' && textOf(looking[3]) === 'In src.', show(looking.map(textOf)));
+  check('163 dos frases seguidas de la voz van las dos, en orden', unwrapUserInput(userContent(context(asked, '[2026-12-23T09:27:49-08:00] talker: "Sure."', started))).spoken === 'Sure. This project is a storefront that lets users browse products, and complete');
+  check('163 el pedido como lo entendio la voz no corta su frase', unwrapUserInput(userContent(context(asked, started, rephrased))).spoken === 'This project is a storefront that lets users browse products, and complete');
+  check('163 lo que la voz leyo de la respuesta anterior no se repite', unwrapUserInput(userContent(context(chatted, chatted, hello, clear, wish))).spoken?.startsWith('Loud and clear.') === true);
+  check('163 sin nada del usuario en el pedido, la respuesta sigue la ultima frase', textOf(answered([chatted, started], planner(1, [], { content: 'checkout.' }))[0]) === 'This project is a storefront that lets users browse products, and complete checkout.');
+  check('163 una frase vacia de la voz no deja nada', unwrapUserInput(userContent(context(asked, '[2026-12-23T09:27:49-08:00] talker: ""'))).spoken === null && unwrapUserInput(userContent(context(hello, '[2026-12-23T10:33:21-08:00] talker: ""', wish, spot))).spoken === 'To find the best spot,');
+
   const quoted = unwrapUserInput(userContent(context('[2026-12-23T09:28:16-08:00] user: "Rename \\"cart\\" to \\"basket\\""', '[2026-12-23T09:28:19-08:00] talker: "Sure, the "basket" module"')));
   check('163 las comillas de adentro, escapadas o no', quoted.text === 'Rename "cart" to "basket"' && quoted.spoken === 'Sure, the "basket" module', show(quoted));
 

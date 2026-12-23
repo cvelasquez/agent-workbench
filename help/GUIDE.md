@@ -787,8 +787,9 @@ Availability depends on the CLI's version and setup.
   With Claude Code, it shows in the box as you speak.
 - **Live conversation** has its own button: click to start, click again to end.
   It also ends when you switch to another tab or window, so the microphone isn't
-  left on. With Antigravity CLI, what you say and what the agent answers also
-  show in the conversation.
+  left on. With Antigravity CLI, what you say and what it answers also show in
+  the conversation. Small talk shows along with your next request; what's said
+  after the last one doesn't show.
 - **With Antigravity CLI, a request waiting for your answer goes first.** The
   CLI can't end a live conversation until you answer: the button stays red, the
   app says the microphone is still on, and it ends by itself once you answer. If
