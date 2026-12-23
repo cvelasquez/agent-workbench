@@ -1580,7 +1580,10 @@ button.reply-quote-head:hover .reply-quote-text {
   opacity: 0.45;
 }
 
-/* La CLI esta transcribiendo: el boton espera, y late para decir que algo viene. */
+/*
+  La CLI esta transcribiendo: el boton espera, y late para decir que algo viene.
+  Late en rojo con una charla que se pidio colgar y sigue: el microfono esta abierto.
+*/
 .composer-voice-button.is-busy:disabled {
   cursor: progress;
   animation: composer-voice-pulse 1.1s ease-in-out infinite;

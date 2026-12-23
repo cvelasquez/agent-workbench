@@ -122,7 +122,9 @@
  * anterior no manda la capacidad `nativeVoice` y la web no ofrece voz. Desde el
  * 03-12-2026, `agent.voice.partial` trae lo que la CLI lleva escrito mientras
  * graba: una pagina anterior lo ignora, y con un servidor anterior el texto
- * llega recien al final, como antes.
+ * llega recien al final, como antes. Desde el 23-12-2026, `hangingUp` en
+ * `agent.voice.status` dice que una charla que se pidio colgar sigue abierta:
+ * una pagina anterior no lo mira, y con un servidor anterior no llega.
  *
  * Y el hito 62, sin subir la version (§6.38): `returnTabs` en
  * `worktree.remove`, y en el plan de quitar `returnTo`, `integrated` y, por
@@ -2180,7 +2182,23 @@ export interface ServerAgentVoiceStatusMessage {
    * el texto llega en un `agent.voice.text` (§5.3.3). Ausente: no.
    */
   transcribing?: boolean;
+  /**
+   * Con una charla que se pidio colgar y **sigue abierta** (`active: true`,
+   * 23-12-2026): por que. Va a todas las ventanas. Ausente: no se esta colgando.
+   */
+  hangingUp?: VoiceHangUpWait;
 }
+
+/**
+ * Por que una charla en vivo sigue abierta despues de pedir colgarla (§5.3.3).
+ *
+ *  - `prompt`: la CLI tiene un permiso o un menu abierto y no cuelga hasta que se
+ *    conteste. Cuelga sola apenas se cierra.
+ *  - `stuck`: se le apreto la tecla y no cuelga: hay que colgarla en la CLI.
+ */
+export type VoiceHangUpWait = 'prompt' | 'stuck';
+
+const VOICE_HANG_UP_WAITS: readonly VoiceHangUpWait[] = ['prompt', 'stuck'];
 
 /**
  * Como termino un dictado (§5.3.3).
@@ -4398,9 +4416,11 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       const mode = record['mode'];
       const active = asBoolean(record['active']);
       if (terminalId === null || (mode !== 'dictation' && mode !== 'live') || active === null) return null;
-      return record['transcribing'] === true
-        ? { type: 'agent.voice.status', terminalId, mode, active, transcribing: true }
-        : { type: 'agent.voice.status', terminalId, mode, active };
+      const status: ServerAgentVoiceStatusMessage = { type: 'agent.voice.status', terminalId, mode, active };
+      if (record['transcribing'] === true) status.transcribing = true;
+      const hangingUp = asLiteral(record['hangingUp'], VOICE_HANG_UP_WAITS);
+      if (hangingUp !== null) status.hangingUp = hangingUp;
+      return status;
     }
     case 'agent.voice.text': {
       const terminalId = asNonEmptyString(record['terminalId']);

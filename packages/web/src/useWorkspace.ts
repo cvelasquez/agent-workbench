@@ -26,6 +26,7 @@ import {
   type TerminalDescriptor,
   type TerminalId,
   type TerminalOfflineReason,
+  type VoiceHangUpWait,
 } from '@agent-workbench/shared';
 import { summarizeAgents } from './agent-summary.js';
 import {
@@ -43,6 +44,7 @@ import { isMemoryPanelRequest } from './useMemory.js';
 import { isWorktreeDialogRequest } from './useWorktrees.js';
 import { takeEditStop } from './sent-edit.js';
 import { withSuggestion } from './composer-suggestion.js';
+import { nextHangUps } from './composer-voice.js';
 import { rememberHelpProject } from './help-ui.js';
 import { requestedTab } from './session-token.js';
 import {
@@ -277,6 +279,8 @@ export interface Workspace {
    * 53, §5.3.2): el cuadro la pinta mientras esta vacio.
    */
   suggestions: ReadonlyMap<TerminalId, string>;
+  /** Las charlas en vivo que se pidio colgar y siguen abiertas, por pestana (§5.3.3): su microfono sigue prendido. */
+  voiceHangUps: ReadonlyMap<TerminalId, VoiceHangUpWait>;
   /** Se mando algo desde el cuadro de esa pestana: la sugerencia que habia ya no vale. */
   dismissSuggestion: (terminalId: TerminalId) => void;
   /** Textos para el cuadro de escritura que llegaron del servidor, en orden. */
@@ -421,6 +425,7 @@ export function useWorkspace(): Workspace {
   const [returnedMessages, setReturnedMessages] = useState<Map<TerminalId, ReturnedReason>>(new Map());
   /** Hito 53. La sugerencia de la CLI de cada pestana, tal como la manda el servidor. */
   const [suggestions, setSuggestions] = useState<ReadonlyMap<TerminalId, string>>(new Map());
+  const [voiceHangUps, setVoiceHangUps] = useState<ReadonlyMap<TerminalId, VoiceHangUpWait>>(new Map());
 
   // Las pestanas que abrimos nosotros pasan a estar activas; las que abrio otra
   // ventana, no. Por eso se registran los requestId propios.
@@ -497,6 +502,7 @@ export function useWorkspace(): Workspace {
         case 'hello':
           // Una conexion nueva trae las sugerencias que valen ahora: las de antes ya no.
           setSuggestions(new Map());
+          setVoiceHangUps(new Map());
           setAgents(message.agents);
           setDefaultAgent(message.defaultAgent);
           setHelloReceived(true);
@@ -646,6 +652,11 @@ export function useWorkspace(): Workspace {
         */
         case 'composer.drafts':
           drafts.restore(message.drafts);
+          break;
+
+        // Una charla que se pidio colgar y sigue abierta, o que ya se colgo (§5.3.3). Lo demas de la voz es del cuadro.
+        case 'agent.voice.status':
+          setVoiceHangUps((current) => nextHangUps(current, message));
           break;
 
         // Hito 53: la sugerencia de la CLI de una pestana, o que ya no hay (§5.3.2).
@@ -1087,6 +1098,7 @@ export function useWorkspace(): Workspace {
     returnedMessages,
     dismissReturned,
     suggestions,
+    voiceHangUps,
     dismissSuggestion,
     prefills,
     prefillApplied,

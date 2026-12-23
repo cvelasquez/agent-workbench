@@ -12,30 +12,37 @@
  *    boton queda ocupado y Enviar apagado. Con una CLI que va escribiendo lo que
  *    oye (Claude Code), el servidor lo cuenta mientras la tecla sigue abajo
  *    (`agent.voice.partial`, 03-12-2026) y el cuadro lo pinta en gris: `partial`.
- *  - **En vivo** (Codex, Antigravity): un clic arranca y otro detiene.
+ *  - **En vivo** (Codex, Antigravity): un clic arranca y otro detiene. Colgar no
+ *    se da por hecho: el boton sigue en rojo hasta que el servidor avisa que la
+ *    CLI colgo. Con un permiso abierto no cuelga hasta que se conteste, y el
+ *    cuadro lo dice (`hangUp`, 23-12-2026): el microfono sigue abierto.
  *
  * Sacado de `Composer.tsx` porque el gesto de mantener Espacio se engancha a las
  * teclas del cuadro, que se declaran antes que el resto de la voz.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { NativeVoiceCapability, NativeVoiceMode, TerminalId } from '@agent-workbench/shared';
+import type { NativeVoiceCapability, NativeVoiceMode, TerminalId, VoiceHangUpWait } from '@agent-workbench/shared';
 import {
   SpaceHoldGesture,
+  VOICE_IDLE,
   acceptsPartial,
   isHoldControl,
+  shownVoice,
   spaceHoldMode,
+  voiceAfterOrder,
   voiceNoticeMs,
   type SpaceSnapshot,
   type VoiceNotice,
   type VoicePhase,
+  type VoiceState,
 } from './composer-voice.js';
 import type { AgentConnection } from './connection.js';
 
 export type { VoicePhase };
 
 /** Si el servidor nunca contesta (un corte de red), el boton no queda ocupado para siempre. */
-const TRANSCRIBING_FAILSAFE_MS = 30_000;
+const WAITING_FAILSAFE_MS = 30_000;
 
 interface VoiceSession {
   terminalId: TerminalId;
@@ -45,14 +52,6 @@ interface VoiceSession {
   bySpace: boolean;
 }
 
-interface VoiceState {
-  phase: VoicePhase;
-  /** El modo que graba o transcribe; null sin nada en curso. */
-  mode: NativeVoiceMode | null;
-}
-
-const IDLE: VoiceState = { phase: 'idle', mode: null };
-
 export interface UseComposerVoiceOptions {
   connection: AgentConnection;
   terminalId: TerminalId | null;
@@ -61,6 +60,8 @@ export interface UseComposerVoiceOptions {
   nativeVoice: NativeVoiceCapability | null;
   /** Una pregunta o un permiso abierto en la CLI: dictar escribiria sobre su menu. */
   blocked: boolean;
+  /** La charla de esta pestana se pidio colgar y sigue abierta, segun el servidor; null si no. */
+  hangUp: VoiceHangUpWait | null;
   /** Lo dictado, listo para el cuadro de esa pestana (la que se muestra, o su borrador). */
   onDictated: (terminalId: TerminalId, text: string) => void;
   /** Quita el espacio que escribio el primer toque de una pulsacion larga. */
@@ -87,8 +88,10 @@ export interface VoiceControl {
   hold: boolean;
   /** Grabando o en vivo ahora: el boton va en rojo. */
   active: boolean;
-  /** La CLI esta transcribiendo lo dictado. */
+  /** La CLI esta transcribiendo lo dictado, o todavia no colgo. */
   busy: boolean;
+  /** Se pidio colgar la charla y la CLI todavia no lo hizo: sigue en rojo, porque el microfono sigue abierto. */
+  ending: boolean;
   disabled: boolean;
   props: VoiceButtonProps;
 }
@@ -119,12 +122,12 @@ export interface ComposerVoice {
 }
 
 export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoice {
-  const { connection, terminalId, disabled, nativeVoice, blocked, onDictated, onHeldSpace, onTurnOn } = options;
-  const [state, setStateValue] = useState<VoiceState>(IDLE);
+  const { connection, terminalId, disabled, nativeVoice, blocked, hangUp, onDictated, onHeldSpace, onTurnOn } = options;
+  const [state, setStateValue] = useState<VoiceState>(VOICE_IDLE);
   const [notice, setNotice] = useState<VoiceNotice | null>(null);
   const [partial, setPartial] = useState<string | null>(null);
   const session = useRef<VoiceSession | null>(null);
-  const stateRef = useRef<VoiceState>(IDLE);
+  const stateRef = useRef<VoiceState>(VOICE_IDLE);
   const setState = useCallback((next: VoiceState) => {
     stateRef.current = next;
     setStateValue(next);
@@ -136,16 +139,16 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
   const available = !disabled && nativeVoice !== null && modes.length > 0;
 
   // Lo ultimo, para los gestos que corren fuera del render (un temporizador, una tecla).
-  const latest = useRef({ terminalId, disabled, nativeVoice, blocked, onDictated, onHeldSpace, available });
-  latest.current = { terminalId, disabled, nativeVoice, blocked, onDictated, onHeldSpace, available };
+  const latest = useRef({ terminalId, disabled, nativeVoice, blocked, hangUp, onDictated, onHeldSpace, available });
+  latest.current = { terminalId, disabled, nativeVoice, blocked, hangUp, onDictated, onHeldSpace, available };
+  const shown = shownVoice(state, hangUp);
 
   const finish = useCallback(
     (cancel = false): void => {
       const current = session.current;
       if (current === null) return;
       session.current = null;
-      // Un dictado detenido queda transcribiendo hasta que llegue el texto; uno cancelado, no.
-      setState(!cancel && current.mode === 'dictation' ? { phase: 'transcribing', mode: 'dictation' } : IDLE);
+      setState(voiceAfterOrder(current.mode, cancel));
       connection.send({
         type: 'agent.voice',
         terminalId: current.terminalId,
@@ -160,7 +163,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
     (wanted: NativeVoiceMode | null, bySpace = false): boolean => {
       const { terminalId: id, disabled: off, nativeVoice: capability, blocked: stuck } = latest.current;
       if (wanted === null || id === null || off || capability === null) return false;
-      if (session.current !== null || stateRef.current.phase !== 'idle') return false;
+      if (session.current !== null || stateRef.current.phase !== 'idle' || latest.current.hangUp !== null) return false;
       const option = capability.modes.find((item) => item.mode === wanted);
       if (option === undefined || (wanted === 'dictation' && stuck)) return false;
       if (!connection.send({ type: 'agent.voice', terminalId: id, mode: wanted, action: 'start' })) return false;
@@ -196,6 +199,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
             latest.current.available &&
             session.current === null &&
             stateRef.current.phase === 'idle' &&
+            latest.current.hangUp === null &&
             !(wanted === 'dictation' && latest.current.blocked)
           );
         },
@@ -215,7 +219,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
 
   // Cambiar de pestana, o quedarse sin CLI: lo que grababa se descarta.
   useEffect(() => {
-    setState(IDLE);
+    setState(VOICE_IDLE);
     setNotice(null);
     return () => {
       gesture.cancel();
@@ -230,8 +234,10 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
     if (disabled) {
       gesture.cancel();
       finish(true);
+      // Sin la CLI no hay microfono: no queda nada por colgar.
+      setState(VOICE_IDLE);
     }
-  }, [disabled, finish, gesture]);
+  }, [disabled, finish, gesture, setState]);
 
   useEffect(() => {
     const cancelOnBlur = (): void => {
@@ -247,14 +253,14 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
       if (status === 'open') return;
       gesture.cancel();
       session.current = null;
-      setState(IDLE);
+      setState(VOICE_IDLE);
     });
     const removeMessages = connection.onMessage((message) => {
       if (message.type === 'agent.voice.status') {
         if (message.terminalId !== latest.current.terminalId || message.active) return;
         const current = session.current;
         if (current !== null && current.mode === message.mode) session.current = null;
-        setState(message.transcribing === true ? { phase: 'transcribing', mode: message.mode } : IDLE);
+        setState(message.transcribing === true ? { phase: 'transcribing', mode: message.mode } : VOICE_IDLE);
         return;
       }
       if (message.type === 'agent.voice.partial') {
@@ -267,7 +273,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
           latest.current.onDictated(message.terminalId, message.text.trim());
         }
         if (message.terminalId !== latest.current.terminalId) return;
-        setState(IDLE);
+        setState(VOICE_IDLE);
         if (message.outcome !== 'text') setNotice(message.outcome);
       }
     });
@@ -280,8 +286,8 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
   }, [connection, finish, gesture, setState]);
 
   useEffect(() => {
-    if (state.phase !== 'transcribing') return;
-    const timer = window.setTimeout(() => setState(IDLE), TRANSCRIBING_FAILSAFE_MS);
+    if (state.phase !== 'transcribing' && state.phase !== 'ending') return;
+    const timer = window.setTimeout(() => setState(VOICE_IDLE), WAITING_FAILSAFE_MS);
     return () => window.clearTimeout(timer);
   }, [setState, state.phase]);
 
@@ -303,10 +309,11 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
       modes.map((option) => {
         const mode = option.mode;
         const hold = isHoldControl(option.control);
-        const active = state.phase === 'listening' && state.mode === mode;
-        const busy = state.phase === 'transcribing' && state.mode === mode;
+        const active = shown.phase === 'listening' && shown.mode === mode;
+        const ending = shown.phase === 'ending' && shown.mode === mode;
+        const busy = ending || (shown.phase === 'transcribing' && shown.mode === mode);
         // Con otro modo grabando o transcribiendo, este espera; el que graba sigue activo para poder pararlo.
-        const off = disabled || (state.phase !== 'idle' && !active) || (mode === 'dictation' && blocked);
+        const off = disabled || (shown.phase !== 'idle' && !active) || (mode === 'dictation' && blocked);
         const props: VoiceButtonProps = {
           onPointerDown: (event) => {
             if (!hold) return;
@@ -341,9 +348,9 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
             if (!hold) toggle(mode);
           },
         };
-        return { mode, hold, active, busy, disabled: !active && off, props };
+        return { mode, hold, active, busy, ending, disabled: !active && off, props };
       }),
-    [blocked, disabled, finish, modes, start, state.mode, state.phase, toggle],
+    [blocked, disabled, finish, modes, shown.mode, shown.phase, start, toggle],
   );
 
   const textKeyDown = useCallback(

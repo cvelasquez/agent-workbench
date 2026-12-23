@@ -51,11 +51,11 @@ import {
   type TerminalDescriptor,
   type TerminalOfflineReason,
   type TerminalId,
+  type VoiceHangUpWait,
 } from '@agent-workbench/shared';
 import type {
   AgentAdapter,
   AgentInput,
-  NativeVoiceDictation,
   PartsUpdate,
   QueueEditFailure,
   QueueEditOutcome,
@@ -124,14 +124,13 @@ import { AppSettingsChangeError, type AppSettingsService } from './app-settings-
 import { TerminalOpenError, type OutputListener, type TerminalRegistry } from './terminal-registry.js';
 import { chooseHelpAgent, type HelpProject } from './help-project.js';
 import { TerminalWriteQueue, type PieceWriter } from './terminal-write-queue.js';
-import { NativeVoiceController } from './native-voice.js';
+import { NativeVoiceController, type CommandVoice } from './native-voice.js';
+import { collectCommandDictation, endCommandDictation, followCall, voiceCommandBlocker } from './voice-command.js';
 import {
   HOLD_TIMING,
-  boxText,
   cancelHeld,
   followDictation,
   holdsKey,
-  takeDictation,
   takeHeldDictation,
   undoHold,
   watchHold,
@@ -418,6 +417,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     },
     write: (terminalId, data) => registry.write(terminalId, data),
     onHoldCancelled: (terminalId, owner, held) => void cancelHeldKey(terminalId, owner, held),
+    followCommand: (terminalId, voice) => followCommandVoice(terminalId, voice),
   });
 
   /*
@@ -1086,9 +1086,10 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       const lines = await screen.lines();
       if (patterns.some((pattern) => screenShowsDialog(lines, pattern))) return serverText('waitingSubmit', { label: adapter.label });
       if (boxSpec !== undefined) {
-        // Con algo escrito, el comando saldria junto con ese texto, como un mensaje (§5.3.1).
-        const typed = boxText(boxSpec, await screen.linesWithoutFaint());
-        if (typed !== null && typed.length > 0) return serverText('submitCliDraftCommand', { label: adapter.label });
+        // Un permiso a la vista: la pantalla lo dice antes que la linea de estado, y tambien sin ella (23-12-2026).
+        const blocker = voiceCommandBlocker(boxSpec, await screen.linesWithoutFaint());
+        if (blocker === 'covered') return serverText('waitingSubmit', { label: adapter.label });
+        if (blocker === 'draft') return serverText('submitCliDraftCommand', { label: adapter.label });
       }
       return null;
     } catch {
@@ -1100,11 +1101,31 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
 
   /** Las pestanas cuyo ultimo dictado se esta recogiendo de la caja de la CLI (§5.3.3). */
   const dictationPending = new Set<TerminalId>();
+  /**
+   * Las charlas que se pidio colgar y la CLI todavia tiene abiertas, y por que
+   * (23-12-2026, §5.3.3). Lo dicen todas las ventanas, tambien la que se recarga:
+   * el microfono es uno, y esta abierto.
+   */
+  const hangingUp = new Map<TerminalId, VoiceHangUpWait>();
+  const hangUpStatus = (terminalId: TerminalId, wait: VoiceHangUpWait): ServerMessage => ({
+    type: 'agent.voice.status',
+    terminalId,
+    mode: 'live',
+    active: true,
+    hangingUp: wait,
+  });
 
   const startNativeVoice = (socket: WebSocket, terminalId: TerminalId, mode: 'dictation' | 'live'): void => {
     // La CLI todavia esta con el dictado anterior: lo nuevo se mezclaria con el texto que falta recoger.
     if (dictationPending.has(terminalId)) {
       send(socket, { type: 'agent.voice.status', terminalId, mode, active: false, transcribing: true });
+      return;
+    }
+    // Ni otra voz con la charla anterior todavia abierta.
+    const wait = hangingUp.get(terminalId);
+    if (wait !== undefined) {
+      send(socket, { type: 'agent.voice.status', terminalId, mode, active: false });
+      send(socket, hangUpStatus(terminalId, wait));
       return;
     }
     let refusal: ServerText | null = null;
@@ -1237,14 +1258,12 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     socket: WebSocket,
     terminalId: TerminalId,
     mode: 'dictation' | 'live',
-    spec: NativeVoiceDictation,
-    held: HeldKey | null,
+    spec: HeldVoiceDictation,
+    held: HeldKey,
   ): Promise<void> =>
-    settleDictation(socket, terminalId, mode, (screen) => {
-      const clear = clearBoxFor(socket, terminalId);
-      if (held !== null && holdsKey(spec)) return takeHeldDictation(spec, { ...holdIo(terminalId, screen), clear }, held);
-      return takeDictation(spec, { screen: () => screen.linesWithoutFaint(), wait: voiceWait, now: Date.now, clear });
-    });
+    settleDictation(socket, terminalId, mode, (screen) =>
+      takeHeldDictation(spec, { ...holdIo(terminalId, screen), clear: clearBoxFor(socket, terminalId) }, held),
+    );
 
   /** Espera como termina un dictado y se lo cuenta a la ventana que lo pidio. Mientras tanto no arranca otro. */
   const settleDictation = async (
@@ -1275,6 +1294,58 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       text: outcome.kind === 'text' ? outcome.text : '',
     });
     send(socket, { type: 'agent.voice.status', terminalId, mode, active: false });
+  };
+
+  /*
+    Una voz que arranco con un comando (Antigravity), hasta que termina
+    (23-12-2026, §5.3.3). Se la mira mientras dura: la tecla que la termina sale de
+    lo que hay en la pantalla, porque con un permiso abierto la recibiria el
+    permiso. Sigue aunque la ventana que la pidio se haya ido.
+  */
+  const followCommandVoice = async (terminalId: TerminalId, voice: CommandVoice): Promise<void> => {
+    const socket = voice.owner as WebSocket;
+    const adapter = adapterOf(terminalId);
+    const call = adapter?.nativeVoiceCall;
+    const dictation = adapter?.nativeVoiceDictation;
+    const screen = registry.watchScreen(terminalId);
+    if (screen === null) return;
+    const io = {
+      wait: voiceWait,
+      now: Date.now,
+      write: (keys: string) => writeVoiceKeys(terminalId, keys),
+      alive: () => nativeVoice.follows(terminalId, voice) && registry.get(terminalId)?.alive === true,
+    };
+    let ended: Awaited<ReturnType<typeof endCommandDictation>> = 'gone';
+    try {
+      if (voice.mode === 'live' && call !== undefined) {
+        await followCall(call, {
+          ...io,
+          lines: () => screen.lines(),
+          asked: () => voice.order !== null,
+          onWaiting: (wait) => {
+            hangingUp.set(terminalId, wait);
+            debugLog('write', `voice call of ${terminalId.slice(0, 8)} still on: ${wait}`);
+            broadcast(hangUpStatus(terminalId, wait));
+          },
+        });
+      } else if (voice.mode === 'dictation' && dictation !== undefined) {
+        ended = await endCommandDictation(dictation, { ...io, screen: () => screen.linesWithoutFaint(), order: () => voice.order });
+      }
+    } catch (error) {
+      console.warn(`[native-voice] ${terminalId.slice(0, 8)}:`, error);
+    } finally {
+      screen.dispose();
+      hangingUp.delete(terminalId);
+    }
+    if (voice.mode === 'live') {
+      broadcast({ type: 'agent.voice.status', terminalId, mode: 'live', active: false });
+    } else if (ended === 'stopped' && dictation !== undefined) {
+      await settleDictation(socket, terminalId, 'dictation', (now) =>
+        collectCommandDictation(dictation, { ...io, screen: () => now.linesWithoutFaint(), write: clearBoxFor(socket, terminalId) }),
+      );
+    } else {
+      send(socket, { type: 'agent.voice.status', terminalId, mode: 'dictation', active: false });
+    }
   };
 
   /*
@@ -1957,6 +2028,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     send(socket, { type: 'composer.drafts', drafts: draftEntriesOf(registry.list(), drafts) });
     // La sugerencia de la CLI de cada pestana que tiene una (hito 53, §5.3.2): un F5 no la pierde.
     for (const entry of suggestions.snapshot()) send(socket, { type: 'composer.suggestion', ...entry });
+    // Y la charla en vivo que se pidio colgar y sigue abierta (§5.3.3): recargar la pagina no apaga el microfono.
+    for (const [terminalId, wait] of hangingUp) send(socket, hangUpStatus(terminalId, wait));
     // El narrador (hito 57), aunque este apagado: tambien le dice que este servidor lo tiene.
     send(socket, { type: 'narrator.state', narrator: narrator.current() });
     // Los mensajes programados (hito 51), aunque no haya: tambien le dice que este servidor los tiene.
@@ -2021,8 +2094,10 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           } else {
             const held = nativeVoice.held(message.terminalId, socket, message.mode);
             const stopped = nativeVoice.stopRecording(message.terminalId, socket, message.mode, message.action === 'cancel');
+            // La termina quien mira la pantalla, que avisa cuando de verdad termino (`followCommandVoice`).
+            if (stopped === 'following') break;
             const dictation = adapterOf(message.terminalId)?.nativeVoiceDictation;
-            if (stopped === 'recorded' && message.mode === 'dictation' && dictation !== undefined) {
+            if (stopped === 'recorded' && held !== null && holdsKey(dictation)) {
               // Lo dictado sale de la caja de la CLI hacia el cuadro (§5.3.3).
               void deliverDictation(socket, message.terminalId, message.mode, dictation, held);
             } else {

@@ -36,6 +36,7 @@ import type {
   LaunchHook,
   LaunchInput,
   LaunchPlan,
+  NativeVoiceCall,
   NativeVoiceDictation,
   SpawnedContext,
 } from '../adapter.js';
@@ -207,6 +208,20 @@ export const ANTIGRAVITY_VOICE_DICTATION: NativeVoiceDictation = {
   // La que se ve cortada en una pantalla angosta la aparta `readAntigravityQueueScreen` (§12.21).
   hint: /\(shift\+tab to cycle\)\s*$/i,
   clearKeys: CLEAR_LINE,
+  // F5: "enter or f5 to insert". Con un permiso encima la recibe la grabacion, y al permiso no lo contesta (1.6.3).
+  insertKey: '\u001b[15~',
+};
+
+/**
+ * Como se cuelga su charla en vivo (23-12-2026, medido con la 1.6.3, §5.3.3).
+ * Debajo de la caja dice `● Live 00:01 · listening · f6 mute · f7 hang up`, igual
+ * quieta, hablando, silenciada o con el agente trabajando. Con un permiso abierto
+ * no la nombra en ningun lado, y sigue. `/voice stop` no se usa mas: su Enter
+ * aprobaba ese permiso, y con algo escrito en la caja salia como un mensaje.
+ */
+export const ANTIGRAVITY_VOICE_CALL: NativeVoiceCall = {
+  isLive: (lines) => readAntigravityQueueScreen(lines)?.below.some((line) => /^\s*●?\s*Live \d+:\d+/.test(line)) ?? null,
+  hangUpKey: '\u001b[18~',
 };
 
 /** true si la version es esa o mas nueva. Una que no se entiende no llega a ninguna. */
@@ -351,6 +366,7 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
     },
     input: ANTIGRAVITY_INPUT,
     nativeVoiceDictation: ANTIGRAVITY_VOICE_DICTATION,
+    nativeVoiceCall: ANTIGRAVITY_VOICE_CALL,
 
     // `--version` no crea nada en el home (medido).
     locate: async () => {

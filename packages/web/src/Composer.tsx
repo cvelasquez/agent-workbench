@@ -30,7 +30,13 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { CODEX_QUEUE_MAX_TEXT_LENGTH, type NativeVoiceCapability, type TerminalActivity, type TerminalId } from '@agent-workbench/shared';
+import {
+  CODEX_QUEUE_MAX_TEXT_LENGTH,
+  type NativeVoiceCapability,
+  type TerminalActivity,
+  type TerminalId,
+  type VoiceHangUpWait,
+} from '@agent-workbench/shared';
 import type { VoiceSetupCommands } from './agent-ui.js';
 import {
   actionSlots,
@@ -129,6 +135,8 @@ interface ComposerProps {
    * si no puede estarlo. Es lo que ofrece su aviso (§5.3.3).
    */
   voiceSetup?: ComposerVoiceSetup | null;
+  /** La charla en vivo de la pestana se pidio colgar y sigue abierta, con el microfono prendido (§5.3.3). */
+  voiceHangUp?: VoiceHangUpWait | null;
   /**
    * true si la pestana esta dormida —restaurada y sin proceso— en vez de
    * terminada. Cambia lo que dice el cuadro: una espera que la abras, la otra
@@ -263,6 +271,7 @@ export function Composer({
   nativeVoice = null,
   voiceBlocked = false,
   voiceSetup = null,
+  voiceHangUp = null,
   sleeping = false,
   projectColor,
   activity,
@@ -645,6 +654,7 @@ export function Composer({
     disabled,
     nativeVoice,
     blocked: voiceBlocked,
+    hangUp: voiceHangUp,
     onDictated: dictated,
     onHeldSpace: removeHeldSpace,
     onTurnOn: voiceSetup?.onTurnOn,
@@ -1163,29 +1173,33 @@ export function Composer({
         voice.controls.map((control) => (
           <button
             key={control.mode}
-            className={`composer-icon composer-voice-button${control.active ? ' is-active' : ''}${control.busy ? ' is-busy' : ''}`}
+            className={`composer-icon composer-voice-button${control.active || control.ending ? ' is-active' : ''}${control.busy ? ' is-busy' : ''}`}
             disabled={control.disabled}
             aria-label={
               control.active
                 ? t('composer.voice.stop')
-                : control.busy
-                  ? t('composer.voice.transcribing')
-                  : control.mode === 'dictation'
-                    ? t('composer.voice.dictate')
-                    : t('composer.voice.live')
+                : control.ending
+                  ? t('composer.voice.hangingUp')
+                  : control.busy
+                    ? t('composer.voice.transcribing')
+                    : control.mode === 'dictation'
+                      ? t('composer.voice.dictate')
+                      : t('composer.voice.live')
             }
             aria-pressed={control.active}
             aria-busy={control.busy}
             title={
-              control.busy
-                ? t('composer.voice.transcribing')
-                : control.active
-                  ? t('composer.voice.stop')
-                  : voiceBlocked && control.mode === 'dictation'
-                    ? t('composer.voice.blocked')
-                    : control.hold
-                      ? t('composer.voice.hold')
-                      : t('composer.voice.live')
+              control.ending
+                ? t('composer.voice.hangingUp')
+                : control.busy
+                  ? t('composer.voice.transcribing')
+                  : control.active
+                    ? t('composer.voice.stop')
+                    : voiceBlocked && control.mode === 'dictation'
+                      ? t('composer.voice.blocked')
+                      : control.hold
+                        ? t('composer.voice.hold')
+                        : t('composer.voice.live')
             }
             {...control.props}
           >
@@ -1349,6 +1363,15 @@ export function Composer({
       {tooLongToKeep && (
         <div className="composer-problem" role="status">
           <span>{t('composer.problem.draftTooLong')}</span>
+        </div>
+      )}
+
+      {/* La charla que se pidio colgar y sigue: se queda hasta que cuelgue, sin una x. El microfono esta abierto. */}
+      {voiceHangUp !== null && (
+        <div className="composer-problem composer-voice-notice" role="alert">
+          <span className="composer-voice-notice-text">
+            {t(voiceHangUp === 'prompt' ? 'composer.voice.hangUpPrompt' : 'composer.voice.hangUpStuck')}
+          </span>
         </div>
       )}
 

@@ -258,6 +258,7 @@ export function App(): JSX.Element {
     returnedMessages,
     dismissReturned,
     suggestions,
+    voiceHangUps,
     dismissSuggestion,
     prefills,
     prefillApplied,
@@ -1861,6 +1862,7 @@ export function App(): JSX.Element {
           nativeVoice={remoteClient || narrow ? null : (activeCapabilities.nativeVoice ?? null)}
           voiceBlocked={conversation.waitingFor !== null}
           voiceSetup={voiceSetup}
+          voiceHangUp={activeTerminalId === null ? null : (voiceHangUps.get(activeTerminalId) ?? null)}
           sleeping={activeTerminal.sleeping}
           projectColor={projectColor(tabColorCwd(activeTerminal))}
           activity={activity.get(activeTerminal.terminalId)}

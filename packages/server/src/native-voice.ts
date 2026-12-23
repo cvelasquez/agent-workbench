@@ -1,4 +1,5 @@
 import type { NativeVoiceCapability, NativeVoiceControl, NativeVoiceMode, TerminalId } from '@agent-workbench/shared';
+import type { VoiceOrder } from './voice-command.js';
 import type { HeldKey } from './voice-dictation.js';
 
 const SPACE_REPEAT_MS = 35;
@@ -15,9 +16,21 @@ interface VoiceSession {
   startedAt: number;
   state: 'none' | 'warmup' | 'recording';
   before: string | null;
+  /** Con una que se maneja mirando la pantalla: lo que ordeno la ventana. Vale la primera orden. */
+  order: VoiceOrder | null;
 }
 
-export type VoiceStopResult = 'none' | 'pending' | 'recorded' | 'cancelled';
+/**
+ * Una voz que arranco con un comando y se termina mirando la pantalla
+ * (`voice-command.ts`): la ventana que la pidio y lo que ordeno.
+ */
+export interface CommandVoice {
+  readonly owner: object;
+  readonly mode: NativeVoiceMode;
+  readonly order: VoiceOrder | null;
+}
+
+export type VoiceStopResult = 'none' | 'pending' | 'recorded' | 'cancelled' | 'following';
 
 export interface NativeVoiceControllerOptions {
   capabilityOf: (terminalId: TerminalId) => NativeVoiceCapability | null;
@@ -32,6 +45,17 @@ export interface NativeVoiceControllerOptions {
    * Quien lo recibe mira la pantalla y decide. Ausente: Esc, como siempre.
    */
   onHoldCancelled?: (terminalId: TerminalId, owner: object, held: HeldKey) => void;
+  /**
+   * Arranco una voz con un comando: se la sigue mirando la pantalla hasta que
+   * termina, y recien ahi se resuelve (23-12-2026). El controlador no escribe la
+   * tecla que la termina: con un permiso abierto la contestaria.
+   */
+  followCommand: (terminalId: TerminalId, voice: CommandVoice) => Promise<void>;
+}
+
+/** La voz que arranca con un comando: terminarla es de quien mira la pantalla. */
+function isCommandControl(control: NativeVoiceControl): boolean {
+  return control === 'antigravity-dictation' || control === 'antigravity-live';
 }
 
 /** Acciones acotadas a los flujos de voz que declaran los adaptadores. */
@@ -55,14 +79,15 @@ export class NativeVoiceController {
   ): Promise<boolean> {
     if (!this.options.isAlive(terminalId)) return false;
     const current = this.sessions.get(terminalId);
-    if (current !== undefined) return current.owner === owner && current.mode === mode;
+    // Una que se esta terminando no es una que ya arranco: hasta que no termine no empieza otra.
+    if (current !== undefined) return current.owner === owner && current.mode === mode && current.order === null;
 
     const capability = this.options.capabilityOf(terminalId);
     const control = capability?.modes.find((item) => item.mode === mode)?.control;
     if (control === undefined) return false;
 
     const session: VoiceSession = {
-      owner, mode, control, timer: null, pending: true, typed: 0, startedAt: 0, state: 'none', before: null,
+      owner, mode, control, timer: null, pending: true, typed: 0, startedAt: 0, state: 'none', before: null, order: null,
     };
     this.sessions.set(terminalId, session);
     let allowed = true;
@@ -94,6 +119,7 @@ export class NativeVoiceController {
    * Detiene la voz de esa terminal y dice que habia: `recorded` estaba grabando
    * (y no se cancelo: hay un dictado que recoger, §5.3.3); `cancelled`, se
    * descarto; `pending`, ni habia empezado; `none`, no era de ese socket o modo.
+   * `following`: la termina quien mira la pantalla, que avisa como quedo.
    */
   stopRecording(terminalId: TerminalId, owner: object, mode: NativeVoiceMode, cancel = false): VoiceStopResult {
     const session = this.sessions.get(terminalId);
@@ -101,6 +127,10 @@ export class NativeVoiceController {
     if (session.pending) {
       this.sessions.delete(terminalId);
       return 'pending';
+    }
+    if (isCommandControl(session.control)) {
+      session.order ??= cancel ? 'cancel' : 'stop';
+      return 'following';
     }
     this.finish(terminalId, session, cancel);
     return cancel ? 'cancelled' : 'recorded';
@@ -112,7 +142,10 @@ export class NativeVoiceController {
 
   releaseSocket(owner: object): void {
     for (const [terminalId, session] of this.sessions) {
-      if (session.owner === owner) this.finish(terminalId, session, true);
+      if (session.owner !== owner) continue;
+      // Sin la ventana la CLI sigue con el microfono abierto: se la termina igual, mirando la pantalla.
+      if (isCommandControl(session.control) && !session.pending) session.order ??= 'cancel';
+      else this.finish(terminalId, session, true);
     }
   }
 
@@ -123,6 +156,11 @@ export class NativeVoiceController {
 
   isActive(terminalId: TerminalId): boolean {
     return this.sessions.has(terminalId);
+  }
+
+  /** Esa voz sigue siendo la de la pestana. Deja de serlo si la pestana se cierra o el servidor se apaga. */
+  follows(terminalId: TerminalId, voice: CommandVoice): boolean {
+    return this.sessions.get(terminalId) === voice;
   }
 
   /**
@@ -172,9 +210,14 @@ export class NativeVoiceController {
         }, SPACE_REPEAT_MS);
         return true;
       case 'antigravity-dictation':
-        return this.options.write(terminalId, '/voice dictate\r');
-      case 'antigravity-live':
-        return this.options.write(terminalId, '/voice live\r');
+      case 'antigravity-live': {
+        if (!this.options.write(terminalId, session.control === 'antigravity-live' ? '/voice live\r' : '/voice dictate\r')) return false;
+        const over = (): void => {
+          if (this.sessions.get(terminalId) === session) this.sessions.delete(terminalId);
+        };
+        void this.options.followCommand(terminalId, session).then(over, over);
+        return true;
+      }
       case 'codex-live-f8':
         return this.options.write(terminalId, F8);
     }
@@ -197,10 +240,8 @@ export class NativeVoiceController {
         else if (cancel && !closing) this.options.onHoldCancelled?.(terminalId, session.owner, this.heldOf(session));
         break;
       case 'antigravity-dictation':
-        data = cancel ? '\u001b' : '\r';
-        break;
       case 'antigravity-live':
-        data = '/voice stop\r';
+        // Se cierra la pestana o el servidor: su CLI se va, y con ella el microfono. Una tecla contestaria un permiso abierto.
         break;
       case 'codex-live-f8':
         data = F8;

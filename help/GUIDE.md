@@ -785,8 +785,15 @@ Availability depends on the CLI's version and setup.
 - **Dictate:** hold the dictation button, or hold Space for a second in the
   message box. What you say comes back to the box, for you to review and send.
   With Claude Code, it shows in the box as you speak.
-- **Live conversation** has its own button. With Antigravity CLI, what you say
-  and what the agent answers also show in the conversation.
+- **Live conversation** has its own button: click to start, click again to end.
+  It also ends when you switch to another tab or window, so the microphone isn't
+  left on. With Antigravity CLI, what you say and what the agent answers also
+  show in the conversation.
+- **With Antigravity CLI, a request waiting for your answer goes first.** The
+  CLI can't end a live conversation until you answer: the button stays red, the
+  app says the microphone is still on, and it ends by itself once you answer. If
+  the request appears while you dictate, the dictation stops there, and what you
+  had said comes to the box once you answer.
 - **Claude Code's dictation has to be turned on once on each computer.** While
   it's off, the app says so and offers **Turn on**, which sends the command to
   the CLI (wait for the agent to finish first). The dictation's language is
@@ -1125,6 +1132,10 @@ when the app starts says whether it's configured.
   the recording has started. The dictation's language is set in the CLI.
 - **"The dictation stayed in the CLI's box"**: it couldn't be moved to the
   message box; it's in the CLI tab.
+- **"The microphone is still on"** (Antigravity CLI): you ended the live
+  conversation while the CLI was waiting for an answer. Answer it, and the
+  conversation ends by itself. If the app says it didn't end, end it in the CLI
+  tab: the line below its box names the key.
 - **No voice buttons:** they depend on the CLI and its version (see
   [voice](#voice)), and don't show on a paired device.
 

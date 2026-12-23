@@ -1148,6 +1148,11 @@ export interface NativeVoiceDictation {
   /** Las teclas que vacian una linea de la caja (Ctrl+U y Ctrl+K, medido). */
   readonly clearKeys: string;
   /**
+   * Con un dictado que arranca con un comando, la tecla que lo termina sin poder
+   * contestar un permiso que tape la caja (23-12-2026). Ausente: no hay.
+   */
+  readonly insertKey?: string;
+  /**
    * El dictado se arranca manteniendo una tecla, que la app escribe una y otra
    * vez (`claude-hold-space`). Ausente: arranca con un comando, y no hay nada
    * escrito que sacar ni que mirar.
@@ -1165,6 +1170,17 @@ export interface NativeVoiceDictation {
    * llega recien cuando termina.
    */
   readonly interim?: true;
+}
+
+/**
+ * Una charla en vivo que se cuelga mirando la pantalla (23-12-2026, §5.3.3): con
+ * un permiso abierto la CLI no cuelga, y las teclas las recibe el permiso.
+ */
+export interface NativeVoiceCall {
+  /** Si la charla sigue abierta. null si algo tapa la caja (un permiso, un panel) y la pantalla no lo dice. */
+  isLive(lines: readonly string[]): boolean | null;
+  /** La tecla que cuelga. Medida: con un permiso abierto no lo contesta. */
+  readonly hangUpKey: string;
 }
 
 /** Como se lee una caja de la que la CLI muestra solo una parte (§5.3.3). */
@@ -1308,6 +1324,8 @@ export interface AgentAdapter {
   readonly nativeVoiceStartupDialog?: RegExp;
   /** Como se recoge un dictado que la CLI deja escrito en su caja (§5.3.3). Ausente: queda en la CLI. */
   readonly nativeVoiceDictation?: NativeVoiceDictation;
+  /** Como se cuelga su charla en vivo, si se arranca con un comando (§5.3.3). */
+  readonly nativeVoiceCall?: NativeVoiceCall;
 
   locate(): Promise<CliLocation | null>;
   /** Encola texto en la sesion activa cuando la CLI expone esa operacion. */

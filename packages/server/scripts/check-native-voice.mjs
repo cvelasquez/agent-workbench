@@ -19,6 +19,14 @@ import {
   undoHold,
   watchHold,
 } from '../src/voice-dictation.ts';
+import {
+  CALL_TIMING,
+  collectCommandDictation,
+  endCommandDictation,
+  followCall,
+  voiceCommandBlocker,
+} from '../src/voice-command.ts';
+import * as calls from './fixtures/voice-call-screens.mjs';
 import * as live from './fixtures/voice-live-screens.mjs';
 import * as offScreens from './fixtures/voice-off-screens.mjs';
 import * as screens from './fixtures/voice-screens.mjs';
@@ -32,8 +40,11 @@ import {
   dictationInsertion,
   dictationPreview,
   isHoldControl,
+  nextHangUps,
+  shownVoice,
   spaceHoldMode,
   typedSpaceRange,
+  voiceAfterOrder,
   voiceNoticeMs,
 } from '../../web/src/composer-voice.ts';
 import { formatTerminalSize, parseTerminalSize, recallTerminalSize, rememberTerminalSize } from '../../web/src/terminal-size.ts';
@@ -48,6 +59,7 @@ import {
 } from '../src/agents/claude-code/index.ts';
 import {
   ANTIGRAVITY_NATIVE_VOICE,
+  ANTIGRAVITY_VOICE_CALL,
   ANTIGRAVITY_VOICE_DICTATION,
   antigravityCapabilitiesForVersion,
   supportsNativeVoiceVersion,
@@ -95,12 +107,15 @@ const capabilities = new Map([
 let repeated;
 let intervalMs = 0;
 let timerStopped = false;
+/** Las voces que arrancaron con un comando, y como darlas por terminadas. */
+const followed = [];
 const controller = new NativeVoiceController({
   capabilityOf: (terminalId) => capabilities.get(terminalId) ?? null,
   isAlive: (terminalId) => alive.has(terminalId),
   write: (terminalId, data) => { writes.push([terminalId, data]); return alive.has(terminalId); },
   repeatEvery: (callback, ms) => { repeated = callback; intervalMs = ms; return 'timer'; },
   stopRepeating: (timer) => { assert.equal(timer, 'timer'); timerStopped = true; },
+  followCommand: (terminalId, voice) => new Promise((resolve) => { followed.push([terminalId, voice, resolve]); }),
 });
 const socketA = {};
 const socketB = {};
@@ -129,17 +144,28 @@ assert.deepEqual(writes.splice(0), [['claude', '\u001b']]);
 assert.equal(await controller.start('agy', socketA, 'dictation', async () => false), false);
 assert.equal(controller.isActive('agy'), false);
 assert.deepEqual(writes.splice(0), []);
-assert.equal(await controller.start('agy', socketA, 'dictation'), true);
-assert.deepEqual(writes.splice(0), [['agy', '/voice dictate\r']]);
-assert.equal(controller.stop('agy', socketA, 'dictation'), true);
-assert.deepEqual(writes.splice(0), [['agy', '\r']]);
-assert.equal(await controller.start('agy', socketA, 'dictation'), true);
-assert.equal(controller.stop('agy', socketA, 'dictation', true), true);
-assert.deepEqual(writes.splice(0), [['agy', '/voice dictate\r'], ['agy', '\u001b']]);
-assert.equal(await controller.start('agy', socketA, 'live'), true);
-assert.deepEqual(writes.splice(0), [['agy', '/voice live\r']]);
-controller.releaseSocket(socketA);
-assert.deepEqual(writes.splice(0), [['agy', '/voice stop\r']]);
+// Antigravity arranca con un comando, y lo que la termina no lo escribe el controlador: es de quien mira la pantalla.
+for (const [mode, command, leave, order] of [
+  ['dictation', '/voice dictate\r', () => controller.stop('agy', socketA, 'dictation'), 'stop'],
+  ['dictation', '/voice dictate\r', () => controller.stop('agy', socketA, 'dictation', true), 'cancel'],
+  ['live', '/voice live\r', () => controller.stop('agy', socketA, 'live'), 'stop'],
+  ['live', '/voice live\r', () => controller.releaseSocket(socketA), 'cancel'],
+]) {
+  assert.equal(await controller.start('agy', socketA, mode), true);
+  assert.deepEqual(writes.splice(0), [['agy', command]]);
+  const [terminalId, voice, over] = followed.pop();
+  assert.deepEqual([terminalId, voice.owner, voice.mode, voice.order], ['agy', socketA, mode, null]);
+  leave();
+  assert.equal(voice.order, order);
+  controller.releaseSocket(socketA);
+  assert.equal(voice.order, order, 'vale la primera orden');
+  assert.deepEqual(writes.splice(0), [], 'ni una tecla');
+  assert.equal(controller.isActive('agy'), true, 'sigue hasta que se la vea terminar');
+  assert.equal(await controller.start('agy', socketA, mode), false, 'y mientras tanto no arranca otra');
+  over();
+  await Promise.resolve();
+  assert.equal(controller.isActive('agy'), false);
+}
 
 assert.equal(await controller.start('codex', socketA, 'live'), true);
 assert.deepEqual(writes.splice(0), [['codex', '\u001b[19~']]);
@@ -174,25 +200,26 @@ controller.dispose();
 {
   const stopWrites = [];
   const stopController = new NativeVoiceController({
-    capabilityOf: (terminalId) => (terminalId === 'agy' ? antigravity : null),
+    capabilityOf: (terminalId) => (terminalId === 'claude' ? claude : null),
     isAlive: () => true,
     write: (terminalId, data) => { stopWrites.push([terminalId, data]); return true; },
+    followCommand: () => assert.fail('una tecla mantenida no se sigue asi'),
   });
   const owner = {};
-  assert.equal(stopController.stopRecording('agy', owner, 'dictation'), 'none', 'sin sesion no hay nada que recoger');
-  assert.equal(await stopController.start('agy', owner, 'dictation'), true);
-  assert.equal(stopController.stopRecording('agy', {}, 'dictation'), 'none', 'otro socket no detiene la grabacion');
-  assert.equal(stopController.stopRecording('agy', owner, 'live'), 'none', 'ni con otro modo');
-  assert.equal(stopController.stopRecording('agy', owner, 'dictation'), 'recorded', 'grabando: hay un dictado que recoger');
-  assert.equal(stopController.isActive('agy'), false);
-  assert.equal(await stopController.start('agy', owner, 'dictation'), true);
-  assert.equal(stopController.stopRecording('agy', owner, 'dictation', true), 'cancelled', 'cancelado: no hay nada que recoger');
-  assert.equal(stopController.stop('agy', owner, 'dictation'), false, 'stop sigue diciendo si habia algo');
+  assert.equal(stopController.stopRecording('claude', owner, 'dictation'), 'none', 'sin sesion no hay nada que recoger');
+  assert.equal(await stopController.start('claude', owner, 'dictation'), true);
+  assert.equal(stopController.stopRecording('claude', {}, 'dictation'), 'none', 'otro socket no detiene la grabacion');
+  assert.equal(stopController.stopRecording('claude', owner, 'live'), 'none', 'ni con otro modo');
+  assert.equal(stopController.stopRecording('claude', owner, 'dictation'), 'recorded', 'grabando: hay un dictado que recoger');
+  assert.equal(stopController.isActive('claude'), false);
+  assert.equal(await stopController.start('claude', owner, 'dictation'), true);
+  assert.equal(stopController.stopRecording('claude', owner, 'dictation', true), 'cancelled', 'cancelado: no hay nada que recoger');
+  assert.equal(stopController.stop('claude', owner, 'dictation'), false, 'stop sigue diciendo si habia algo');
 
   let openGate;
   const gate = new Promise((resolve) => { openGate = resolve; });
-  const waiting = stopController.start('agy', owner, 'dictation', () => gate);
-  assert.equal(stopController.stopRecording('agy', owner, 'dictation'), 'pending', 'sin haber empezado a grabar no hay dictado');
+  const waiting = stopController.start('claude', owner, 'dictation', () => gate);
+  assert.equal(stopController.stopRecording('claude', owner, 'dictation'), 'pending', 'sin haber empezado a grabar no hay dictado');
   openGate(true);
   assert.equal(await waiting, false);
   stopController.dispose();
@@ -218,6 +245,9 @@ const agyBox = ANTIGRAVITY_VOICE_DICTATION;
     // Medido: la ayuda de cada modo no esta atenuada (color gris fijo) y el lector sin lo atenuado la lee.
     assert.equal(boxText(agyBox, hint), '', `la ayuda de la caja vacia no es un dictado: ${hint.find((line) => line.startsWith('>'))}`);
   }
+  // Ni la de un modo que la CLI nombre de otra forma: `readAntigravityQueueScreen` aparta las que conoce.
+  const reworded = screens.AGY_HINT_PLAN.map((line) => (line.startsWith('>') ? '> Everything is approved (shift+tab to cycle)' : line));
+  assert.equal(boxText(agyBox, reworded), '');
 
   // Lo que la CLI dice mientras graba o transcribe: no es texto, y hay que esperarlo.
   for (const screen of [screens.CLAUDE_LISTENING, screens.CLAUDE_PROCESSING, screens.CLAUDE_HOLDING]) {
@@ -347,6 +377,515 @@ const CLEAR = '\x15\x0b';
   const world = dictationWorld([[0, screens.CLAUDE_LISTENING]]);
   assert.deepEqual(await takeDictation(claudeBox, world.io), { kind: 'empty' });
   assert.deepEqual(world.writes, []);
+}
+
+// ---------------------------------------------------------------------------
+// La voz que se arranca con un comando (Antigravity), mirando la pantalla (23-12-2026, §5.3.3)
+// ---------------------------------------------------------------------------
+
+const ESC_KEY = '\x1b';
+const F5_KEY = '\x1b[15~';
+const F7_KEY = '\x1b[18~';
+
+{
+  // Lo que la app lee de las pantallas medidas: si la charla sigue, si no, o si algo la tapa.
+  const { isLive } = ANTIGRAVITY_VOICE_CALL;
+  for (const name of ['AGY_CALL_STARTING', 'AGY_CALL_QUIET', 'AGY_CALL_DRAFT', 'AGY_CALL_WORKING']) {
+    assert.equal(isLive(calls[name]), true, name);
+  }
+  assert.equal(isLive(calls.AGY_BOX), false);
+  assert.equal(isLive(calls.AGY_CALL_ENDED), false);
+  assert.equal(isLive(calls.AGY_CALL_PERMISSION), null, 'un permiso la tapa: no se sabe, y no se supone');
+  assert.equal(isLive([]), null, 'sin pantalla tampoco se sabe');
+  // Silenciada sigue abierta, y en una terminal angosta la CLI corta la linea.
+  const withLine = (line) => calls.AGY_CALL_QUIET.map((row) => (row.includes('Live 00:01') ? line : row));
+  assert.equal(isLive(withLine('  ● Live 00:01 · muted · f6 unmute · esc hang up')), true);
+  assert.equal(isLive(withLine('  ● Live 1:02:03 · listening · f6 mute · esc h…')), true);
+  // Dicho en el hilo, o escrito en la caja, no es la charla.
+  assert.equal(isLive(['  ● Live 00:01 · listening', ...calls.AGY_BOX]), false);
+  assert.equal(isLive(calls.AGY_CALL_DRAFT.map((row) => (/^>/.test(row) ? '> ● Live 00:01 · listening' : /Live/.test(row) ? '' : row))), false);
+  assert.equal(ANTIGRAVITY_VOICE_CALL.hangUpKey, F7_KEY);
+
+  // Arrancar tambien mira la caja: con un permiso encima, el Enter de `/voice live` lo aprobaba.
+  const blocker = (name) => voiceCommandBlocker(ANTIGRAVITY_VOICE_DICTATION, calls[name]);
+  assert.equal(blocker('AGY_CALL_PERMISSION'), 'covered');
+  assert.equal(voiceCommandBlocker(ANTIGRAVITY_VOICE_DICTATION, []), 'covered', 'sin pantalla no se escribe');
+  assert.equal(blocker('AGY_CALL_DRAFT'), 'draft');
+  for (const name of ['AGY_BOX', 'AGY_CALL_ENDED', 'AGY_CALL_WORKING']) assert.equal(blocker(name), null, name);
+  const socket = readFileSync(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  assert.ok(/blocker = voiceCommandBlocker\(boxSpec, await screen\.linesWithoutFaint\(\)\);\s*if \(blocker === 'covered'\) return/.test(socket), 'terminal-socket.ts lo mira antes de escribir el comando');
+  assert.ok(/followCommand: \(terminalId, voice\) => followCommandVoice\(terminalId, voice\)/.test(socket), 'y sigue la voz mirando la pantalla');
+  assert.ok(/of hangingUp\) send\(socket, hangUpStatus\(terminalId, wait\)\)/.test(socket), 'una pagina que se recarga se entera de que el microfono sigue abierto');
+}
+
+/**
+ * Antigravity en chico, como se midio con la 1.6.3: que hace cada tecla segun lo que tenga encima.
+ *
+ *  - Una grabacion recibe las teclas antes que el menu: Enter y F5 insertan, Esc descarta, lo demas se pierde.
+ *  - La charla no: con un permiso abierto las teclas son del permiso. Enter lo aprueba, F7 no hace nada, y F5
+ *    empieza una grabacion que no se ve.
+ *  - Con la caja a la vista, F7 cuelga en cualquier estado y sin charla no hace nada; antes de que la charla
+ *    arranque se pierde. Esc interrumpe al agente si trabaja.
+ */
+function agyCli({ callMs = 400, voiceMs = 120, hangsWithF7 = true } = {}) {
+  let clock = 0;
+  const events = [];
+  const cli = {
+    draft: '', menu: false, working: false, call: false, recorder: 'off', spoken: 'hola',
+    approved: 0, rejected: 0, interrupted: 0, sent: [], typed: [], alive: true,
+    get clock() { return clock; },
+    get micOpen() { return cli.alive && (cli.call || cli.recorder !== 'off'); },
+    at(ms, run) { events.push({ at: ms, run }); events.sort((a, b) => a.at - b.at); },
+    advance(ms) {
+      const until = clock + ms;
+      assert.ok(until < 15 * 60_000, 'la app se quedo mirando para siempre');
+      while (events.length > 0 && events[0].at <= until) {
+        const next = events.shift();
+        clock = Math.max(clock, next.at);
+        next.run();
+      }
+      clock = until;
+    },
+    /** Lo que escribe la app. */
+    write(data) {
+      if (!cli.alive) return false;
+      cli.typed.push(data);
+      cli.keys(data);
+      return true;
+    },
+    /** Una tecla del usuario en la terminal, o lo que trae una tarjeta. */
+    keys(data) {
+      for (const key of data.match(/\x1b\[\d+~|[\s\S]/g) ?? []) cli.key(key);
+    },
+    key(key) {
+      if (cli.recorder !== 'off') {
+        if (key === '\r' || key === F5_KEY) {
+          if (cli.recorder === 'recording') cli.draft += cli.spoken;
+          cli.recorder = 'off';
+        } else if (key === ESC_KEY) cli.recorder = 'off';
+        return;
+      }
+      if (cli.menu) {
+        if (key === '\r' || key === '1') { cli.menu = false; cli.approved += 1; }
+        else if (key === ESC_KEY || key === '4') { cli.menu = false; cli.rejected += 1; cli.working = false; }
+        else if (key === F5_KEY) cli.recorder = 'recording';
+        return;
+      }
+      if (key === F7_KEY) { if (hangsWithF7) cli.call = false; }
+      else if (key === F5_KEY) cli.record();
+      else if (key === ESC_KEY) {
+        if (cli.working) { cli.interrupted += 1; cli.working = false; }
+        else if (cli.call && cli.draft === '') cli.call = false;
+      } else if (key === '\x15' || key === '\x0b') cli.draft = '';
+      else if (key === '\r') {
+        const said = cli.draft;
+        cli.draft = '';
+        if (said === '/voice live') cli.at(clock + callMs, () => { cli.call = true; });
+        else if (said === '/voice dictate') cli.record();
+        else if (said === '/voice stop') cli.call = false;
+        else if (said !== '') cli.sent.push(said);
+      } else cli.draft += key;
+    },
+    record() {
+      cli.at(clock + voiceMs, () => { cli.recorder = 'connecting'; });
+      cli.at(clock + voiceMs + 700, () => { if (cli.recorder === 'connecting') cli.recorder = 'recording'; });
+    },
+    screen() {
+      if (cli.menu) return calls.AGY_CALL_PERMISSION;
+      const rule = calls.AGY_BOX[1];
+      const foot = cli.working ? calls.AGY_CALL_WORKING.at(-1) : calls.AGY_BOX.at(-1);
+      const voice = cli.call
+        ? ['  ● Live 00:03 · listening · f6 mute · f7 hang up', rule]
+        : cli.recorder === 'connecting'
+          ? ['  Connecting... esc to cancel']
+          : cli.recorder === 'recording' ? ['● Recording 00:01  enter or f5 to insert · esc to discard'] : [];
+      return ['', rule, cli.draft === '' ? '>' : `> ${cli.draft}`, rule, ...voice, foot];
+    },
+  };
+  return cli;
+}
+
+/** El controlador con quien mira la pantalla, armado como en `terminal-socket.ts`. */
+function voiceDesk(cli) {
+  const waits = [];
+  const taken = [];
+  let done = null;
+  const controller = new NativeVoiceController({
+    capabilityOf: () => ANTIGRAVITY_NATIVE_VOICE,
+    isAlive: () => cli.alive,
+    write: (_terminalId, data) => cli.write(data),
+    followCommand: (terminalId, voice) => {
+      const io = {
+        wait: async (ms) => { cli.advance(ms); },
+        now: () => cli.clock,
+        write: async (keys) => cli.write(keys),
+        alive: () => cli.alive && controller.follows(terminalId, voice),
+      };
+      done =
+        voice.mode === 'live'
+          ? followCall(ANTIGRAVITY_VOICE_CALL, {
+              ...io, lines: async () => cli.screen(), asked: () => voice.order !== null, onWaiting: (wait) => waits.push(wait),
+            })
+          : (async () => {
+              const dictation = { ...io, screen: async () => cli.screen(), order: () => voice.order };
+              if ((await endCommandDictation(ANTIGRAVITY_VOICE_DICTATION, dictation)) !== 'stopped') return;
+              taken.push(await collectCommandDictation(ANTIGRAVITY_VOICE_DICTATION, dictation));
+            })();
+      return done;
+    },
+  });
+  return { controller, waits, taken, ended: () => done };
+}
+
+const page = {};
+const openVoice = async (mode, options) => {
+  const cli = agyCli(options);
+  const desk = voiceDesk(cli);
+  assert.equal(await desk.controller.start('agy', page, mode), true);
+  return { cli, ...desk };
+};
+/** Todo lo que se escribio despues del comando que arranco la voz. */
+const keysAfterStart = (cli) => cli.typed.slice(1);
+
+{
+  // Lo que pasaba: con un permiso abierto, colgar escribia `/voice stop` y Enter. El Enter aprobaba el comando, la
+  // charla seguia y el boton se apagaba. Ahora no se contesta nada, la ventana lo dice, y cuelga cuando se puede.
+  for (const [answer, approved] of [['4', 0], ['1', 1]]) {
+    for (const leave of [(c) => c.stop('agy', page, 'live'), (c) => c.stop('agy', page, 'live', true), (c) => c.releaseSocket(page)]) {
+      const { cli, controller, waits, ended } = await openVoice('live');
+      let openAfter = null;
+      cli.at(2_000, () => { cli.working = true; });
+      cli.at(3_000, () => { cli.menu = true; });
+      cli.at(4_000, () => leave(controller));
+      cli.at(9_000, () => {
+        assert.equal(cli.approved + cli.rejected, 0, 'nadie contesto el permiso por el usuario');
+        assert.equal(cli.micOpen, true, 'control: la CLI no cuelga con el permiso abierto');
+        assert.equal(controller.isActive('agy'), true, 'y la app sabe que sigue abierta');
+        cli.keys(answer);
+        openAfter = cli.clock;
+      });
+      await ended();
+      assert.equal(cli.call, false, 'colgada');
+      assert.ok(cli.clock - openAfter < 1_000, `cuelga apenas se contesta: ${cli.clock - openAfter} ms`);
+      assert.equal(cli.approved, approved, 'el permiso lo contesto el usuario, y nadie mas');
+      assert.equal(cli.interrupted, 0);
+      assert.deepEqual(cli.sent, [], 'ni un mensaje al agente');
+      assert.deepEqual(waits, ['prompt'], 'la ventana dice que el microfono sigue abierto, una vez');
+      assert.deepEqual(keysAfterStart(cli), [F7_KEY], 'una sola tecla, y recien con la caja a la vista');
+      assert.equal(controller.isActive('agy'), false);
+    }
+  }
+}
+{
+  // Sin nada encima cuelga en el acto, quieta, con algo escrito o con el agente trabajando: ni manda lo escrito ni lo corta.
+  for (const [draft, working] of [['', false], ['agrega una lista', false], ['', true], ['agrega una lista', true]]) {
+    const { cli, controller, waits, ended } = await openVoice('live');
+    cli.at(2_000, () => { cli.draft = draft; cli.working = working; });
+    cli.at(3_000, () => controller.stop('agy', page, 'live'));
+    await ended();
+    assert.deepEqual([cli.call, cli.draft, cli.working, cli.interrupted], [false, draft, working, 0]);
+    assert.deepEqual(cli.sent, []);
+    assert.deepEqual(keysAfterStart(cli), [F7_KEY]);
+    assert.deepEqual(waits, []);
+    assert.ok(cli.clock < 3_700, `se sabe enseguida que colgo: ${cli.clock - 3_000} ms`);
+  }
+}
+{
+  // Colgar apenas se pide, antes de que la CLI dibuje la charla: ahi F7 se pierde (medido), y hay que verla para colgarla.
+  for (const callMs of [90, 400, 1_500, 3_000]) {
+    const { cli, controller, ended } = await openVoice('live', { callMs });
+    cli.at(60, () => controller.stop('agy', page, 'live'));
+    await ended();
+    assert.equal(cli.call, false, `con ${callMs} ms de arranque queda colgada`);
+    assert.ok(cli.clock > callMs, 'no se da por colgada antes de que arranque');
+  }
+  // Una que no arranco nunca (sin microfono): termina, sin quedarse mirando para siempre.
+  const { cli, controller, waits, ended } = await openVoice('live', { callMs: 10 * 60_000 });
+  cli.at(2_000, () => controller.stop('agy', page, 'live'));
+  await ended();
+  assert.ok(cli.clock >= CALL_TIMING.startGraceMs && cli.clock < CALL_TIMING.startGraceMs + 1_000);
+  assert.deepEqual(waits, []);
+}
+{
+  // Se colgo en la propia CLI, o se corto: la ventana se entera sola, y la app no escribe nada.
+  const { cli, controller, ended } = await openVoice('live');
+  cli.at(5_000, () => cli.keys(F7_KEY));
+  await ended();
+  assert.equal(controller.isActive('agy'), false);
+  assert.deepEqual(keysAfterStart(cli), []);
+  assert.ok(cli.clock >= 5_000 + CALL_TIMING.lostMs && cli.clock < 5_000 + CALL_TIMING.lostMs + 500);
+  // Un redibujo a medias, sin la linea por un momento, no la da por cortada.
+  const flicker = await openVoice('live');
+  flicker.cli.at(3_000, () => { flicker.cli.call = false; });
+  flicker.cli.at(3_000 + CALL_TIMING.lostMs - 200, () => { flicker.cli.call = true; });
+  flicker.cli.at(60_000, () => { assert.equal(flicker.controller.isActive('agy'), true, 'sigue abierta'); flicker.controller.stop('agy', page, 'live'); });
+  await flicker.ended();
+  assert.equal(flicker.cli.call, false);
+  assert.ok(flicker.cli.clock >= 60_000);
+  // Ni un permiso largo, que la tapa.
+  const covered = await openVoice('live');
+  covered.cli.at(3_000, () => { covered.cli.menu = true; });
+  covered.cli.at(120_000, () => { assert.equal(covered.controller.isActive('agy'), true); covered.cli.keys('4'); });
+  covered.cli.at(121_000, () => covered.controller.stop('agy', page, 'live'));
+  await covered.ended();
+  assert.deepEqual(covered.waits, [], 'sin haber pedido colgar no hay nada que avisar');
+}
+{
+  // La tecla no cuelga (otra tecla configurada en la CLI): se dice, se sigue probando y se entera si se cuelga ahi.
+  const { cli, controller, waits, ended } = await openVoice('live', { hangsWithF7: false });
+  cli.at(2_000, () => controller.stop('agy', page, 'live'));
+  cli.at(5_500, () => assert.deepEqual(waits, []));
+  cli.at(7_000, () => assert.deepEqual(waits, ['stuck']));
+  cli.at(20_000, () => { cli.call = false; });
+  await ended();
+  assert.deepEqual(waits, ['stuck']);
+  assert.ok(new Set(keysAfterStart(cli)).size === 1 && keysAfterStart(cli)[0] === F7_KEY, 'nunca otra tecla');
+  assert.ok(keysAfterStart(cli).length <= 18_000 / CALL_TIMING.retryMs + 1, 'ni una tras otra');
+}
+{
+  // Cerrar la pestana o apagar el servidor con un permiso abierto: ni una tecla. El proceso muere, y con el la charla.
+  for (const mode of ['live', 'dictation']) {
+    for (const close of [(c) => c.releaseTerminal('agy'), (c) => c.dispose()]) {
+      const { cli, controller, ended } = await openVoice(mode);
+      let before = [];
+      cli.at(3_000, () => { cli.menu = true; });
+      cli.at(4_000, () => { before = keysAfterStart(cli); close(controller); assert.equal(controller.isActive('agy'), false); });
+      await ended();
+      assert.deepEqual(keysAfterStart(cli), before, 'nada escrito al cerrar');
+      assert.equal(cli.approved + cli.rejected, 0, 'y el permiso, sin contestar');
+    }
+  }
+  // La CLI que se cierra sola termina la mirada.
+  const { cli, ended } = await openVoice('live');
+  cli.at(3_000, () => { cli.alive = false; });
+  await ended();
+  assert.ok(cli.clock < 3_500);
+}
+{
+  // Mientras se cuelga no arranca otra, ni la misma ventana recibe un "ya esta andando".
+  const { cli, controller, ended } = await openVoice('live');
+  const tries = [];
+  cli.at(3_000, () => { cli.menu = true; });
+  cli.at(4_000, () => {
+    controller.stop('agy', page, 'live');
+    for (const mode of ['live', 'dictation']) for (const owner of [page, {}]) tries.push(controller.start('agy', owner, mode));
+    // Ni otra ventana la cuelga.
+    assert.equal(controller.stopRecording('agy', {}, 'live'), 'none');
+    assert.equal(controller.stopRecording('agy', page, 'live'), 'following');
+  });
+  cli.at(6_000, () => cli.keys('4'));
+  await ended();
+  assert.deepEqual(await Promise.all(tries), [false, false, false, false]);
+  assert.equal(cli.typed.filter((data) => data.startsWith('/voice')).length, 1);
+  assert.equal(await controller.start('agy', page, 'live'), true, 'colgada, se puede empezar otra');
+  controller.stop('agy', page, 'live');
+  await ended();
+}
+
+{
+  // El dictado, como siempre: soltar lo inserta y va al cuadro; cancelar lo descarta. El agente sigue trabajando.
+  for (const working of [false, true]) {
+    const { cli, controller, taken, ended } = await openVoice('dictation');
+    cli.at(500, () => { cli.working = working; });
+    cli.at(3_000, () => assert.equal(controller.stopRecording('agy', page, 'dictation'), 'following'));
+    await ended();
+    assert.deepEqual(taken, [{ kind: 'text', text: 'hola' }]);
+    assert.equal(cli.draft, '', 'y sale de la caja de la CLI');
+    assert.deepEqual([cli.sent, cli.interrupted, cli.micOpen], [[], 0, false]);
+
+    const cancelled = await openVoice('dictation');
+    cancelled.cli.at(500, () => { cancelled.cli.working = working; });
+    cancelled.cli.at(3_000, () => cancelled.controller.stop('agy', page, 'dictation', true));
+    await cancelled.ended();
+    assert.deepEqual(cancelled.taken, []);
+    assert.deepEqual([cancelled.cli.draft, cancelled.cli.interrupted, cancelled.cli.micOpen], ['', 0, false]);
+    assert.deepEqual(keysAfterStart(cancelled.cli), [ESC_KEY]);
+  }
+}
+{
+  // Vale la primera orden: se solto el boton y la ventana se cerro en el mismo instante. Lo dictado no se tira.
+  const { cli, controller, taken, ended } = await openVoice('dictation');
+  cli.at(3_000, () => { controller.stop('agy', page, 'dictation'); controller.releaseSocket(page); });
+  await ended();
+  assert.deepEqual(taken, [{ kind: 'text', text: 'hola' }]);
+}
+{
+  // Un permiso que aparece mientras se dicta: la grabacion seguiria detras, sin verse, y se quedaria con las teclas de
+  // la respuesta. Termina ahi, con F5, que no contesta ningun permiso; se suelte el boton cuando se suelte. Lo dicho
+  // hasta entonces llega al cuadro cuando el usuario contesta, tarde lo que tarde.
+  for (const release of [3_100, 4_000, 90_000]) {
+    const { cli, controller, taken, ended } = await openVoice('dictation');
+    cli.at(2_000, () => { cli.working = true; });
+    cli.at(3_000, () => { cli.menu = true; });
+    cli.at(release, () => controller.stop('agy', page, 'dictation'));
+    cli.at(3_500, () => assert.deepEqual([cli.micOpen, cli.menu, taken], [false, true, []], 'el microfono no queda abierto detras del permiso'));
+    cli.at(60_000, () => cli.keys('1'));
+    await ended();
+    assert.deepEqual(taken, [{ kind: 'text', text: 'hola' }]);
+    assert.deepEqual([cli.approved, cli.rejected, cli.sent], [1, 0, []], 'la primera tecla del usuario ya es para el permiso');
+    assert.equal(keysAfterStart(cli)[0], F5_KEY);
+  }
+  // Cancelar en ese instante descarta la grabacion y tampoco contesta el permiso.
+  const cancelled = await openVoice('dictation');
+  cancelled.cli.at(3_000, () => { cancelled.cli.menu = true; });
+  cancelled.cli.at(3_100, () => cancelled.controller.releaseSocket(page));
+  await cancelled.ended();
+  assert.deepEqual(keysAfterStart(cancelled.cli), [ESC_KEY]);
+  assert.deepEqual([cancelled.cli.micOpen, cancelled.cli.menu, cancelled.cli.approved, cancelled.cli.rejected], [false, true, 0, 0]);
+  // Un redibujo que tapa la caja un momento no corta el dictado.
+  const flicker = await openVoice('dictation');
+  flicker.cli.at(3_000, () => { flicker.cli.menu = true; });
+  flicker.cli.at(3_150, () => { flicker.cli.menu = false; });
+  flicker.cli.at(6_000, () => { assert.equal(flicker.cli.micOpen, true); flicker.controller.stop('agy', page, 'dictation'); });
+  await flicker.ended();
+  assert.deepEqual(flicker.taken, [{ kind: 'text', text: 'hola' }]);
+}
+{
+  // La CLI corto la grabacion sola (llego a su tope, o se quedo sin red) y despues aparecio un permiso: soltar mandaba
+  // un Enter que lo aprobaba, y cancelar un Esc que lo rechazaba. Ahora, nada.
+  for (const cancel of [false, true]) {
+    const { cli, controller, ended } = await openVoice('dictation');
+    cli.at(3_000, () => { cli.recorder = 'off'; cli.working = true; });
+    cli.at(4_000, () => { cli.menu = true; });
+    cli.at(5_000, () => controller.stop('agy', page, 'dictation', cancel));
+    cli.at(8_000, () => { assert.deepEqual([cli.menu, cli.micOpen], [true, false]); cli.keys('4'); });
+    await ended();
+    // Cancelado no hay nada que esperar, y lo que sigue pasa sin nadie mirando.
+    if (cancel) cli.advance(5_000);
+    assert.deepEqual([cli.approved, cli.rejected], [0, 1], 'solo la respuesta del usuario');
+    assert.deepEqual(keysAfterStart(cli), []);
+  }
+  // Y sin permiso: lo que la CLI dejo en su caja va al cuadro. El Enter de antes se lo mandaba al agente.
+  const { cli, controller, taken, ended } = await openVoice('dictation');
+  cli.at(3_000, () => { cli.recorder = 'off'; cli.draft = 'hola'; });
+  cli.at(4_000, () => controller.stop('agy', page, 'dictation'));
+  await ended();
+  assert.deepEqual([taken, cli.sent], [[{ kind: 'text', text: 'hola' }], []]);
+}
+{
+  // Un toque: se suelta antes de que la CLI dibuje nada. Se espera a verla, o quedaria grabando sola.
+  for (const cancel of [false, true]) {
+    const { cli, controller, ended } = await openVoice('dictation', { voiceMs: 900 });
+    cli.at(50, () => controller.stop('agy', page, 'dictation', cancel));
+    await ended();
+    assert.equal(cli.micOpen, false);
+    assert.ok(cli.clock >= 900);
+  }
+  // Una que nunca empezo a grabar, con el agente trabajando: el Esc de antes lo interrumpia.
+  for (const cancel of [false, true]) {
+    const { cli, controller, ended } = await openVoice('dictation', { voiceMs: 10 * 60_000 });
+    cli.at(500, () => { cli.working = true; });
+    cli.at(1_000, () => controller.stop('agy', page, 'dictation', cancel));
+    await ended();
+    assert.deepEqual([cli.interrupted, cli.sent, keysAfterStart(cli)], [0, [], []]);
+    assert.ok(cli.clock < 10_000);
+  }
+  // Tapada antes de haberla visto grabar: no se sabe si graba. Esc no aprueba nada, grabe o no, y sale recien cuando la
+  // CLI ya tuvo tiempo de atender el comando: antes, se lo llevaba el permiso y la grabacion empezaba igual.
+  for (const [voiceMs, release] of [[200, 1_500], [900, 150]]) {
+    const { cli, controller, ended } = await openVoice('dictation', { voiceMs });
+    cli.at(100, () => { cli.menu = true; });
+    cli.at(release, () => controller.stop('agy', page, 'dictation'));
+    cli.at(3_000, () => { assert.deepEqual([cli.micOpen, cli.menu], [false, true], `arranca a los ${voiceMs} ms`); cli.keys('4'); });
+    await ended();
+    assert.deepEqual(keysAfterStart(cli), [ESC_KEY]);
+    assert.deepEqual([cli.approved, cli.rejected], [0, 1], 'el permiso lo contesto el usuario');
+  }
+}
+{
+  // Al azar: permisos que aparecen y se contestan, el agente que trabaja, algo escrito en la caja de la CLI, una voz
+  // que se corta sola y una orden en cualquier momento. La app nunca aprueba nada, no le manda nada al agente, y el
+  // microfono termina cerrado.
+  let seed = 20261223;
+  // mulberry32: uno de resto lineal alterna en su ultimo bit, y salia casi siempre el mismo modo.
+  const random = (max) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % max;
+  };
+  const kinds = { live: 0, dictation: 0, covered: 0 };
+  for (let round = 0; round < 400; round += 1) {
+    const mode = random(2) === 0 ? 'live' : 'dictation';
+    const { cli, controller, ended } = await openVoice(mode, { callMs: 50 + random(1_500), voiceMs: 50 + random(900) });
+    let answered = 0;
+    let mine = 0;
+    const prompts = [];
+    for (let at = 200 + random(2_000); at < 9_000; at += 1_500 + random(2_500)) {
+      prompts.push(at);
+      cli.at(at, () => { if (!cli.menu) { cli.menu = true; cli.working = true; } });
+      // El usuario insiste hasta que su tecla llega al permiso: con una grabacion detras, la primera se la lleva ella.
+      const answer = (when) => cli.at(when, () => {
+        if (!cli.menu) return;
+        const before = cli.approved + cli.rejected;
+        const key = random(2) === 0 ? '1' : '4';
+        cli.keys(key);
+        if (cli.approved + cli.rejected > before) { answered += 1; if (key === '1') mine += 1; } else answer(when + 700);
+      });
+      answer(at + 300 + random(4_000));
+    }
+    if (random(3) === 0) cli.at(1_000 + random(5_000), () => { if (!cli.menu && cli.recorder === 'off') cli.draft = 'algo a medias'; });
+    // Una voz que se corta sola. Menos en el instante en que aparece un permiso: si justo ahi se corta un dictado, la
+    // pantalla no llega a decirlo y su tecla empieza otro. Es lo que queda sin cubrir (y no aprueba nada).
+    const cutAt = 1_500 + random(6_000);
+    if (random(4) === 0 && prompts.every((at) => Math.abs(at - cutAt) > 400)) cli.at(cutAt, () => { cli.call = false; cli.recorder = 'off'; });
+    cli.at(random(8_000), () => {
+      if (cli.menu) kinds.covered += 1;
+      if (random(3) === 0) controller.releaseSocket(page);
+      else controller.stop('agy', page, mode, random(2) === 0);
+    });
+    await ended();
+    // Lo que quede por pasar en la CLI.
+    cli.advance(20_000);
+    kinds[mode] += 1;
+    const where = `ronda ${round}, ${mode}`;
+    assert.equal(cli.approved, mine, `${where}: solo aprueba el usuario`);
+    assert.deepEqual(cli.sent, [], `${where}: nada al agente`);
+    assert.equal(cli.micOpen, false, `${where}: el microfono quedo cerrado`);
+    assert.equal(controller.isActive('agy'), false, where);
+    assert.ok(cli.approved + cli.rejected >= answered, where);
+  }
+  assert.ok(kinds.live > 100 && kinds.dictation > 100 && kinds.covered > 40, `control del azar: ${JSON.stringify(kinds)}`);
+}
+
+{
+  // Lo que viaja: la charla que se pidio colgar y sigue abierta, y por que. Una pagina anterior ignora un `active: true`.
+  const status = { type: 'agent.voice.status', terminalId: 't', mode: 'live', active: true };
+  for (const hangingUp of ['prompt', 'stuck']) {
+    assert.deepEqual(parseServerMessage(JSON.stringify({ ...status, hangingUp })), { ...status, hangingUp });
+  }
+  assert.deepEqual(parseServerMessage(JSON.stringify({ ...status, hangingUp: 'otra' })), status, 'un motivo que no se conoce no se inventa');
+
+  // La ventana lo guarda por pestana: al volver a ella el boton sigue diciendo la verdad.
+  const none = new Map();
+  const waiting = nextHangUps(none, { ...status, hangingUp: 'prompt' });
+  assert.deepEqual([...waiting], [['t', 'prompt']]);
+  assert.equal(nextHangUps(waiting, { ...status, hangingUp: 'prompt' }), waiting, 'sin cambios, el mismo mapa: no se vuelve a pintar');
+  assert.deepEqual([...nextHangUps(waiting, { ...status, hangingUp: 'stuck' })], [['t', 'stuck']]);
+  assert.deepEqual([...nextHangUps(waiting, { ...status, active: false })], []);
+  assert.equal(nextHangUps(waiting, { ...status, terminalId: 'otra', active: false }), waiting);
+  assert.equal(nextHangUps(waiting, { ...status, mode: 'dictation', active: false }), waiting, 'el dictado no cuelga la charla');
+  assert.equal(nextHangUps(none, status), none, 'una charla que empieza no se esta colgando');
+
+  // Y el boton: pedir colgar no lo apaga. Sigue en rojo hasta que el servidor dice que la CLI colgo.
+  const idle = { phase: 'idle', mode: null };
+  for (const cancel of [false, true]) assert.deepEqual(voiceAfterOrder('live', cancel), { phase: 'ending', mode: 'live' });
+  assert.deepEqual(voiceAfterOrder('dictation', false), { phase: 'transcribing', mode: 'dictation' });
+  assert.deepEqual(voiceAfterOrder('dictation', true), idle);
+  for (const wait of ['prompt', 'stuck']) {
+    // Despues de recargar la pagina, o de volver a la pestana, lo de esta ventana esta en cero.
+    assert.deepEqual(shownVoice(idle, wait), { phase: 'ending', mode: 'live' }, wait);
+  }
+  for (const state of [idle, { phase: 'listening', mode: 'dictation' }]) assert.equal(shownVoice(state, null), state);
+
+  const web = (name) => readFileSync(new URL(`../../web/src/${name}`, import.meta.url), 'utf8');
+  const hook = web('useComposerVoice.ts');
+  assert.ok(/setState\(voiceAfterOrder\(current\.mode, cancel\)\)/.test(hook) && /shownVoice\(state, hangUp\)/.test(hook), 'el boton sale de esas dos reglas');
+  assert.equal(hook.match(/latest\.current\.hangUp (?:!==|===) null/g)?.length, 2, 'ni el boton ni Espacio arrancan otra voz mientras se cuelga');
+  assert.ok(/voiceHangUp=\{[^}]*voiceHangUps\.get\(activeTerminalId\)/.test(web('App.tsx')), 'App.tsx le pasa al cuadro lo de su pestana');
+  assert.ok(/nextHangUps\(current, message\)/.test(web('useWorkspace.ts')), 'useWorkspace.ts lo guarda de todas');
+  const box = web('Composer.tsx');
+  for (const key of ['hangingUp', 'hangUpPrompt', 'hangUpStuck']) assert.ok(box.includes(`composer.voice.${key}`), `Composer.tsx dice ${key}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -805,6 +1344,7 @@ const typing = Array.from({ length: 200 }, (_, index) => [index * 35, spaces(ind
     stopRepeating: () => { tick = null; },
     now: () => clock,
     onHoldCancelled: (terminalId, owner, held) => cancelled.push([terminalId, owner, held]),
+    followCommand: () => new Promise(() => {}),
     ...extra,
   });
   const owner = {};
@@ -858,13 +1398,13 @@ const typing = Array.from({ length: 200 }, (_, index) => [index * 35, spaces(ind
   await voice.start('claude', owner, 'dictation');
   voice.dispose();
   assert.deepEqual([log, cancelled], [[['claude', ' ']], []], 'ni Esc ni aviso');
-  // Antigravity y Codex no mantienen una tecla: como siempre.
+  // Antigravity y Codex no mantienen una tecla: lo de la tecla mantenida no corre.
   log.length = 0;
   voice = build();
   await voice.start('agy', owner, 'dictation');
   assert.equal(voice.held('agy', owner, 'dictation'), null);
-  voice.stopRecording('agy', owner, 'dictation', true);
-  assert.deepEqual([log, cancelled], [[['agy', '/voice dictate\r'], ['agy', '\x1b']], []]);
+  assert.equal(voice.stopRecording('agy', owner, 'dictation', true), 'following');
+  assert.deepEqual([log, cancelled], [[['agy', '/voice dictate\r']], []]);
 }
 
 {
@@ -1462,4 +2002,4 @@ function followWorld(timeline, releaseAt, readMs = 40) {
   assert.ok(/sizeGroup="agent"/.test(app), 'App.tsx: las terminales de los agentes comparten grupo');
 }
 
-console.log('Capacidades de voz nativa, versiones, secuencias de PTY, liberación por socket, dictado al cuadro, gesto de Espacio, dictado apagado y dictado con el micrófono abierto (texto a medias, caja larga, tamaño sin panel): todo bien.');
+console.log('Capacidades de voz nativa, versiones, secuencias de PTY, liberación por socket, dictado al cuadro, gesto de Espacio, dictado apagado, dictado con el micrófono abierto (texto a medias, caja larga, tamaño sin panel) y la voz de Antigravity mirando la pantalla (un permiso abierto no se contesta nunca): todo bien.');

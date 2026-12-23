@@ -7,7 +7,15 @@
  * `check-native-voice.mjs` importando de aca.
  */
 
-import type { NativeVoiceControl, NativeVoiceMode, TerminalActivity, VoiceDictationOutcome } from '@agent-workbench/shared';
+import type {
+  NativeVoiceControl,
+  NativeVoiceMode,
+  ServerAgentVoiceStatusMessage,
+  TerminalActivity,
+  TerminalId,
+  VoiceDictationOutcome,
+  VoiceHangUpWait,
+} from '@agent-workbench/shared';
 
 /** Cuanto hay que mantener Espacio para que arranque la voz. Un toque normal dura una fraccion de eso. */
 export const HOLD_TO_TALK_MS = 1_000;
@@ -41,8 +49,58 @@ export function dictationInsertion(value: string, start: number, end: number, te
   return `${spaceBefore ? ' ' : ''}${text}${spaceAfter ? ' ' : ''}`;
 }
 
-/** En que anda la voz de la pestana que se muestra. */
-export type VoicePhase = 'idle' | 'listening' | 'transcribing';
+/**
+ * En que anda la voz de la pestana que se muestra. `ending`: se pidio colgar la
+ * charla y la CLI todavia no la corto: el microfono sigue abierto.
+ */
+export type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'ending';
+
+export interface VoiceState {
+  phase: VoicePhase;
+  /** El modo que graba, transcribe o se esta colgando; null sin nada en curso. */
+  mode: NativeVoiceMode | null;
+}
+
+export const VOICE_IDLE: VoiceState = { phase: 'idle', mode: null };
+const VOICE_TRANSCRIBING: VoiceState = { phase: 'transcribing', mode: 'dictation' };
+const VOICE_ENDING: VoiceState = { phase: 'ending', mode: 'live' };
+
+/**
+ * En que queda la voz al soltarla, cancelarla o colgarla. Un dictado soltado,
+ * transcribiendo hasta que llegue el texto; uno cancelado, en nada. Una charla,
+ * hasta que la CLI cuelgue de verdad: recien ahi se cierra el microfono.
+ */
+export function voiceAfterOrder(mode: NativeVoiceMode, cancel: boolean): VoiceState {
+  if (mode === 'live') return VOICE_ENDING;
+  return cancel ? VOICE_IDLE : VOICE_TRANSCRIBING;
+}
+
+/**
+ * Lo que muestra el boton. Lo que dice el servidor de una charla que sigue
+ * abierta vale mas que lo de esta ventana, que pudo recargarse o venir de otra
+ * pestana.
+ */
+export function shownVoice(state: VoiceState, hangUp: VoiceHangUpWait | null): VoiceState {
+  return hangUp === null ? state : VOICE_ENDING;
+}
+
+/**
+ * Las charlas que se pidio colgar y siguen abiertas, por pestana, despues de un
+ * `agent.voice.status` (23-12-2026). Se guardan de todas las pestanas y no solo
+ * de la que se ve: al volver a una, su boton tiene que seguir diciendo que el
+ * microfono esta abierto. El mismo mapa si nada cambio.
+ */
+export function nextHangUps(
+  waits: ReadonlyMap<TerminalId, VoiceHangUpWait>,
+  message: ServerAgentVoiceStatusMessage,
+): ReadonlyMap<TerminalId, VoiceHangUpWait> {
+  const wait = message.active ? message.hangingUp : undefined;
+  if (message.mode !== 'live' || (message.active && wait === undefined) || waits.get(message.terminalId) === wait) return waits;
+  const next = new Map(waits);
+  if (wait === undefined) next.delete(message.terminalId);
+  else next.set(message.terminalId, wait);
+  return next;
+}
 
 /**
  * Si lo que la CLI lleva transcrito (`agent.voice.partial`, 03-12-2026) se
