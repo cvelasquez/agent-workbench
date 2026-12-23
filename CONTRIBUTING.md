@@ -214,6 +214,12 @@ git tag -a v<version> -m <version> main && git push origin main v<version>
 The first lines of `help/GUIDE.md` name the version too: `pnpm check` fails
 until they say the one in `package.json`.
 
+The CI tries the package on an Intel Mac, because GitHub is often short of Apple
+silicon ones. Before the tag, start it by hand to try Apple silicon too:
+`gh workflow run ci.yml --ref develop`, or **Run workflow** in the Actions tab.
+If those two jobs end up cancelled without running a step, no machine was free:
+nothing failed.
+
 A fix that can't wait for what's on `develop` starts from the published tag
 (`git switch -c fix/<topic> v<version>`) and goes out as the next patch, with
 the same steps and `fix/<topic>` in place of `develop`. Then it's merged into

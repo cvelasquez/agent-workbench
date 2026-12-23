@@ -67,6 +67,11 @@ jobs:
   # The package as a user gets it, on the three systems and on the oldest Node
   # it promises: it installs (node-pty is downloaded or compiled there), the
   # pseudo-terminal spawns a process, and the server starts and guards its door.
+  #
+  # The Mac is an Intel one: GitHub has been short of Apple silicon machines since
+  # November 2026, and a job that gets none in 15 minutes is cancelled and fails
+  # the whole run, the release included. Apple silicon (macos-latest) joins only
+  # when this workflow is started by hand, which is worth doing before a release.
   smoke:
     name: Install and start · Node ${{ matrix.node }} on ${{ matrix.os }}
     needs: package
@@ -74,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest", "ubuntu-latest", "macos-26-intel", "macos-latest"]' || '["windows-latest", "ubuntu-latest", "macos-26-intel"]') }}
         node: ['20', '22']
     steps:
       - uses: actions/checkout@v5
