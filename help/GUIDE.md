@@ -785,7 +785,8 @@ Availability depends on the CLI's version and setup.
 - **Dictate:** hold the dictation button, or hold Space for a second in the
   message box. What you say comes back to the box, for you to review and send.
   With Claude Code, it shows in the box as you speak.
-- **Live conversation** has its own button.
+- **Live conversation** has its own button. With Antigravity CLI, what you say
+  and what the agent answers also show in the conversation.
 - **Claude Code's dictation has to be turned on once on each computer.** While
   it's off, the app says so and offers **Turn on**, which sends the command to
   the CLI (wait for the agent to finish first). The dictation's language is

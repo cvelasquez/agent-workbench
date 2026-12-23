@@ -44,14 +44,17 @@ import type { EventLookup, JsonlLineSink } from '../jsonl-follower.js';
 import { cut, TRANSPORT_LIMITS, type EventLimits } from '../transport-limits.js';
 import { parseSettingsChange, splitModelLabel } from './model-label.js';
 import type { AntigravityImageTarget } from './session-image.js';
+import { afterSpoken, voiceTurn } from './voice-turn.js';
 
 // ---------------------------------------------------------------------------
 // Funciones puras
 // ---------------------------------------------------------------------------
 
 export interface UnwrappedUserInput {
-  /** Lo que escribio el usuario, sin los bloques que agrega la CLI. */
+  /** Lo que escribio o dijo el usuario, sin los bloques que agrega la CLI. */
   text: string;
+  /** En una charla, lo que la voz ya empezo a contestar: la respuesta lo sigue (§12.22). */
+  spoken: string | null;
   /** El contenido de cada `USER_SETTINGS_CHANGE`, en orden. */
   settingsChanges: string[];
 }
@@ -106,6 +109,8 @@ function blockPattern(name: string): RegExp {
  * Los avisos de cambio se buscan **despues** del pedido: un usuario que pega
  * un `<USER_SETTINGS_CHANGE>` adentro de su mensaje no cambia el modelo que
  * muestra el hilo.
+ *
+ * Un pedido hecho hablando trae la charla en vez del mensaje: `voiceTurn`.
  */
 export function unwrapUserInput(content: string): UnwrappedUserInput {
   const open = content.indexOf(REQUEST_OPEN);
@@ -128,7 +133,8 @@ export function unwrapUserInput(content: string): UnwrappedUserInput {
   for (const match of rest.matchAll(blockPattern('USER_SETTINGS_CHANGE'))) {
     settingsChanges.push((match[1] ?? '').trim());
   }
-  return { text, settingsChanges };
+  const turn = voiceTurn(text);
+  return { text: turn?.text ?? text, spoken: turn?.spoken ?? null, settingsChanges };
 }
 
 const STEP_HEADER_LINE = /^(?:Created At|Completed At): [^\n]*(?:\r?\n|$)/;
@@ -269,6 +275,10 @@ export class TranscriptMapper implements JsonlLineSink {
   private checkpointStep: number | null = null;
   /** El primer intento fallido de la tanda que sigue sin respuesta: es el paso de su aviso (§12.21). */
   private failureStep: number | null = null;
+  /** Lo que la voz ya dijo, hasta el paso de planificacion que lo sigue (§12.22). */
+  private spoken: string | null = null;
+  /** Por paso de planificacion, lo dicho que va delante de su texto: si se reescribe, lo conserva. */
+  private readonly spokenBefore = new Map<number, string>();
   private partUpdates = new Map<string, ConversationPart[]>();
 
   /** Imagenes registradas por eventId para ser cargadas bajo demanda. */
@@ -390,6 +400,8 @@ export class TranscriptMapper implements JsonlLineSink {
     this.assistantCount = 0;
     this.checkpointStep = null;
     this.failureStep = null;
+    this.spoken = null;
+    this.spokenBefore.clear();
     this.partUpdates = new Map();
     this.imageTargets.clear();
     this.lastRequestTokens = 0;
@@ -436,7 +448,7 @@ export class TranscriptMapper implements JsonlLineSink {
     events: EventLookup,
   ): ConversationEvent | null {
     const content = typeof record['content'] === 'string' ? record['content'] : '';
-    const { text: rawText, settingsChanges } = unwrapUserInput(content);
+    const { text: rawText, spoken, settingsChanges } = unwrapUserInput(content);
 
     // Un aviso de modelo cuenta una sola vez: releerlo despues de otros lo
     // volveria a poner como vigente.
@@ -450,6 +462,7 @@ export class TranscriptMapper implements JsonlLineSink {
       this.steps.set(stepIndex, { kind: 'user' });
       // Lo que fallo antes se quedo sin respuesta: su aviso no se toca mas.
       this.failureStep = null;
+      this.spoken = spoken;
     }
 
     const pastedPaths = pastedImagePaths(rawText);
@@ -462,7 +475,8 @@ export class TranscriptMapper implements JsonlLineSink {
         const mediaRecord = asRecord(item);
         if (mediaRecord !== null && typeof mediaRecord['uri'] === 'string') {
           const mimeType = typeof mediaRecord['mime_type'] === 'string' ? mediaRecord['mime_type'] : 'image/png';
-          contentMedia.push({ mimeType, uri: mediaRecord['uri'] });
+          // Hablando, el adjunto es el audio (§12.22): no es una imagen.
+          if (mimeType.startsWith('image/')) contentMedia.push({ mimeType, uri: mediaRecord['uri'] });
         }
       }
     }
@@ -579,8 +593,14 @@ export class TranscriptMapper implements JsonlLineSink {
       }
     }
 
+    if (memo === undefined && this.spoken !== null) {
+      this.spokenBefore.set(stepIndex, this.spoken);
+      this.spoken = null;
+    }
+
     const parts: ConversationPart[] = [];
-    const content = typeof record['content'] === 'string' ? record['content'].trim() : '';
+    const written = typeof record['content'] === 'string' ? record['content'].trim() : '';
+    const content = afterSpoken(this.spokenBefore.get(stepIndex), written);
     if (content.length > 0) parts.push({ kind: 'text', ...cut(content, this.limits.textMaxChars) });
 
     const calls: PendingCall[] = [];

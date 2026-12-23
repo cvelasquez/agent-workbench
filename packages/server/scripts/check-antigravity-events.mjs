@@ -3253,6 +3253,96 @@ const sizeOf = (screen) => `${screen.name} ${screen.cols}${screen.rows === undef
     ANTIGRAVITY_BOXES.filter((screen) => screen.name === 'just cycled').every((screen) => boxText(agy.ANTIGRAVITY_VOICE_DICTATION, screen.lines) === ''));
 }
 
+// ---------------------------------------------------------------------------
+// 163. La voz en vivo en el transcript (§12.22)
+// ---------------------------------------------------------------------------
+{
+  // Con la forma medida en la 1.6.3. Las instrucciones, que van solo en el primer
+  // pedido, nombran la etiqueta del contexto: la que vale es la que viene despues.
+  const instructions = '<voice_instructions>\nCon <talker_agent_context>, una voz atiende y te pasa el pedido.\n\n<talker_agent_context> trae las lineas en orden.\n</voice_instructions>\n';
+  const context = (...lines) => '<talker_agent_context>\n' + lines.join('\n') + '\n</talker_agent_context>';
+  const asked = '[2026-12-23T09:27:47-08:00] user: "In one sentence, what does this project do?"';
+  const rephrased = 'user: "Summarize what this project does in one sentence."';
+  const started = '[2026-12-23T09:27:50-08:00] talker: "This project is a storefront that lets users browse products, and complete"';
+  const chatted = '[2026-12-23T09:27:51-08:00] talker: "purchases. Ask me about any part of it."';
+  const second = '[2026-12-23T09:28:16-08:00] user: "Nice. And where would you add a wishlist?"';
+  const continued = '[2026-12-23T09:28:19-08:00] talker: "I\'ll explore integrating a wishlist"';
+  const audio = [{ mime_type: 'audio/wav', uri: 'C:/Users/u/.gemini/antigravity-cli/brain/x/.user_uploaded/uploaded_media_1.wav' }];
+  const spokenStep = (index, request, media = audio) => step(index, 'USER_EXPLICIT', 'USER_INPUT', { content: userContent(request), media });
+  const textOf = (event) => (event?.parts ?? []).filter((part) => part.kind === 'text').map((part) => part.text).join('|');
+  const kindsOf = (event) => (event?.parts ?? []).map((part) => part.kind).join(',');
+
+  const first = unwrapUserInput(userContent(instructions + context(asked, rephrased, started)));
+  check('163 lo dicho en voz alta es el mensaje, sin las instrucciones ni el contexto', first.text === 'In one sentence, what does this project do?', show(first.text));
+  check('163 y lo que la voz ya empezo a contestar queda aparte', first.spoken === 'This project is a storefront that lets users browse products, and complete', show(first.spoken));
+  const next = unwrapUserInput(userContent(context(chatted, second, continued)));
+  check('163 el pedido siguiente, sin instrucciones y con lo que la voz dijo antes', next.text === 'Nice. And where would you add a wishlist?' && next.spoken === "I'll explore integrating a wishlist", show(next));
+  check('163 dos cosas dichas seguidas van las dos', unwrapUserInput(userContent(context(asked, second))).text === 'In one sentence, what does this project do?\nNice. And where would you add a wishlist?');
+  check('163 sin una linea con hora, vale la que la voz le paso al agente', unwrapUserInput(userContent(context(rephrased, started))).text === 'Summarize what this project does in one sentence.');
+  check('163 si lo ultimo lo dijo el usuario, la respuesta no sigue a nadie', unwrapUserInput(userContent(context(chatted, second))).spoken === null);
+  const quoted = unwrapUserInput(userContent(context('[2026-12-23T09:28:16-08:00] user: "Rename \\"cart\\" to \\"basket\\""', '[2026-12-23T09:28:19-08:00] talker: "Sure, the "basket" module"')));
+  check('163 las comillas de adentro, escapadas o no', quoted.text === 'Rename "cart" to "basket"' && quoted.spoken === 'Sure, the "basket" module', show(quoted));
+
+  const pasted = 'Mira lo que manda la CLI:\n' + context(asked, started);
+  check('163 un usuario que pega un contexto en su mensaje ve su mensaje', unwrapUserInput(userContent(pasted)).text === pasted && unwrapUserInput(userContent(pasted)).spoken === null);
+  const unknown = context('algo con otra forma');
+  check('163 un contexto que no se reconoce se muestra como vino: nada se pierde', unwrapUserInput(userContent(unknown)).text === unknown);
+  check('163 un mensaje escrito no trae nada dicho', unwrapUserInput(userContent('hola')).spoken === null);
+
+  const mapper = new TranscriptMapper();
+  const { feed, store } = feeder(mapper);
+  const events = feed([
+    spokenStep(0, instructions + context(asked, rephrased, started)),
+    planner(1, [], { content: 'checkout with a backend API.' }),
+    spokenStep(2, context(chatted, second, continued)),
+    planner(3, [], { content: '- Create a folder.\n- Wrap the router.' }),
+    step(4, 'USER_EXPLICIT', 'USER_INPUT', { content: userContent('gracias') }),
+    planner(5, [], { content: 'De nada.' }),
+  ]);
+  check('163 el audio no es una imagen: el mensaje es solo su texto', kindsOf(events[0]) === 'text' && textOf(events[0]) === 'In one sentence, what does this project do?', show(events[0]?.parts));
+  check('163 y no queda nada para pedir como imagen', mapper.getImageTargets('s0')?.contentMedia.length === 0);
+  check('163 la respuesta sigue la frase que la voz empezo', textOf(events[1]) === 'This project is a storefront that lets users browse products, and complete checkout with a backend API.', show(textOf(events[1])));
+  check('163 una lista no se pega a la frase: dejaria de ser lista', textOf(events[3]) === "I'll explore integrating a wishlist\n\n- Create a folder.\n- Wrap the router.", show(textOf(events[3])));
+  check('163 y lo que sigue escrito, como siempre', textOf(events[4]) === 'gracias' && textOf(events[5]) === 'De nada.', show([textOf(events[4]), textOf(events[5])]));
+
+  feed([planner(1, [], { content: 'checkout with a backend API, in React.' })]);
+  check('163 un paso reescrito conserva lo dicho, una sola vez', textOf(store.find((event) => event.eventId === 's1')) === 'This project is a storefront that lets users browse products, and complete checkout with a backend API, in React.',
+    show(textOf(store.find((event) => event.eventId === 's1'))));
+
+  const working = feeder(new TranscriptMapper()).feed([
+    spokenStep(0, context(asked, '[2026-12-23T09:25:09-08:00] talker: "To understand the project,"')),
+    planner(1, [call('read_file', { Path: 'README.md' })]),
+    result(2, 'Showing lines 1-3 of 3'),
+    planner(3, [], { content: 'It is an online store.' }),
+  ]);
+  check('163 si el agente mira algo antes de contestar, lo dicho va delante de la herramienta', kindsOf(working[1]) === 'text,tool-call' && textOf(working[1]) === 'To understand the project,', show(working[1]?.parts));
+  check('163 y no se repite en la respuesta', textOf(working[3]) === 'It is an online store.', show(textOf(working[3])));
+
+  const comma = feeder(new TranscriptMapper()).feed([spokenStep(0, context(asked, started)), planner(1, [], { content: ', with a backend.' })]);
+  check('163 sin un espacio de mas antes de una coma', textOf(comma[1]).endsWith('and complete, with a backend.'), show(textOf(comma[1])));
+
+  const dropped = feeder(new TranscriptMapper()).feed([spokenStep(0, context(asked, started)), step(1, 'USER_EXPLICIT', 'USER_INPUT', { content: userContent('mejor por escrito') }), planner(2, [], { content: 'Listo.' })]);
+  check('163 lo dicho sin respuesta no se le pega a la de otro mensaje', textOf(dropped[2]) === 'Listo.', show(textOf(dropped[2])));
+
+  const again = new TranscriptMapper();
+  feeder(again).feed([spokenStep(0, context(asked, started))]);
+  again.reset();
+  check('163 empezar de nuevo no arrastra lo dicho', textOf(feeder(again).feed([planner(1, [], { content: 'Hola.' })])[0]) === 'Hola.');
+
+  const photo = { mime_type: 'image/png', uri: 'C:/Users/u/foto.png' };
+  const mixed = new TranscriptMapper();
+  const [withPhoto] = feeder(mixed).feed([spokenStep(0, context(asked), [audio[0], photo, { uri: 'C:/Users/u/otra.png' }])]);
+  check('163 una imagen de verdad sigue siendo una imagen, y se pide por su lugar', kindsOf(withPhoto) === 'image,image,text' && withPhoto.parts[0].index === 0 && same(mixed.getImageTargets('s0')?.contentMedia[0], { mimeType: 'image/png', uri: photo.uri }), show(withPhoto?.parts));
+
+  // El titulo de una conversacion que empezo hablando.
+  await writeTranscript(U(163), jsonl([spokenStep(0, instructions + context(asked, rephrased, started)), planner(1, [], { content: 'checkout.' })]));
+  const history = createAntigravityHistory({ catalog: new AntigravityCatalog({ platform: 'win32' }), signal: { subscribe: () => () => undefined }, platform: 'win32' });
+  await history.list();
+  const item = await history.item(U(163));
+  const scanned = item === null ? null : await history.scan(item);
+  check('163 el titulo de una conversacion que empezo hablando es lo que dijo el usuario', scanned?.summary.title === 'In one sentence, what does this project do?', show(scanned?.summary.title));
+}
+
 await rm(root, { recursive: true, force: true });
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
 process.exit(failures === 0 ? 0 : 1);
