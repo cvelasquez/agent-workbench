@@ -1037,6 +1037,11 @@ const keysAfterStart = (cli) => cli.typed.slice(1);
   assert.equal(spaceHoldMode(antigravity.modes), 'dictation', 'con los dos modos, Espacio dicta');
   assert.equal(spaceHoldMode([...antigravity.modes].reverse()), 'dictation', 'sin importar el orden');
   assert.equal(spaceHoldMode(codex.modes), 'live', 'Codex solo tiene la voz en vivo');
+  // El boton de la voz en vivo ofrece Espacio solo donde Espacio la arranca: en Antigravity, dicta.
+  const view = readFileSync(new URL('../../web/src/Composer.tsx', import.meta.url), 'utf8');
+  assert.equal(view.match(/t\(control\.bySpace \? 'composer\.voice\.live' : 'composer\.voice\.liveButton'\)/g)?.length, 2);
+  assert.equal(view.match(/'composer\.voice\.live'/g)?.length, 2, 'y en ningun otro lado');
+  assert.ok(/bySpace: spaceHoldMode\(modes\) === mode/.test(readFileSync(new URL('../../web/src/useComposerVoice.ts', import.meta.url), 'utf8')));
   assert.equal(spaceHoldMode([]), null);
 }
 

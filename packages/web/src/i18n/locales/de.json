@@ -214,6 +214,7 @@
   "composer.voice.hold": "Zum Diktieren gedrückt halten. Die Leertaste gedrückt zu halten funktioniert auch.",
   "composer.voice.kept": "Das Diktat ist im Eingabefeld der CLI geblieben: Es konnte nicht hierher verschoben werden.",
   "composer.voice.live": "Live-Sprachchat starten. Die Leertaste gedrückt zu halten funktioniert auch.",
+  "composer.voice.liveButton": "Live-Sprachchat starten.",
   "composer.voice.noSpeech": "Es wurde keine Sprache erkannt.",
   "composer.voice.off": "{{label}} hat die Aufnahme nicht gestartet: Das Sprachdiktat scheint ausgeschaltet zu sein.",
   "composer.voice.stop": "Spracheingabe beenden",

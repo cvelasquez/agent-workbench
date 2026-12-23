@@ -205,6 +205,7 @@
   "composer.voice.hold": "押したまま話してください。スペースキーの長押しでも使えます。",
   "composer.voice.kept": "音声入力の内容はCLIの入力欄に残っています。ここへ移せませんでした。",
   "composer.voice.live": "音声ライブチャットを開始。スペースキーの長押しでも開始できます。",
+  "composer.voice.liveButton": "音声ライブチャットを開始。",
   "composer.voice.noSpeech": "音声が検出されませんでした。",
   "composer.voice.off": "{{label}} の録音が始まりませんでした。音声入力がオフになっているようです。",
   "composer.voice.stop": "音声入力を停止",

@@ -1184,7 +1184,7 @@ export function Composer({
                     ? t('composer.voice.transcribing')
                     : control.mode === 'dictation'
                       ? t('composer.voice.dictate')
-                      : t('composer.voice.live')
+                      : t(control.bySpace ? 'composer.voice.live' : 'composer.voice.liveButton')
             }
             aria-pressed={control.active}
             aria-busy={control.busy}
@@ -1199,7 +1199,7 @@ export function Composer({
                       ? t('composer.voice.blocked')
                       : control.hold
                         ? t('composer.voice.hold')
-                        : t('composer.voice.live')
+                        : t(control.bySpace ? 'composer.voice.live' : 'composer.voice.liveButton')
             }
             {...control.props}
           >

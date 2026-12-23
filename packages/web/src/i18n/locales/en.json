@@ -214,6 +214,7 @@
   "composer.voice.hold": "Hold to dictate. Holding Space works too.",
   "composer.voice.kept": "The dictation stayed in the CLI's box: it couldn't be moved here.",
   "composer.voice.live": "Start live voice chat. Holding Space works too.",
+  "composer.voice.liveButton": "Start live voice chat.",
   "composer.voice.noSpeech": "No speech was detected.",
   "composer.voice.off": "{{label}} didn’t start recording: its voice dictation seems to be off.",
   "composer.voice.stop": "Stop voice input",

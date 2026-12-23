@@ -205,6 +205,7 @@
   "composer.voice.hold": "누른 채로 말하세요. 스페이스바를 길게 눌러도 됩니다.",
   "composer.voice.kept": "받아쓴 내용이 CLI 입력란에 남아 있습니다. 여기로 옮기지 못했습니다.",
   "composer.voice.live": "실시간 음성 채팅 시작. 스페이스바를 길게 눌러도 됩니다.",
+  "composer.voice.liveButton": "실시간 음성 채팅 시작.",
   "composer.voice.noSpeech": "음성이 감지되지 않았습니다.",
   "composer.voice.off": "{{label}}에서 녹음이 시작되지 않았습니다. 음성 받아쓰기가 꺼져 있는 것 같습니다.",
   "composer.voice.stop": "음성 입력 중지",

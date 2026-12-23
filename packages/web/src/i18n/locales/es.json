@@ -214,6 +214,7 @@
   "composer.voice.hold": "Mantén pulsado para dictar. También puedes mantener Espacio.",
   "composer.voice.kept": "El dictado quedó en la caja de la CLI: no se pudo traer aquí.",
   "composer.voice.live": "Iniciar chat de voz en vivo. También puedes mantener Espacio.",
+  "composer.voice.liveButton": "Iniciar chat de voz en vivo.",
   "composer.voice.noSpeech": "No se detectó voz.",
   "composer.voice.off": "{{label}} no empezó a grabar: su dictado por voz parece apagado.",
   "composer.voice.stop": "Detener la entrada de voz",

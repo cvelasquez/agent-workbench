@@ -214,6 +214,7 @@
   "composer.voice.hold": "Mantenha pressionado para ditar. Manter a barra de espaço também funciona.",
   "composer.voice.kept": "O ditado ficou na caixa da CLI: não foi possível trazê-lo para cá.",
   "composer.voice.live": "Iniciar conversa por voz ao vivo. Manter a barra de espaço também funciona.",
+  "composer.voice.liveButton": "Iniciar conversa por voz ao vivo.",
   "composer.voice.noSpeech": "Nenhuma fala foi detectada.",
   "composer.voice.off": "{{label}} não começou a gravar: o ditado por voz parece estar desligado.",
   "composer.voice.stop": "Parar entrada por voz",

@@ -205,6 +205,7 @@
   "composer.voice.hold": "按住即可听写，也可以按住空格键。",
   "composer.voice.kept": "听写内容仍留在 CLI 的输入框中，未能移到这里。",
   "composer.voice.live": "开始实时语音聊天，也可以按住空格键。",
+  "composer.voice.liveButton": "开始实时语音聊天。",
   "composer.voice.noSpeech": "未检测到语音。",
   "composer.voice.off": "{{label}} 没有开始录音：它的语音听写似乎已关闭。",
   "composer.voice.stop": "停止语音输入",

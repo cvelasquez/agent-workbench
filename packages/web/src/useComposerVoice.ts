@@ -86,6 +86,8 @@ export interface VoiceControl {
   mode: NativeVoiceMode;
   /** Se mantiene apretado (dictado), en vez de un clic para arrancar y otro para parar. */
   hold: boolean;
+  /** Mantener Espacio en el cuadro arranca este modo. De una CLI que tiene los dos, el dictado. */
+  bySpace: boolean;
   /** Grabando o en vivo ahora: el boton va en rojo. */
   active: boolean;
   /** La CLI esta transcribiendo lo dictado, o todavia no colgo. */
@@ -348,7 +350,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
             if (!hold) toggle(mode);
           },
         };
-        return { mode, hold, active, busy, ending, disabled: !active && off, props };
+        return { mode, hold, bySpace: spaceHoldMode(modes) === mode, active, busy, ending, disabled: !active && off, props };
       }),
     [blocked, disabled, finish, modes, shown.mode, shown.phase, start, toggle],
   );
