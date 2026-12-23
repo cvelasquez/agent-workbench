@@ -33,7 +33,6 @@
 
 import { bottomRows, codexBrowsing, composerFoot, composerRow } from './composer-box.js';
 import { codexMenuOpen } from './menu-screen.js';
-import { codexScreenStatus } from './screen-status.js';
 
 /** Lo que dice que Codex esta ocupado, en las ultimas lineas. */
 const BUSY = /esc to interrupt|Working \(|Waiting for startup|esc cancel/;
@@ -43,8 +42,6 @@ const FOOTER = /\? for shortcuts/;
 const COMPOSER = /^\s*›\s/;
 /** Placeholder measured on the empty startup composer in codex-cli 0.166.0. */
 const EMPTY_COMPOSER = /^\s*›\s+Ask Codex to do anything\s*$/;
-/** Un comando escrito en la caja. */
-const COMMAND = /^\s*›\s+\/\S/;
 
 /** La caja con su texto de ejemplo, y debajo un pie que se conoce aunque no diga "? for shortcuts" (§10.27). */
 function emptyBox(lines: readonly string[]): boolean {
@@ -70,18 +67,10 @@ export function codexEmptyComposerScreen(lines: readonly string[]): boolean {
 }
 
 /** The permissions command is also accepted while Codex is working. */
-export function codexPermissionComposerScreen(lines: readonly string[], requireEmpty = true): boolean {
+export function codexPermissionComposerScreen(lines: readonly string[]): boolean {
   if (codexMenuOpen(lines) || codexBrowsing(lines)) return false;
   const tail = bottomRows(lines);
   if (tail.some((line) => /Waiting for startup|esc cancel/.test(line))) return false;
-  // Al pegar el comando, Codex reemplaza los atajos por modelo y carpeta.
-  // Esa pantalla tambien acepta Enter; un dialogo sigue bloqueado.
-  if (!requireEmpty) {
-    const { activity } = codexScreenStatus(lines);
-    // Con una linea de estado del usuario el pie no dice nada que se conozca: alcanza con ver el comando.
-    if (activity === 'unknown') return COMMAND.test(lines[composerRow(lines)] ?? '');
-    return (activity === 'idle' || activity === 'busy') && tail.some((line) => COMPOSER.test(line));
-  }
   if (emptyBox(lines)) return true;
   const footer = tail.findIndex((line) => FOOTER.test(line));
   return footer > 0 && tail.slice(0, footer).some((line) => EMPTY_COMPOSER.test(line));

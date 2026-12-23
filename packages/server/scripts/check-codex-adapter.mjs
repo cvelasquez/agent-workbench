@@ -1202,9 +1202,6 @@ const { CodexRolloutSink } = await import('../src/agents/codex/rollout-sink.ts')
   none(each((state, screen) => codexPermissionComposerScreen(screen.lines) === (EMPTY.includes(state) || state === 'working')), 'F5 los permisos se piden con la caja vacia, tambien trabajando');
   check('F5 con la vista de volver atras no esta lista, aunque debajo se vea la caja vacia',
     ['cases110', 'long45', 'own74', 'off74'].every((group) => !codexReadyScreen(F[group].browsing.lines) && !codexPermissionComposerScreen(F[group].browsing.lines)));
-  // Un comando es una linea: los mensajes de varias filas no son de este camino.
-  none(each((state, screen, name) => ['typedHalf', 'typedWrapped'].includes(state) || codexPermissionComposerScreen(screen.lines, false) === (state === 'command' || !ODD.has(name))),
-    'F5 el Enter de los permisos: con el comando a la vista, aunque el pie no se conozca');
   const busyAbove = F.long45.working.lines;
   const working = busyAbove.findIndex((line) => /esc to interrupt/.test(line));
   const queued = [...busyAbove.slice(5, working + 1), '  • uno en cola', '  • otro en cola', '  • y otro mas', ...busyAbove.slice(working + 1)];
@@ -1233,7 +1230,7 @@ const { CodexRolloutSink } = await import('../src/agents/codex/rollout-sink.ts')
   const asFree = (lines) => {
     const { activity, waitingFor } = codexScreenStatus(lines);
     if (activity !== 'waiting' || waitingFor !== 'dialog open') return `${activity} ${waitingFor}`;
-    return codexReadyScreen(lines) || codexEmptyComposerScreen(lines) || codexPermissionComposerScreen(lines) || codexPermissionComposerScreen(lines, false) ? 'lista' : null;
+    return codexReadyScreen(lines) || codexEmptyComposerScreen(lines) || codexPermissionComposerScreen(lines) ? 'lista' : null;
   };
   const wrongOnes = (cases) => cases.flatMap(([name, lines]) => { const wrong = asFree(lines); return wrong === null ? [] : [`${name}: ${wrong}`]; });
   none(wrongOnes(floating.map(([name, { lines }]) => [name, lines])), 'F6 con un dialogo centrado Codex espera, y no se le escribe nada');
@@ -1286,11 +1283,18 @@ const { CodexRolloutSink } = await import('../src/agents/codex/rollout-sink.ts')
   check('F7 ningun menu ni dialogo muestra lo pegado',
     Object.values(MENUS).every(({ lines }) => !showsWritten(lines, ['haz algo, por favor'])) && Object.values(D).flatMap((states) => Object.values(states)).every(({ clean }) => !showsWritten(clean, ['hola que tal'])));
 }
-// El cableado de los permisos: la caja vacia se pide solo antes de la primera pieza, y la guarda de siempre recibe lo ya escrito (§10.27).
+/*
+  El cableado de los permisos (§10.27): la caja vacia se mira una sola vez, antes de escribir. Con el comando ya escrito
+  decide la guarda de siempre, que espera mientras Codex lo dibuja: mirar otra vez dejaba "› /" en la caja, sin su Enter,
+  en una PC ocupada.
+*/
 {
   const socket = await (await import('node:fs/promises')).readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
-  check('F8 el selector de permisos pide la caja vacia solo antes de escribir', /plan\.pieceGuard = async \(written\)[\s\S]{0,2000}?ready = codexPermissionComposerScreen\(lines, written\.length === 0\);/.test(socket));
-  check('F8 y le pasa a la guarda de siempre lo que ya escribio', /if \(normalGuard !== undefined && !\(await normalGuard\(written\)\)\) \{/.test(socket));
+  const picker = socket.slice(socket.indexOf("case 'agent.codexPermissions'"), socket.indexOf("case 'agent.mode'"));
+  check('F8 el selector de permisos mira la caja vacia solo antes de escribir',
+    /if \(written\.length === 0 && !\(await emptyBox\(\)\)\) \{ reason = 'not-ready'; return false; \}/.test(picker) && picker.split('codexPermissionComposerScreen(').length === 2);
+  check('F8 y le pasa a la guarda de siempre lo que ya escribio', /if \(normalGuard !== undefined && !\(await normalGuard\(written\)\)\) \{/.test(picker));
+  check('F8 frenado porque la pantalla no se reconoce, dice que Codex no esta lista y no que hay una herramienta abierta', /const notReady = [^;]*plan\.stoppedByUnknownActivity\(\);\s+reason = [^;]*notReady \? 'not-ready'/.test(picker));
 }
 // La tarjeta de la pregunta de Codex debe caducar al cerrarse la TUI o cambiar
 // la sesion; una tarjeta anterior nunca puede contestar la sesion siguiente.
@@ -4700,6 +4704,7 @@ const tab = (agent, cwd, kind = 'agent') => ({ kind, agent, cwd });
 // R52. Hito 52 (§10.18): la pantalla lista para un mensaje programado, y el turno abierto.
 {
   const { codexEmptyComposerScreen, codexPermissionComposerScreen, codexReadyScreen } = await import('../src/agents/codex/ready-screen.ts');
+  const { codexScreenStatus } = await import('../src/agents/codex/screen-status.ts');
   // Pantallas medidas con la 0.164 (medir-52.mjs), sin el banner de arriba.
   const ready = [
     '  >_ OpenAI Codex (v0.164.0)',
@@ -4755,9 +4760,9 @@ const tab = (agent, cwd, kind = 'agent') => ({ kind, agent, cwd });
     ' GPT-6.1-Sol high \u00b7 D:\\proyecto \u00b7 Permite cambiar permisos',
     ' 1 warning \u00b7 f2 to view',
   ];
-  check('permisos: envia Enter con el pie de modelo que reemplaza los atajos', codexPermissionComposerScreen(permissionTyped, false) === true);
+  check('permisos: con el pie de modelo que reemplaza los atajos se ve libre, y el Enter sale', codexScreenStatus(permissionTyped).activity === 'idle');
   check('permisos: el comando pegado no se confunde con una caja vacia', codexPermissionComposerScreen(permissionTyped) === false);
-  check('permisos: tampoco envia Enter en un menu', codexPermissionComposerScreen(menu, false) === false);
+  check('permisos: con un menu abierto no', codexScreenStatus(menu).activity === 'waiting');
   check('R52 lo escrito esperando el arranque del daemon: no', codexReadyScreen(coldTyped) === false);
   check('R52 un menu en lugar de la caja: no', codexReadyScreen(menu) === false);
   check('R52 pantalla vacia: no', codexReadyScreen([]) === false && codexReadyScreen(['', '']) === false);

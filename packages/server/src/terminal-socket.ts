@@ -2576,6 +2576,14 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
 
             let reason: CodexPermissionBlockReason = 'failed';
             const normalGuard = plan.pieceGuard;
+            const emptyBox = async (): Promise<boolean> => {
+              const screen = registry.watchScreen(terminalId);
+              try {
+                return screen !== null && codexPermissionComposerScreen(await screen.lines());
+              } finally {
+                screen?.dispose();
+              }
+            };
             plan.pieceGuard = async (written): Promise<boolean> => {
               const current = registry.get(terminalId);
               const currentAdapter = adapterOf(terminalId);
@@ -2593,18 +2601,11 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
                 reason = 'waiting';
                 return false;
               }
-              const screen = registry.watchScreen(terminalId);
-              if (screen === null) { reason = 'not-ready'; return false; }
-              let ready = false;
-              try {
-                const lines = await screen.lines();
-                ready = codexPermissionComposerScreen(lines, written.length === 0);
-              } finally {
-                screen.dispose();
-              }
-              if (!ready) { reason = 'not-ready'; return false; }
+              // Con el comando ya escrito decide la guarda de siempre, que espera mientras Codex lo dibuja (§10.27).
+              if (written.length === 0 && !(await emptyBox())) { reason = 'not-ready'; return false; }
               if (normalGuard !== undefined && !(await normalGuard(written))) {
-                reason = plan.stoppedByWaiting() ? 'waiting' : plan.stoppedByDialog() || plan.stoppedByStartup() ? 'not-ready' : 'tool-pending';
+                const notReady = plan.stoppedByDialog() || plan.stoppedByStartup() || plan.stoppedByUnknownActivity();
+                reason = plan.stoppedByWaiting() ? 'waiting' : notReady ? 'not-ready' : 'tool-pending';
                 return false;
               }
               return true;
