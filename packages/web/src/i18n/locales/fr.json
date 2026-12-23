@@ -208,6 +208,7 @@
   "composer.voice.asked": "La demande d’activation a été envoyée à {{label}}. Maintenez de nouveau pour dicter. La langue se choisit avec {{command}}, dans la CLI.",
   "composer.voice.blocked": "Répondez d’abord à la question ouverte dans la CLI avant de dicter.",
   "composer.voice.dictate": "Dicter par la voix",
+  "composer.voice.ended": "La conversation vocale s’est terminée. Si vous n’y avez pas mis fin, l’onglet CLI en donne peut-être la raison.",
   "composer.voice.hangUpPrompt": "Le micro est toujours ouvert : la CLI ne peut pas terminer la conversation vocale tant qu’elle attend une réponse. Répondez-y et elle se terminera toute seule.",
   "composer.voice.hangUpStuck": "Le micro est toujours ouvert : la conversation vocale ne s’est pas terminée. Terminez-la dans la CLI.",
   "composer.voice.hangingUp": "Fin de la conversation vocale…",

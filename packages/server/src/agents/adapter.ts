@@ -1173,14 +1173,21 @@ export interface NativeVoiceDictation {
 }
 
 /**
- * Una charla en vivo que se cuelga mirando la pantalla (23-12-2026, §5.3.3): con
- * un permiso abierto la CLI no cuelga, y las teclas las recibe el permiso.
+ * Una charla en vivo que se cuelga mirando la pantalla (23-12-2026, §5.3.3). A
+ * ciegas no se puede: con un permiso abierto las teclas las recibe el permiso
+ * (Antigravity), y con la charla ya cortada la que cuelga abre otra (Codex).
  */
 export interface NativeVoiceCall {
   /** Si la charla sigue abierta. null si algo tapa la caja (un permiso, un panel) y la pantalla no lo dice. */
   isLive(lines: readonly string[]): boolean | null;
   /** La tecla que cuelga. Medida: con un permiso abierto no lo contesta. */
   readonly hangUpKey: string;
+  /**
+   * Como empieza el titulo de la terminal mientras el microfono escucha, si la CLI
+   * lo dice ahi: se ve tambien con algo que tapa la caja, y entonces la tecla que
+   * cuelga tiene que servir igual. Que falte no prueba nada por si solo.
+   */
+  readonly openTitle?: RegExp;
 }
 
 /** Como se lee una caja de la que la CLI muestra solo una parte (§5.3.3). */

@@ -1177,6 +1177,7 @@ export class TerminalRegistry extends EventEmitter {
         syncSize();
         return screen.splitByInverse?.() ?? Promise.resolve({ lines: [], inverse: [] });
       },
+      title: () => screen.title(),
       dispose: () => {
         entry.listeners.delete(listener);
         screen.dispose();

@@ -208,6 +208,7 @@
   "composer.voice.asked": "Foi pedido ao {{label}} que ligue o ditado. Mantenha pressionado de novo para ditar. O idioma é escolhido com {{command}}, na CLI.",
   "composer.voice.blocked": "Responda primeiro à pergunta aberta na CLI antes de ditar.",
   "composer.voice.dictate": "Ditado por voz",
+  "composer.voice.ended": "A conversa por voz terminou. Se não foi você que a encerrou, a aba CLI pode dizer por quê.",
   "composer.voice.hangUpPrompt": "O microfone continua aberto: a CLI não consegue encerrar a conversa por voz enquanto aguarda uma resposta. Responda e ela se encerra sozinha.",
   "composer.voice.hangUpStuck": "O microfone continua aberto: a conversa por voz não foi encerrada. Encerre-a na CLI.",
   "composer.voice.hangingUp": "Encerrando a conversa por voz…",

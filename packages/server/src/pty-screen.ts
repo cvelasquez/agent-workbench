@@ -46,6 +46,12 @@ export interface PtyScreen {
    * (hito 64, §10.26): ni un `❯` ni otro color, solo el inverso.
    */
   splitByInverse?(): Promise<InverseSplit>;
+  /**
+   * El titulo que la CLI le puso a su terminal (OSC 0 o 2), hasta donde llego la
+   * ultima lectura: Codex dice ahi que su microfono escucha, tambien con un
+   * permiso que tapa la caja (§5.3.3). Vacio sin ninguno en lo que se recibio.
+   */
+  title(): string;
   dispose(): void;
 }
 
@@ -123,6 +129,8 @@ export function createPtyScreen(cols: number, rows: number, replay: string): Pty
   // `buffer` es API propuesta en la version sin pantalla: sin esto, leer lanza.
   const term = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
   let disposed = false;
+  let title = '';
+  term.onTitleChange((next) => { title = next; });
   if (replay.length > 0) term.write(replay);
   const read = <T>(
     render: (line: BufferLine, cell: BufferCell) => T,
@@ -186,6 +194,7 @@ export function createPtyScreen(cols: number, rows: number, replay: string): Pty
       const split = await read<[string, string]>((line, cell) => inverseLine(line, term.cols, cell), ['', '']);
       return { lines: split.map(([text]) => text), inverse: split.map(([, inverse]) => inverse) };
     },
+    title: () => title,
     dispose() {
       if (disposed) return;
       disposed = true;

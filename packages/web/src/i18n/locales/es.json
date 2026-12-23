@@ -208,6 +208,7 @@
   "composer.voice.asked": "Se le pidió a {{label}} que lo encienda. Mantén pulsado otra vez para dictar. El idioma se elige con {{command}}, en la CLI.",
   "composer.voice.blocked": "Resuelve primero la pregunta abierta en la CLI.",
   "composer.voice.dictate": "Dictar por voz",
+  "composer.voice.ended": "El chat de voz terminó. Si no lo colgaste tú, la solapa CLI puede decir por qué.",
   "composer.voice.hangUpPrompt": "El micrófono sigue abierto: la CLI no puede colgar el chat de voz mientras espera una respuesta. Contéstala y se cuelga solo.",
   "composer.voice.hangUpStuck": "El micrófono sigue abierto: el chat de voz no se colgó. Cuélgalo en la CLI.",
   "composer.voice.hangingUp": "Colgando el chat de voz…",

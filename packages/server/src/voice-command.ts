@@ -1,13 +1,15 @@
 /**
- * La voz que se arranca con un comando (Antigravity), manejada mirando la
- * pantalla (23-12-2026, §5.3.3).
+ * La voz que arranca de una vez (Antigravity y la charla de Codex), manejada
+ * mirando la pantalla (23-12-2026, §5.3.3).
  *
- * La app la terminaba a ciegas: `/voice stop` y Enter para la charla en vivo,
- * Enter o Esc para el dictado. Con un permiso abierto ese Enter **aprobaba el
- * comando pendiente**, y la charla seguia con el microfono abierto y el boton
- * apagado. Aca ninguna tecla sale sin ver antes quien la va a recibir.
+ * La app la terminaba a ciegas. En Antigravity, con `/voice stop` y Enter para la
+ * charla en vivo, y Enter o Esc para el dictado: con un permiso abierto ese Enter
+ * **aprobaba el comando pendiente**, y la charla seguia con el microfono abierto y
+ * el boton apagado. En Codex, con F8: si la charla ya se habia cortado sola,
+ * **abria otra**. Aca ninguna tecla sale sin ver antes quien la va a recibir.
  *
- * Medido con la 1.6.3 (pantallas en `fixtures/voice-call-screens.mjs`):
+ * Lo de Codex esta en `agents/codex/voice-call.ts`. Lo de Antigravity, medido con
+ * la 1.6.3 (pantallas en `fixtures/voice-call-screens.mjs`):
  *
  *  - **La charla** se cuelga con F7 en cualquier estado con la caja a la vista
  *    (quieta, con algo escrito, trabajando), sin tocar lo escrito ni cortar al
@@ -54,9 +56,19 @@ interface CommandIo {
   alive(): boolean;
 }
 
+/**
+ * Si la charla se ve abierta: por el titulo de la terminal, que nada tapa, o por
+ * la caja. null si algo la tapa y nadie lo dice.
+ */
+export function callIsLive(spec: NativeVoiceCall, lines: readonly string[], title: string): boolean | null {
+  return spec.openTitle?.test(title) === true || spec.isLive(lines);
+}
+
 export interface CallIo extends CommandIo {
   /** La pantalla de la CLI, de arriba abajo. */
   lines(): Promise<readonly string[]>;
+  /** El titulo de su terminal, de esa misma lectura. */
+  title(): string;
   /** Ya se pidio colgar. */
   asked(): boolean;
   /** Se pidio colgar y sigue abierta: por que. Una vez por motivo. */
@@ -69,9 +81,11 @@ export interface CallTiming {
   endedMs: number;
   /** Lo mismo sin haberlo pedido: se colgo en la CLI, o se corto. Mas largo, para no creerle a un redibujo. */
   lostMs: number;
-  /** Cuanto puede tardar en dibujarse una charla recien pedida. */
+  /** Pedido colgar, cuanto se le da a una recien pedida para que se dibuje. */
   startGraceMs: number;
-  /** Cada cuanto se insiste con la tecla. */
+  /** Sin haberlo pedido, cuanto se espera a verla: despues, no arranco. */
+  unseenMs: number;
+  /** Cada cuanto se insiste con la tecla. No muy seguido: la que tambien abre, repetida antes de tiempo, la reabre. */
   retryMs: number;
   /** Cuanto tiene que estar tapada para decirlo: menos es un redibujo. */
   coveredMs: number;
@@ -84,22 +98,27 @@ export const CALL_TIMING: CallTiming = {
   endedMs: 300,
   lostMs: 1_500,
   startGraceMs: 4_000,
-  retryMs: 1_200,
+  unseenMs: 6_000,
+  retryMs: 2_000,
   coveredMs: 400,
   stuckMs: 4_000,
 };
 
 /**
  * Sigue una charla en vivo hasta que termina: porque se pidio colgarla, porque
- * se colgo en la CLI o porque la CLI ya no esta.
+ * se colgo o se corto en la CLI, porque no llego a arrancar o porque la CLI ya no
+ * esta.
  *
  * Colgar no se da por hecho al apretar la tecla: se espera a verla colgada, y
  * con algo que tapa la caja se espera a que se destape, sin plazo. Mientras
- * tanto el microfono sigue abierto, y se dice (`onWaiting`).
+ * tanto el microfono sigue abierto, y se dice (`onWaiting`). Si la CLI lo cuenta
+ * en el titulo de su terminal (Codex) no hay que esperar: nada lo tapa.
  */
 export async function followCall(spec: NativeVoiceCall, io: CallIo, timing: CallTiming = CALL_TIMING): Promise<void> {
   const startedAt = io.now();
   let seen = false;
+  // El titulo venia diciendo que el microfono escucha: con la caja tapada, que deje de decirlo es que termino.
+  let titled = false;
   let coveredSince: number | null = null;
   let missingSince: number | null = null;
   let pressedAt: number | null = null;
@@ -112,7 +131,12 @@ export async function followCall(spec: NativeVoiceCall, io: CallIo, timing: Call
   };
 
   while (io.alive()) {
-    const live = spec.isLive(await io.lines());
+    const box = spec.isLive(await io.lines());
+    const listening = spec.openTitle?.test(io.title()) === true;
+    if (listening) titled = true;
+    // Abierta y sin ese titulo: silenciada, o el usuario lo quito. Ahi callarse no dice nada.
+    else if (box === true) titled = false;
+    const live = listening || (box ?? (titled ? false : null));
     const now = io.now();
     const asked = io.asked();
     if (live !== false) missingSince = null;
@@ -127,16 +151,17 @@ export async function followCall(spec: NativeVoiceCall, io: CallIo, timing: Call
       if (asked) {
         tryingSince ??= now;
         if (pressedAt === null || now - pressedAt >= timing.retryMs) {
-          pressedAt = now;
           await io.write(spec.hangUpKey);
+          // Desde que salio, y no desde que se pidio: pudo esperar su turno detras de un mensaje largo.
+          pressedAt = io.now();
         }
         if (now - tryingSince >= timing.stuckMs) tell('stuck');
       }
     } else {
       missingSince ??= now;
-      const missing = now - missingSince;
+      const gone = now - missingSince >= (asked ? timing.endedMs : timing.lostMs);
       // La que no llego a verse puede estar por dibujarse: sin esperarla quedaria abierta sin que nadie lo sepa.
-      if (asked ? missing >= timing.endedMs && (seen || now - startedAt >= timing.startGraceMs) : seen && missing >= timing.lostMs) return;
+      if (gone && (seen || now - startedAt >= (asked ? timing.startGraceMs : timing.unseenMs))) return;
     }
     await io.wait(timing.pollMs);
   }

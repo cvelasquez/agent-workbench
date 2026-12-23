@@ -38,6 +38,7 @@ import { codexScreenStatus, CodexScreenStatus } from './screen-status.js';
 import { createCodexScreenQuestions } from './question-screen.js';
 import { CODEX_DRAFT_STASH } from './draft-box.js';
 import { createCodexRewind } from './rewind.js';
+import { CODEX_VOICE_CALL } from './voice-call.js';
 import { loadCodexModels, supportsCodexModelCommand, supportsCodexPermissionCommand } from './catalog.js';
 import { codexQueueLauncher, queueCodexText, supportsCodexQueue, type CodexQueueLauncher } from './queue.js';
 import { prewarmCodexDaemon, type CodexDaemonPrewarmer } from './daemon.js';
@@ -256,6 +257,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): AgentAdap
       return { ...base, models, efforts: levels.map((value) => ({ value, label: value })) };
     },
     input: CODEX_INPUT,
+    nativeVoiceCall: CODEX_VOICE_CALL,
 
     locate: async () => {
       location = await locateCommand(CODEX_COMMAND);

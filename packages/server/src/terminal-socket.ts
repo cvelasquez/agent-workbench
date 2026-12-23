@@ -125,7 +125,7 @@ import { TerminalOpenError, type OutputListener, type TerminalRegistry } from '.
 import { chooseHelpAgent, type HelpProject } from './help-project.js';
 import { TerminalWriteQueue, type PieceWriter } from './terminal-write-queue.js';
 import { NativeVoiceController, type CommandVoice } from './native-voice.js';
-import { collectCommandDictation, endCommandDictation, followCall, voiceCommandBlocker } from './voice-command.js';
+import { callIsLive, collectCommandDictation, endCommandDictation, followCall, voiceCommandBlocker } from './voice-command.js';
 import {
   HOLD_TIMING,
   cancelHeld,
@@ -1056,6 +1056,21 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     now: Date.now,
   };
 
+  /**
+   * La CLI ya tiene una charla abierta: el usuario la arranco en su terminal
+   * (23-12-2026). Con la tecla que tambien cuelga (F8), pedirla la cerraria.
+   */
+  const liveCallOpen = async (terminalId: TerminalId): Promise<boolean> => {
+    const call = adapterOf(terminalId)?.nativeVoiceCall;
+    const screen = call === undefined ? null : registry.watchScreen(terminalId);
+    if (call === undefined || screen === null) return false;
+    try {
+      return callIsLive(call, await screen.lines(), screen.title()) === true;
+    } finally {
+      screen.dispose();
+    }
+  };
+
   const nativeVoiceStartRefusal = async (terminalId: TerminalId, mode: 'dictation' | 'live'): Promise<ServerText | null> => {
     const adapter = adapterOf(terminalId);
     if (adapter === null) return null;
@@ -1130,6 +1145,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     }
     let refusal: ServerText | null = null;
     void nativeVoice.start(terminalId, socket, mode, async () => {
+      if (mode === 'live' && (await liveCallOpen(terminalId))) return 'running';
       refusal = await nativeVoiceStartRefusal(terminalId, mode);
       return refusal === null;
     }).then((started) => {
@@ -1297,10 +1313,11 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
   };
 
   /*
-    Una voz que arranco con un comando (Antigravity), hasta que termina
+    Una voz que arranco de una vez (Antigravity, Codex), hasta que termina
     (23-12-2026, §5.3.3). Se la mira mientras dura: la tecla que la termina sale de
     lo que hay en la pantalla, porque con un permiso abierto la recibiria el
-    permiso. Sigue aunque la ventana que la pidio se haya ido.
+    permiso, y con la charla ya cortada abriria otra. Sigue aunque la ventana que la
+    pidio se haya ido.
   */
   const followCommandVoice = async (terminalId: TerminalId, voice: CommandVoice): Promise<void> => {
     const socket = voice.owner as WebSocket;
@@ -1321,6 +1338,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
         await followCall(call, {
           ...io,
           lines: () => screen.lines(),
+          title: () => screen.title(),
           asked: () => voice.order !== null,
           onWaiting: (wait) => {
             hangingUp.set(terminalId, wait);

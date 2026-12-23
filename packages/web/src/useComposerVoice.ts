@@ -14,8 +14,9 @@
  *    (`agent.voice.partial`, 03-12-2026) y el cuadro lo pinta en gris: `partial`.
  *  - **En vivo** (Codex, Antigravity): un clic arranca y otro detiene. Colgar no
  *    se da por hecho: el boton sigue en rojo hasta que el servidor avisa que la
- *    CLI colgo. Con un permiso abierto no cuelga hasta que se conteste, y el
- *    cuadro lo dice (`hangUp`, 23-12-2026): el microfono sigue abierto.
+ *    CLI colgo. Con un permiso abierto puede no colgar hasta que se conteste, y el
+ *    cuadro lo dice (`hangUp`, 23-12-2026): el microfono sigue abierto. Si termina
+ *    sin que se pida aca, tambien se dice (`ended`).
  *
  * Sacado de `Composer.tsx` porque el gesto de mantener Espacio se engancha a las
  * teclas del cuadro, que se declaran antes que el resto de la voz.
@@ -27,12 +28,14 @@ import {
   SpaceHoldGesture,
   VOICE_IDLE,
   acceptsPartial,
+  endNotice,
   isHoldControl,
   microphoneMode,
   shownVoice,
   spaceHoldMode,
   voiceAfterOrder,
   voiceNoticeMs,
+  type OwnVoice,
   type SpaceSnapshot,
   type VoiceNotice,
   type VoicePhase,
@@ -45,9 +48,8 @@ export type { VoicePhase };
 /** Si el servidor nunca contesta (un corte de red), el boton no queda ocupado para siempre. */
 const WAITING_FAILSAFE_MS = 30_000;
 
-interface VoiceSession {
+interface VoiceSession extends OwnVoice {
   terminalId: TerminalId;
-  mode: NativeVoiceMode;
   hold: boolean;
   /** Arranco por mantener Espacio en el cuadro, no por el boton. */
   bySpace: boolean;
@@ -172,7 +174,7 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
       const option = capability.modes.find((item) => item.mode === wanted);
       if (option === undefined || (wanted === 'dictation' && stuck)) return false;
       if (!connection.send({ type: 'agent.voice', terminalId: id, mode: wanted, action: 'start' })) return false;
-      session.current = { terminalId: id, mode: wanted, hold: isHoldControl(option.control), bySpace };
+      session.current = { terminalId: id, mode: wanted, started: false, hold: isHoldControl(option.control), bySpace };
       setNotice(null);
       setPartial(null);
       setState({ phase: 'listening', mode: wanted });
@@ -262,10 +264,16 @@ export function useComposerVoice(options: UseComposerVoiceOptions): ComposerVoic
     });
     const removeMessages = connection.onMessage((message) => {
       if (message.type === 'agent.voice.status') {
-        if (message.terminalId !== latest.current.terminalId || message.active) return;
+        if (message.terminalId !== latest.current.terminalId) return;
         const current = session.current;
+        if (message.active) {
+          if (current !== null && current.mode === message.mode) current.started = true;
+          return;
+        }
+        const told = endNotice(current, message.mode);
         if (current !== null && current.mode === message.mode) session.current = null;
         setState(message.transcribing === true ? { phase: 'transcribing', mode: message.mode } : VOICE_IDLE);
+        if (told !== null) setNotice(told);
         return;
       }
       if (message.type === 'agent.voice.partial') {

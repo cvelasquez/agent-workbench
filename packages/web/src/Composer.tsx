@@ -1386,12 +1386,13 @@ export function Composer({
       )}
 
       {/*
-        Un dictado que no llego al cuadro. "Mantén pulsado" y "ya se le pidió" no
-        son fallos: van con el acento, como el aviso de una continuacion.
+        Un dictado que no llego al cuadro, o una charla que termino sola. "Mantén
+        pulsado", "ya se le pidió" y "terminó" no son fallos: van con el acento,
+        como el aviso de una continuacion.
       */}
       {voice.notice !== null && (
         <div
-          className={`${voice.notice === 'short' || voice.notice === 'asked' ? 'handoff-notice' : 'composer-problem'} composer-voice-notice`}
+          className={`${voice.notice === 'short' || voice.notice === 'asked' || voice.notice === 'ended' ? 'handoff-notice' : 'composer-problem'} composer-voice-notice`}
           role="status"
         >
           <span className="composer-voice-notice-text">
@@ -1401,9 +1402,11 @@ export function Composer({
                 ? t('composer.voice.kept')
                 : voice.notice === 'short'
                   ? t('composer.voice.hold')
-                  : voice.notice === 'off'
-                    ? t('composer.voice.off', { label: voiceSetup?.label ?? '' })
-                    : t('composer.voice.asked', { label: voiceSetup?.label ?? '', command: voiceSetup?.language ?? '' })}
+                  : voice.notice === 'ended'
+                    ? t('composer.voice.ended')
+                    : voice.notice === 'off'
+                      ? t('composer.voice.off', { label: voiceSetup?.label ?? '' })
+                      : t('composer.voice.asked', { label: voiceSetup?.label ?? '', command: voiceSetup?.language ?? '' })}
           </span>
           {voice.notice === 'off' && voiceSetup !== null && (
             <button

@@ -22,9 +22,10 @@ export const HOLD_TO_TALK_MS = 1_000;
 
 /**
  * Lo que se le dice al usuario de un dictado que no llego al cuadro. `asked`: se
- * uso el boton del aviso, y a la CLI ya se le pidio que lo encienda.
+ * uso el boton del aviso, y a la CLI ya se le pidio que lo encienda. `ended`: la
+ * charla en vivo termino sin que se pidiera aca.
  */
-export type VoiceNotice = Exclude<VoiceDictationOutcome, 'text'> | 'asked';
+export type VoiceNotice = Exclude<VoiceDictationOutcome, 'text'> | 'asked' | 'ended';
 
 /**
  * Cuanto dura el aviso, o null si se queda hasta que se usa o se cierra: el del
@@ -32,7 +33,23 @@ export type VoiceNotice = Exclude<VoiceDictationOutcome, 'text'> | 'asked';
  */
 export function voiceNoticeMs(notice: VoiceNotice): number | null {
   if (notice === 'off') return null;
-  return notice === 'asked' ? 12_000 : 5_000;
+  return notice === 'asked' || notice === 'ended' ? 12_000 : 5_000;
+}
+
+/** La voz que tiene esta ventana, y si el servidor ya dijo que arranco. */
+export interface OwnVoice {
+  mode: NativeVoiceMode;
+  started: boolean;
+}
+
+/**
+ * El aviso cuando el servidor dice que una voz ya no esta. Una charla que habia
+ * arrancado y que esta ventana no pidio colgar se corto sola, o la colgaron en la
+ * CLI (23-12-2026). Medido: cuando el servicio la rechaza, Codex la abre y se cae
+ * a los dos segundos, y el boton se apagaba sin decir nada. null: nada que decir.
+ */
+export function endNotice(own: OwnVoice | null, ended: NativeVoiceMode): VoiceNotice | null {
+  return own !== null && own.started && own.mode === 'live' && ended === 'live' ? 'ended' : null;
 }
 
 /**

@@ -199,6 +199,7 @@
   "composer.voice.asked": "已请求 {{label}} 开启听写。请再次按住进行听写。语言可在 CLI 中用 {{command}} 设置。",
   "composer.voice.blocked": "请先在 CLI 中回答待处理的问题，再开始听写。",
   "composer.voice.dictate": "语音听写",
+  "composer.voice.ended": "语音聊天已结束。如果不是你结束的，CLI 标签页中可能会显示原因。",
   "composer.voice.hangUpPrompt": "麦克风仍处于开启状态：CLI 在等待回答时无法结束语音聊天。回答后会自动结束。",
   "composer.voice.hangUpStuck": "麦克风仍处于开启状态：语音聊天未能结束，请在 CLI 中结束。",
   "composer.voice.hangingUp": "正在结束语音聊天…",

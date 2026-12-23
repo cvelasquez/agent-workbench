@@ -21,11 +21,14 @@ import {
 } from '../src/voice-dictation.ts';
 import {
   CALL_TIMING,
+  callIsLive,
   collectCommandDictation,
   endCommandDictation,
   followCall,
   voiceCommandBlocker,
 } from '../src/voice-command.ts';
+import { CODEX_MENU_SCREENS } from './fixtures/codex-menu-screens.mjs';
+import * as codexCalls from './fixtures/codex-voice-screens.mjs';
 import * as calls from './fixtures/voice-call-screens.mjs';
 import * as live from './fixtures/voice-live-screens.mjs';
 import * as offScreens from './fixtures/voice-off-screens.mjs';
@@ -39,6 +42,7 @@ import {
   composerButtons,
   dictationInsertion,
   dictationPreview,
+  endNotice,
   isHoldControl,
   nextHangUps,
   shownVoice,
@@ -67,8 +71,10 @@ import {
 import {
   CODEX_NATIVE_VOICE,
   codexCapabilitiesForVersion,
+  createCodexAdapter,
   supportsCodexNativeVoiceVersion,
 } from '../src/agents/codex/index.ts';
+import { CODEX_VOICE_CALL } from '../src/agents/codex/voice-call.ts';
 
 const claude = { defaultMode: 'dictation', modes: [{ mode: 'dictation', control: 'claude-hold-space' }] };
 const antigravity = {
@@ -144,37 +150,49 @@ assert.deepEqual(writes.splice(0), [['claude', '\u001b']]);
 assert.equal(await controller.start('agy', socketA, 'dictation', async () => false), false);
 assert.equal(controller.isActive('agy'), false);
 assert.deepEqual(writes.splice(0), []);
-// Antigravity arranca con un comando, y lo que la termina no lo escribe el controlador: es de quien mira la pantalla.
-for (const [mode, command, leave, order] of [
-  ['dictation', '/voice dictate\r', () => controller.stop('agy', socketA, 'dictation'), 'stop'],
-  ['dictation', '/voice dictate\r', () => controller.stop('agy', socketA, 'dictation', true), 'cancel'],
-  ['live', '/voice live\r', () => controller.stop('agy', socketA, 'live'), 'stop'],
-  ['live', '/voice live\r', () => controller.releaseSocket(socketA), 'cancel'],
+// La voz de Antigravity y la de Codex arrancan de una vez, y lo que las termina no lo escribe el controlador: es de quien
+// mira la pantalla. Con F8 a ciegas, colgar una charla de Codex que ya se habia cortado abria otra (23-12-2026).
+for (const [tab, mode, command, leave, order] of [
+  ['agy', 'dictation', '/voice dictate\r', () => controller.stop('agy', socketA, 'dictation'), 'stop'],
+  ['agy', 'dictation', '/voice dictate\r', () => controller.stop('agy', socketA, 'dictation', true), 'cancel'],
+  ['agy', 'live', '/voice live\r', () => controller.stop('agy', socketA, 'live'), 'stop'],
+  ['agy', 'live', '/voice live\r', () => controller.releaseSocket(socketA), 'cancel'],
+  ['codex', 'live', '\u001b[19~', () => controller.stop('codex', socketA, 'live'), 'stop'],
+  ['codex', 'live', '\u001b[19~', () => controller.releaseSocket(socketA), 'cancel'],
 ]) {
-  assert.equal(await controller.start('agy', socketA, mode), true);
-  assert.deepEqual(writes.splice(0), [['agy', command]]);
+  assert.equal(await controller.start(tab, socketA, mode), true);
+  assert.deepEqual(writes.splice(0), [[tab, command]]);
+  assert.equal(await controller.start(tab, socketB, mode), false, 'otra ventana no arranca una encima');
   const [terminalId, voice, over] = followed.pop();
-  assert.deepEqual([terminalId, voice.owner, voice.mode, voice.order], ['agy', socketA, mode, null]);
+  assert.deepEqual([terminalId, voice.owner, voice.mode, voice.order], [tab, socketA, mode, null]);
   leave();
   assert.equal(voice.order, order);
   controller.releaseSocket(socketA);
   assert.equal(voice.order, order, 'vale la primera orden');
   assert.deepEqual(writes.splice(0), [], 'ni una tecla');
-  assert.equal(controller.isActive('agy'), true, 'sigue hasta que se la vea terminar');
-  assert.equal(await controller.start('agy', socketA, mode), false, 'y mientras tanto no arranca otra');
+  assert.equal(controller.isActive(tab), true, 'sigue hasta que se la vea terminar');
+  assert.equal(await controller.start(tab, socketA, mode), false, 'y mientras tanto no arranca otra');
   over();
   await Promise.resolve();
-  assert.equal(controller.isActive('agy'), false);
+  assert.equal(controller.isActive(tab), false);
 }
 
+// Una charla que ya estaba abierta en la CLI no se vuelve a pedir (con F8 se colgaria): se la sigue como a cualquiera.
+for (const tab of ['agy', 'codex']) {
+  assert.equal(await controller.start(tab, socketA, 'live', async () => 'running'), true);
+  assert.deepEqual(writes.splice(0), [], 'no se escribe nada');
+  const [terminalId, , over] = followed.pop();
+  assert.equal(terminalId, tab);
+  over();
+  await Promise.resolve();
+}
+// Cerrar la pestana no escribe nada: el proceso muere y con el su microfono (medido, 0,14 s).
 assert.equal(await controller.start('codex', socketA, 'live'), true);
 assert.deepEqual(writes.splice(0), [['codex', '\u001b[19~']]);
-assert.equal(await controller.start('codex', socketB, 'live'), false);
-assert.equal(controller.stop('codex', socketA, 'live'), true);
-assert.deepEqual(writes.splice(0), [['codex', '\u001b[19~']]);
-assert.equal(await controller.start('codex', socketA, 'live'), true);
 controller.releaseTerminal('codex');
-assert.deepEqual(writes.splice(0), [['codex', '\u001b[19~'], ['codex', '\u001b[19~']]);
+assert.deepEqual(writes.splice(0), []);
+assert.equal(controller.isActive('codex'), false);
+followed.length = 0;
 assert.equal(await controller.start('not-supported', socketA, 'live'), false);
 assert.equal(controller.isActive('not-supported'), false);
 
@@ -418,23 +436,12 @@ const F7_KEY = '\x1b[18~';
   assert.ok(/of hangingUp\) send\(socket, hangUpStatus\(terminalId, wait\)\)/.test(socket), 'una pagina que se recarga se entera de que el microfono sigue abierto');
 }
 
-/**
- * Antigravity en chico, como se midio con la 1.6.3: que hace cada tecla segun lo que tenga encima.
- *
- *  - Una grabacion recibe las teclas antes que el menu: Enter y F5 insertan, Esc descarta, lo demas se pierde.
- *  - La charla no: con un permiso abierto las teclas son del permiso. Enter lo aprueba, F7 no hace nada, y F5
- *    empieza una grabacion que no se ve.
- *  - Con la caja a la vista, F7 cuelga en cualquier estado y sin charla no hace nada; antes de que la charla
- *    arranque se pierde. Esc interrumpe al agente si trabaja.
- */
-function agyCli({ callMs = 400, voiceMs = 120, hangsWithF7 = true } = {}) {
+/** El reloj de una CLI simulada: que pasa en ella, y cuando. Correr sin fin es quedarse mirando para siempre. */
+function cliClock() {
   let clock = 0;
   const events = [];
-  const cli = {
-    draft: '', menu: false, working: false, call: false, recorder: 'off', spoken: 'hola',
-    approved: 0, rejected: 0, interrupted: 0, sent: [], typed: [], alive: true,
+  return {
     get clock() { return clock; },
-    get micOpen() { return cli.alive && (cli.call || cli.recorder !== 'off'); },
     at(ms, run) { events.push({ at: ms, run }); events.sort((a, b) => a.at - b.at); },
     advance(ms) {
       const until = clock + ms;
@@ -446,6 +453,27 @@ function agyCli({ callMs = 400, voiceMs = 120, hangsWithF7 = true } = {}) {
       }
       clock = until;
     },
+  };
+}
+
+/**
+ * Antigravity en chico, como se midio con la 1.6.3: que hace cada tecla segun lo que tenga encima.
+ *
+ *  - Una grabacion recibe las teclas antes que el menu: Enter y F5 insertan, Esc descarta, lo demas se pierde.
+ *  - La charla no: con un permiso abierto las teclas son del permiso. Enter lo aprueba, F7 no hace nada, y F5
+ *    empieza una grabacion que no se ve.
+ *  - Con la caja a la vista, F7 cuelga en cualquier estado y sin charla no hace nada; antes de que la charla
+ *    arranque se pierde. Esc interrumpe al agente si trabaja.
+ */
+function agyCli({ callMs = 400, voiceMs = 120, hangsWithF7 = true } = {}) {
+  const time = cliClock();
+  const cli = {
+    draft: '', menu: false, working: false, call: false, recorder: 'off', spoken: 'hola',
+    approved: 0, rejected: 0, interrupted: 0, sent: [], typed: [], alive: true,
+    get clock() { return time.clock; },
+    get micOpen() { return cli.alive && (cli.call || cli.recorder !== 'off'); },
+    at: time.at,
+    advance: time.advance,
     /** Lo que escribe la app. */
     write(data) {
       if (!cli.alive) return false;
@@ -480,15 +508,15 @@ function agyCli({ callMs = 400, voiceMs = 120, hangsWithF7 = true } = {}) {
       else if (key === '\r') {
         const said = cli.draft;
         cli.draft = '';
-        if (said === '/voice live') cli.at(clock + callMs, () => { cli.call = true; });
+        if (said === '/voice live') cli.at(time.clock + callMs, () => { cli.call = true; });
         else if (said === '/voice dictate') cli.record();
         else if (said === '/voice stop') cli.call = false;
         else if (said !== '') cli.sent.push(said);
       } else cli.draft += key;
     },
     record() {
-      cli.at(clock + voiceMs, () => { cli.recorder = 'connecting'; });
-      cli.at(clock + voiceMs + 700, () => { if (cli.recorder === 'connecting') cli.recorder = 'recording'; });
+      cli.at(time.clock + voiceMs, () => { cli.recorder = 'connecting'; });
+      cli.at(time.clock + voiceMs + 700, () => { if (cli.recorder === 'connecting') cli.recorder = 'recording'; });
     },
     screen() {
       if (cli.menu) return calls.AGY_CALL_PERMISSION;
@@ -506,25 +534,26 @@ function agyCli({ callMs = 400, voiceMs = 120, hangsWithF7 = true } = {}) {
 }
 
 /** El controlador con quien mira la pantalla, armado como en `terminal-socket.ts`. */
-function voiceDesk(cli) {
+function voiceDesk(cli, { voice: capability, call } = { voice: ANTIGRAVITY_NATIVE_VOICE, call: ANTIGRAVITY_VOICE_CALL }) {
   const waits = [];
   const taken = [];
   let done = null;
   const controller = new NativeVoiceController({
-    capabilityOf: () => ANTIGRAVITY_NATIVE_VOICE,
+    capabilityOf: () => capability,
     isAlive: () => cli.alive,
     write: (_terminalId, data) => cli.write(data),
     followCommand: (terminalId, voice) => {
       const io = {
         wait: async (ms) => { cli.advance(ms); },
         now: () => cli.clock,
-        write: async (keys) => cli.write(keys),
+        // `queueMs`: la tecla espera su turno en la fila de la pestana, detras de un mensaje largo.
+        write: async (keys) => { cli.advance(cli.queueMs ?? 0); return cli.write(keys); },
         alive: () => cli.alive && controller.follows(terminalId, voice),
       };
       done =
         voice.mode === 'live'
-          ? followCall(ANTIGRAVITY_VOICE_CALL, {
-              ...io, lines: async () => cli.screen(), asked: () => voice.order !== null, onWaiting: (wait) => waits.push(wait),
+          ? followCall(call, {
+              ...io, lines: async () => cli.screen(), title: () => cli.title?.() ?? '', asked: () => voice.order !== null, onWaiting: (wait) => waits.push(wait),
             })
           : (async () => {
               const dictation = { ...io, screen: async () => cli.screen(), order: () => voice.order };
@@ -886,6 +915,412 @@ const keysAfterStart = (cli) => cli.typed.slice(1);
   assert.ok(/nextHangUps\(current, message\)/.test(web('useWorkspace.ts')), 'useWorkspace.ts lo guarda de todas');
   const box = web('Composer.tsx');
   for (const key of ['hangingUp', 'hangUpPrompt', 'hangUpStuck']) assert.ok(box.includes(`composer.voice.${key}`), `Composer.tsx dice ${key}`);
+}
+
+// ---------------------------------------------------------------------------
+// La charla en vivo de Codex, por el panel de su caja y el titulo de su terminal (23-12-2026, §5.3.3)
+// ---------------------------------------------------------------------------
+
+const F8_KEY = '\x1b[19~';
+const codexDesk = { voice: CODEX_NATIVE_VOICE, call: CODEX_VOICE_CALL };
+
+/** El panel como lo dibuja `voice_strip.rs` (igual de la 0.166 a la 0.180), para los anchos y los estados que no se midieron. */
+function codexPanel(activity, { cols = 74, mark = '●', muted = false } = {}) {
+  const width = cols - 2;
+  const controls = `f9 ${muted ? 'unmute' : 'mute  '}   /voice stop`;
+  const status = `voice ${mark}`;
+  const full = `${status} ${activity}`;
+  // Angosta suelta primero lo que esta haciendo, despues la tecla de silenciar.
+  if (width > full.length + controls.length) return ` ${full}${controls.padStart(width - full.length)}`;
+  if (width > status.length + controls.length) return ` ${status}${controls.padStart(width - status.length)}`;
+  return ` voice${'/voice stop'.padStart(width - 5)}`;
+}
+const withPanel = (panel, screen = codexCalls.CODEX_CALL_CONNECTING) => screen.map((row) => (/^ voice /.test(row) ? panel : row));
+
+{
+  // Lo que la app lee de las pantallas medidas.
+  const { isLive, openTitle, hangUpKey } = CODEX_VOICE_CALL;
+  for (const name of ['CODEX_CALL_CONNECTING', 'CODEX_CALL_CONNECTING_110', 'CODEX_CALL_CONNECTING_45', 'CODEX_CALL_CONNECTING_LOW', 'CODEX_CALL_CONNECTED', 'CODEX_CALL_CONNECTED_45', 'CODEX_CALL_MUTED']) {
+    assert.equal(isLive(codexCalls[name]), true, name);
+  }
+  for (const name of ['CODEX_BOX', 'CODEX_CALL_FAILED', 'CODEX_CALL_HUNG_UP', 'CODEX_CALL_CUT']) assert.equal(isLive(codexCalls[name]), false, name);
+  for (const name of ['CODEX_APPROVAL', 'CODEX_APPROVAL_CALL']) assert.equal(isLive(codexCalls[name]), null, `${name}: un permiso la tapa, y no se supone`);
+  assert.equal(isLive([]), null, 'sin pantalla tampoco se sabe');
+  // Los demas anchos y estados, de su codigo publico. El control es que esta copia del panel dibuja lo mismo que lo medido.
+  assert.equal(codexPanel('connecting', { mark: '⠙' }), codexCalls.CODEX_CALL_CONNECTING[4]);
+  assert.equal(codexPanel('connecting', { mark: '⠙', cols: 45 }), codexCalls.CODEX_CALL_CONNECTING_45[4]);
+  assert.equal(codexPanel('listening'), codexCalls.CODEX_CALL_CONNECTED[4]);
+  assert.equal(codexPanel('listening', { cols: 45 }), codexCalls.CODEX_CALL_CONNECTED_45[4]);
+  assert.equal(codexPanel('muted', { mark: '◌', muted: true }), codexCalls.CODEX_CALL_MUTED[4]);
+  for (const cols of [110, 74, 45, 36, 30, 22]) {
+    for (const [activity, options] of [['listening', {}], ['speaking', {}], ['heard', {}], ['muted', { mark: '◌', muted: true }]]) {
+      assert.equal(isLive(withPanel(codexPanel(activity, { ...options, cols }))), true, `${activity} con ${cols} columnas`);
+    }
+  }
+  // Sin animaciones no dibuja los medidores; con algo escrito o adjunto la caja crece, y el panel sigue encima.
+  assert.equal(isLive(codexCalls.CODEX_CALL_CONNECTING.filter((row) => !/^ +mic /.test(row))), true);
+  assert.equal(isLive(codexCalls.CODEX_CALL_CONNECTING.flatMap((row) => (/^›/.test(row) ? ['› agrega una lista', '  › con una cita'] : [row]))), true);
+  // Dicho en el hilo, o escrito en la caja, no es la charla.
+  assert.equal(isLive([codexCalls.CODEX_CALL_CONNECTING[4], '', '• Asi se ve el panel de voz.', '', '', '', '', ...codexCalls.CODEX_BOX]), false);
+  assert.equal(isLive(codexCalls.CODEX_BOX.map((row) => (/^›/.test(row) ? '› voice ● listening   /voice stop' : row))), false);
+  assert.equal(isLive(codexCalls.CODEX_BOX.map((row) => (/^›/.test(row) ? '› 1. comprar pan' : row))), false, 'una lista escrita en la caja no es un menu');
+  // Un menu que no se reconoce tampoco es la caja: su opcion elegida tambien empieza con `›`.
+  assert.equal(isLive(['  Pick one', '', '› 1. This one', '  2. That one']), null);
+  // Con cualquiera de los menus medidos no se sabe, tampoco con los que dejan la caja a la vista debajo.
+  for (const [name, { lines }] of Object.entries(CODEX_MENU_SCREENS)) assert.equal(isLive(lines), null, name);
+
+  // El titulo: `●` mientras el microfono escucha, tambien con un permiso encima. Sin el no dice nada.
+  for (const name of ['CODEX_TITLE_CALL', 'CODEX_TITLE_APPROVAL_CALL']) assert.ok(openTitle.test(codexCalls[name]), name);
+  for (const name of ['CODEX_TITLE', 'CODEX_TITLE_APPROVAL']) assert.ok(!openTitle.test(codexCalls[name]), name);
+  assert.ok(openTitle.test('● ⠹ aw-espacios') && openTitle.test('●'), 'trabajando, o sin nada mas en el titulo');
+  assert.ok(!openTitle.test('Un hilo ● con un punto') && !openTitle.test(''));
+  assert.equal(hangUpKey, F8_KEY);
+  assert.equal(createCodexAdapter().nativeVoiceCall, CODEX_VOICE_CALL, 'el adaptador la declara');
+
+  // Las dos senales juntas, que es lo que se mira antes de arrancar y mientras dura.
+  assert.equal(callIsLive(CODEX_VOICE_CALL, codexCalls.CODEX_APPROVAL_CALL, codexCalls.CODEX_TITLE_APPROVAL_CALL), true);
+  assert.equal(callIsLive(CODEX_VOICE_CALL, codexCalls.CODEX_APPROVAL, codexCalls.CODEX_TITLE_APPROVAL), null);
+  assert.equal(callIsLive(CODEX_VOICE_CALL, codexCalls.CODEX_CALL_CONNECTING, codexCalls.CODEX_TITLE), true, 'conectando, antes de que el microfono se abra');
+  assert.equal(callIsLive(CODEX_VOICE_CALL, codexCalls.CODEX_BOX, codexCalls.CODEX_TITLE), false);
+  assert.equal(callIsLive(ANTIGRAVITY_VOICE_CALL, calls.AGY_BOX, '● lo que sea'), false, 'una CLI sin esa senal no mira el titulo');
+}
+{
+  // El titulo sale del emulador de verdad, hasta donde llego la ultima lectura, y no se pierde entre dibujo y dibujo.
+  const screen = createPtyScreen(74, 8, '\x1b]0;aw-espacios\x07');
+  assert.equal(screen.title(), '', 'sin haber leido nada todavia');
+  await screen.lines();
+  assert.equal(screen.title(), 'aw-espacios', 'el que ya estaba en lo guardado de la pestana');
+  screen.feed('\x1b]2;● aw-esp');
+  await screen.lines();
+  assert.equal(screen.title(), 'aw-espacios', 'uno partido en dos trozos no se lee a medias');
+  screen.feed('acios\x1b\\ un texto cualquiera');
+  await screen.lines();
+  assert.equal(screen.title(), '● aw-espacios');
+  screen.dispose();
+}
+
+/**
+ * Codex en chico: lo medido con la 0.172, tambien con la charla conectada.
+ *
+ *  - F8 la abre si no hay ninguna, y la cuelga si conecta o esta abierta. Mientras termina de cerrar no hace nada. **Con
+ *    la anterior ya cortada abre otra.** Con un permiso abierto hace lo mismo, sin contestarlo.
+ *  - El microfono se abre a los 0,1 s. El titulo lleva `●` mientras escucha; `titled: false` es el usuario que lo quito.
+ *  - Recien abierta la CLI, F8 se pierde (`deafMs`).
+ *  - En una PC lenta la pantalla sigue mostrando la charla un rato despues de colgarla (`repaintMs`; medido: 0,03 s).
+ */
+function codexCli({ connectMs = 800, closeMs = 300, fails = false, titled = true, deafMs = 0, queueMs = 0, repaintMs = 0 } = {}) {
+  const time = cliClock();
+  let attempt = 0;
+  let staleUntil = 0;
+  const hangingUp = () => { staleUntil = time.clock + repaintMs; };
+  const cli = {
+    call: 'off', listening: false, muted: false, menu: false, working: false, draft: '', alive: true, titled, fails, queueMs,
+    opened: 0, stillStopping: 0, approved: 0, rejected: 0, interrupted: 0, sent: [], typed: [],
+    get clock() { return time.clock; },
+    get micOpen() { return cli.alive && cli.listening; },
+    at: time.at,
+    advance: time.advance,
+    write(data) {
+      if (!cli.alive) return false;
+      cli.typed.push(data);
+      cli.keys(data);
+      return true;
+    },
+    keys(data) {
+      for (const key of data.match(/\x1b\[\d+~|[\s\S]/g) ?? []) cli.key(key);
+    },
+    /** La charla termina, sea por lo que sea. */
+    drop() { attempt += 1; cli.call = 'off'; cli.listening = false; cli.muted = false; },
+    f8() {
+      if (cli.clock < deafMs) return;
+      if (cli.call === 'closing') { cli.stillStopping += 1; return; }
+      if (cli.call === 'connecting') { hangingUp(); cli.drop(); return; }
+      attempt += 1;
+      const mine = attempt;
+      const later = (ms, run) => cli.at(cli.clock + ms, () => { if (attempt === mine) run(); });
+      if (cli.call === 'open') { hangingUp(); cli.call = 'closing'; cli.listening = false; later(closeMs, () => cli.drop()); return; }
+      cli.opened += 1;
+      cli.call = 'connecting';
+      later(100, () => { cli.listening = true; });
+      later(connectMs, () => { if (cli.fails) cli.drop(); else cli.call = 'open'; });
+    },
+    key(key) {
+      if (key === F8_KEY) { cli.f8(); return; }
+      if (cli.menu) {
+        if (key === '\r' || key === '1' || key === 'y') { cli.menu = false; cli.approved += 1; }
+        else if (key === ESC_KEY || key === '3') { cli.menu = false; cli.rejected += 1; cli.working = false; }
+        return;
+      }
+      if (key === ESC_KEY) { if (cli.working) { cli.interrupted += 1; cli.working = false; } }
+      else if (key === '\r') { if (cli.draft !== '') cli.sent.push(cli.draft); cli.draft = ''; }
+      else cli.draft += key;
+    },
+    /** F9. Con un permiso abierto no hace nada: solo vale con la caja a la vista. */
+    mute() { if (cli.menu || cli.call !== 'open') return; cli.muted = !cli.muted; cli.listening = !cli.muted; },
+    screen() {
+      if (cli.menu) return codexCalls.CODEX_APPROVAL_CALL;
+      const shown = cli.call === 'connecting' || cli.call === 'open' || cli.clock < staleUntil;
+      const panel = codexPanel(cli.call === 'connecting' ? 'connecting' : cli.muted ? 'muted' : 'listening', { mark: cli.muted ? '◌' : '●', muted: cli.muted });
+      const rows = shown ? withPanel(panel) : codexCalls.CODEX_BOX;
+      return rows.map((row) => (/^›/.test(row) && cli.draft !== '' ? `› ${cli.draft}` : row));
+    },
+    title() {
+      const base = cli.menu ? codexCalls.CODEX_TITLE_APPROVAL : codexCalls.CODEX_TITLE;
+      return cli.titled && (cli.listening || cli.clock < staleUntil) ? `● ${base}` : base;
+    },
+  };
+  return cli;
+}
+const openCodex = async (options) => {
+  const cli = codexCli(options);
+  const desk = voiceDesk(cli, codexDesk);
+  // Como `terminal-socket.ts`: antes de escribir F8 se mira si ya hay una charla abierta.
+  const start = () => desk.controller.start('codex', page, 'live', async () => (callIsLive(CODEX_VOICE_CALL, cli.screen(), cli.title()) === true ? 'running' : true));
+  assert.equal(await start(), true);
+  return { cli, start, ...desk };
+};
+{
+  // Controles de la CLI simulada: hace lo que se midio, y sus titulos son los medidos.
+  const cli = codexCli();
+  cli.keys(F8_KEY); cli.advance(150);
+  assert.deepEqual([cli.call, cli.title()], ['connecting', codexCalls.CODEX_TITLE_CALL]);
+  cli.menu = true;
+  assert.equal(cli.title(), codexCalls.CODEX_TITLE_APPROVAL_CALL);
+  cli.keys(F8_KEY);
+  assert.deepEqual([cli.call, cli.menu, cli.title()], ['off', true, codexCalls.CODEX_TITLE_APPROVAL], 'cuelga con el permiso abierto, y no lo contesta');
+  cli.keys(F8_KEY); cli.advance(2_000); cli.drop(); cli.keys(F8_KEY);
+  assert.deepEqual([cli.opened, cli.call], [3, 'connecting'], 'con la anterior ya cortada, F8 abre otra');
+}
+{
+  // Lo que pasaba: la charla se cortaba sola (esta cuenta no llega a conectar: 1 a 3 s) y el boton seguia en rojo. El clic
+  // para apagarlo era un F8 que abria otra, con el microfono abierto y el boton apagado. Ahora la app se entera sola.
+  for (const connectMs of [800, 2_500]) {
+    const { cli, controller, start, waits, ended } = await openCodex({ connectMs, fails: true });
+    await ended();
+    assert.deepEqual([cli.micOpen, controller.isActive('codex')], [false, false]);
+    assert.deepEqual(cli.typed, [F8_KEY], 'el que la abrio, y nada mas');
+    assert.ok(cli.clock >= connectMs + CALL_TIMING.lostMs && cli.clock < connectMs + CALL_TIMING.lostMs + 500, `${cli.clock} ms`);
+    assert.deepEqual(waits, []);
+    // El clic siguiente es para hablar, y abre una.
+    cli.fails = false;
+    assert.equal(await start(), true);
+    assert.equal(cli.opened, 2);
+    cli.at(cli.clock + 3_000, () => controller.stop('codex', page, 'live'));
+    await ended();
+    assert.deepEqual([cli.micOpen, cli.opened], [false, 2]);
+  }
+  // El clic que llega justo cuando se corto, con el boton todavia en rojo: nada que colgar, y no se escribe nada.
+  for (const late of [20, 90, 400, 1_300]) {
+    const { cli, controller, ended } = await openCodex({ fails: true });
+    cli.at(800 + late, () => controller.stop('codex', page, 'live'));
+    await ended();
+    assert.deepEqual([cli.typed, cli.opened, cli.micOpen], [[F8_KEY], 1, false], `${late} ms despues`);
+    assert.ok(cli.clock < 800 + late + 600, 'y el boton se apaga enseguida');
+  }
+}
+{
+  // Colgar una abierta: un F8, y se sabe enseguida. Ni manda lo escrito, ni corta al agente.
+  for (const [at, draft, working] of [[150, '', false], [3_000, '', false], [3_000, 'agrega una lista', false], [3_000, '', true]]) {
+    const { cli, controller, waits, ended } = await openCodex();
+    cli.at(at - 50, () => { cli.draft = draft; cli.working = working; });
+    cli.at(at, () => controller.stop('codex', page, 'live'));
+    await ended();
+    assert.deepEqual([cli.micOpen, cli.draft, cli.working, cli.interrupted, cli.sent], [false, draft, working, 0, []]);
+    assert.deepEqual([cli.typed, cli.opened], [[F8_KEY, F8_KEY], 1]);
+    assert.deepEqual(waits, []);
+    assert.ok(cli.clock < at + 700, `se sabe enseguida que colgo: ${cli.clock - at} ms`);
+  }
+  // Silenciada tambien esta abierta: el titulo ya no lo dice, el panel si.
+  const { cli, controller, ended } = await openCodex();
+  cli.at(2_000, () => cli.mute());
+  cli.at(60_000, () => { assert.equal(controller.isActive('codex'), true, 'silenciada no es colgada'); controller.stop('codex', page, 'live'); });
+  await ended();
+  assert.deepEqual([cli.call, cli.opened, cli.typed.length], ['off', 1, 2]);
+}
+{
+  // Con un permiso abierto, que es cuando mas se quiere cortar: cuelga en el acto, porque el titulo dice que el microfono
+  // sigue escuchando y despues que ya no. El permiso queda como estaba.
+  for (const leave of [(c) => c.stop('codex', page, 'live'), (c) => c.releaseSocket(page)]) {
+    const { cli, controller, waits, ended } = await openCodex();
+    cli.at(2_000, () => { cli.working = true; cli.menu = true; });
+    cli.at(5_000, () => leave(controller));
+    await ended();
+    assert.deepEqual([cli.micOpen, cli.menu, cli.approved, cli.rejected, cli.opened], [false, true, 0, 0, 1]);
+    assert.deepEqual([cli.typed.length, waits], [2, []]);
+    assert.ok(cli.clock < 5_700, `sin esperar la respuesta: ${cli.clock - 5_000} ms`);
+  }
+  // Se corto sola detras del permiso: se sabe por el titulo, y el clic no abre otra.
+  for (const asked of [null, 20, 1_000]) {
+    const { cli, controller, waits, ended } = await openCodex();
+    cli.at(2_000, () => { cli.menu = true; });
+    cli.at(5_000, () => cli.drop());
+    if (asked !== null) cli.at(5_000 + asked, () => controller.stop('codex', page, 'live'));
+    await ended();
+    assert.deepEqual([cli.typed, cli.opened, cli.micOpen, cli.menu, waits], [[F8_KEY], 1, false, true, []]);
+    assert.ok(cli.clock < 5_000 + CALL_TIMING.lostMs + 500);
+  }
+  // Pedida con el permiso ya abierto: se la oye por el titulo aunque la pantalla no la muestre nunca.
+  const hidden = codexCli();
+  hidden.menu = true;
+  const desk = voiceDesk(hidden, codexDesk);
+  assert.equal(await desk.controller.start('codex', page, 'live'), true);
+  hidden.at(20_000, () => { assert.equal(desk.controller.isActive('codex'), true); desk.controller.stop('codex', page, 'live'); });
+  await desk.ended();
+  assert.deepEqual([hidden.micOpen, hidden.opened, hidden.approved + hidden.rejected, hidden.menu], [false, 1, 0, true]);
+}
+{
+  // Cuando el titulo no lo dice (silenciada, o el usuario lo quito de su titulo) y un permiso la tapa, no se sabe si
+  // sigue: ni una tecla, porque F8 podria abrir otra. Se avisa, y cuelga apenas se ve la caja.
+  for (const setup of [{ titled: false }, { muted: true }]) {
+    const { cli, controller, waits, ended } = await openCodex({ titled: setup.titled ?? true });
+    if (setup.muted === true) cli.at(1_500, () => cli.mute());
+    cli.at(2_000, () => { cli.menu = true; });
+    cli.at(5_000, () => controller.stop('codex', page, 'live'));
+    cli.at(9_000, () => {
+      assert.deepEqual([cli.typed, waits], [[F8_KEY], ['prompt']]);
+      cli.keys('3');
+    });
+    await ended();
+    assert.deepEqual([cli.call, cli.approved, cli.rejected, cli.opened], ['off', 0, 1, 1]);
+    assert.ok(cli.clock < 10_000);
+    // Y si se corto sola ahi detras, tampoco se abre otra al destaparse.
+    const dropped = await openCodex({ titled: false });
+    dropped.cli.at(2_000, () => { dropped.cli.menu = true; });
+    dropped.cli.at(4_000, () => dropped.cli.drop());
+    dropped.cli.at(5_000, () => dropped.controller.stop('codex', page, 'live'));
+    dropped.cli.at(9_000, () => dropped.cli.keys('3'));
+    await dropped.ended();
+    assert.deepEqual([dropped.cli.typed, dropped.cli.opened, dropped.cli.micOpen], [[F8_KEY], 1, false]);
+  }
+}
+{
+  // Una que ya estaba abierta en la CLI (el usuario apreto F8 ahi): el boton la toma como esta, y otro clic la cuelga.
+  for (const menu of [false, true]) {
+    const cli = codexCli();
+    cli.keys(F8_KEY);
+    cli.advance(3_000);
+    cli.menu = menu;
+    const desk = voiceDesk(cli, codexDesk);
+    const running = async () => (callIsLive(CODEX_VOICE_CALL, cli.screen(), cli.title()) === true ? 'running' : true);
+    assert.equal(await desk.controller.start('codex', page, 'live', running), true);
+    assert.deepEqual([cli.typed, cli.micOpen], [[], true], 'arrancar no la cuelga');
+    cli.at(8_000, () => { assert.equal(desk.controller.isActive('codex'), true); desk.controller.stop('codex', page, 'live'); });
+    await desk.ended();
+    assert.deepEqual([cli.typed, cli.micOpen, cli.opened], [[F8_KEY], false, 1]);
+  }
+}
+{
+  // F8 que se pierde (la CLI recien abierta): no arranco ninguna. El boton no queda en rojo para siempre, y no se insiste.
+  const { cli, controller, ended } = await openCodex({ deafMs: 1_000 });
+  await ended();
+  assert.deepEqual([cli.typed, cli.opened, controller.isActive('codex')], [[F8_KEY], 0, false]);
+  assert.ok(cli.clock >= CALL_TIMING.unseenMs && cli.clock < CALL_TIMING.unseenMs + 2_000, `${cli.clock} ms`);
+  // Y con Antigravity lo mismo: una charla que no se llega a ver.
+  const never = await openVoice('live', { callMs: 10 * 60_000 });
+  await never.ended();
+  assert.ok(never.cli.clock >= CALL_TIMING.unseenMs && never.cli.clock < CALL_TIMING.unseenMs + 2_000);
+  assert.deepEqual(keysAfterStart(never.cli), []);
+  // Mientras algo la tapa no cuenta: puede estar abierta atras.
+  const covered = await openCodex({ titled: false });
+  covered.cli.at(20, () => { covered.cli.menu = true; });
+  covered.cli.at(60_000, () => { assert.equal(covered.controller.isActive('codex'), true); covered.cli.keys('3'); });
+  covered.cli.at(61_000, () => covered.controller.stop('codex', page, 'live'));
+  await covered.ended();
+  assert.deepEqual([covered.cli.micOpen, covered.cli.opened], [false, 1]);
+}
+{
+  // La tecla que espera su turno detras de un mensaje largo: el segundo F8 no sale pegado al primero, que abriria otra.
+  for (const queueMs of [1_000, 5_000]) {
+    const { cli, controller, ended } = await openCodex();
+    cli.at(3_000, () => { cli.queueMs = queueMs; controller.stop('codex', page, 'live'); });
+    await ended();
+    assert.deepEqual([cli.opened, cli.micOpen, cli.typed], [1, false, [F8_KEY, F8_KEY]], `con ${queueMs} ms de fila`);
+    assert.ok(cli.clock > 3_000 + queueMs, 'control: la tecla espero su turno');
+  }
+  // Y en una PC lenta, donde la pantalla la muestra todavia abierta despues de colgarla: insistir antes de tiempo abre otra.
+  for (const [repaintMs, queueMs] of [[500, 0], [1_500, 0], [500, 2_500], [1_500, 5_000]]) {
+    const { cli, controller, ended } = await openCodex({ repaintMs, closeMs: 100 });
+    cli.at(3_000, () => { cli.queueMs = queueMs; controller.stop('codex', page, 'live'); });
+    await ended();
+    cli.advance(5_000);
+    assert.deepEqual([cli.opened, cli.micOpen, cli.typed], [1, false, [F8_KEY, F8_KEY]], `redibuja a los ${repaintMs} ms, con ${queueMs} ms de fila`);
+  }
+}
+{
+  // Al azar: permisos, silencios, cortes solos, el usuario que la cuelga o la abre en la CLI, y una orden en cualquier
+  // momento. La app nunca abre una charla de mas, no contesta permisos, y despues de colgar no queda microfono abierto.
+  let seed = 20261224;
+  const random = (max) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % max;
+  };
+  const kinds = { covered: 0, dropped: 0, muted: 0, untitled: 0, byHand: 0 };
+  for (let round = 0; round < 400; round += 1) {
+    const { cli, controller, ended } = await openCodex({
+      connectMs: 300 + random(2_500), closeMs: 50 + random(900), fails: random(6) === 0, titled: random(4) !== 0,
+    });
+    if (!cli.titled) kinds.untitled += 1;
+    let byHand = 0;
+    let mine = 0;
+    const prompts = [];
+    for (let at = 200 + random(3_000); at < 9_000; at += 1_500 + random(3_000)) {
+      prompts.push(at);
+      cli.at(at, () => { cli.menu = true; cli.working = true; });
+      const key = random(2) === 0 ? '1' : '3';
+      cli.at(at + 300 + random(3_500), () => { if (cli.menu) { cli.keys(key); if (key === '1') mine += 1; } });
+    }
+    const orderAt = random(8_000);
+    // Menos en el instante en que aparece un permiso: entre dos miradas no se llega a ver que se silencio, y sin titulo
+    // pasa por cortada. Es lo que queda sin cubrir, y ahi el microfono no escucha.
+    const muteAt = 1_000 + random(6_000);
+    if (random(4) !== 0 && prompts.every((at) => at < muteAt || at - muteAt > 300)) {
+      cli.at(muteAt, () => { cli.mute(); if (cli.muted) kinds.muted += 1; });
+    }
+    if (random(3) === 0) cli.at(1_000 + random(7_000), () => { if (cli.call !== 'off') { kinds.dropped += 1; cli.drop(); } });
+    // El usuario aprieta F8 en la terminal, un rato antes de la orden.
+    if (random(5) === 0 && orderAt > 3_000) cli.at(1_000 + random(orderAt - 2_900), () => { kinds.byHand += 1; const before = cli.opened; cli.f8(); byHand += cli.opened - before; });
+    cli.at(orderAt, () => {
+      if (cli.menu) kinds.covered += 1;
+      if (random(3) === 0) controller.releaseSocket(page);
+      else controller.stop('codex', page, 'live', random(2) === 0);
+    });
+    await ended();
+    const over = cli.clock;
+    const where = `ronda ${round}, a los ${over} ms`;
+    assert.equal(cli.opened, 1 + byHand, `${where}: la app no abrio ninguna de mas`);
+    assert.equal(controller.isActive('codex'), false, where);
+    if (over >= orderAt) assert.equal(cli.call === 'connecting' || cli.call === 'open', false, `${where}: colgada`);
+    cli.advance(20_000);
+    assert.equal(cli.approved, mine, `${where}: solo aprueba el usuario`);
+    assert.deepEqual([cli.sent, cli.interrupted, cli.opened], [[], 0, 1 + byHand], where);
+  }
+  assert.ok(Object.values(kinds).every((count) => count > 25), `control del azar: ${JSON.stringify(kinds)}`);
+}
+{
+  // El cableado: el socket mira si ya hay una antes de escribir, y le pasa el titulo a quien la sigue.
+  const socket = readFileSync(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  assert.ok(/if \(mode === 'live' && \(await liveCallOpen\(terminalId\)\)\) return 'running';/.test(socket));
+  assert.ok(/return callIsLive\(call, await screen\.lines\(\), screen\.title\(\)\) === true;/.test(socket), 'tapada y sin saberlo no es abierta');
+  assert.ok(/lines: \(\) => screen\.lines\(\),\s*title: \(\) => screen\.title\(\),/.test(socket));
+  // La pantalla de una pestana reenvia cada lectura a mano: sin esta linea el titulo no llegaria nunca.
+  assert.ok(/title: \(\) => screen\.title\(\),/.test(readFileSync(new URL('../src/terminal-registry.ts', import.meta.url), 'utf8')));
+}
+{
+  // Una charla que se corta sola apagaba el boton sin decir nada. Lo dice la ventana que la tenia, y solo ella.
+  const mine = { mode: 'live', started: true };
+  assert.equal(endNotice(mine, 'live'), 'ended');
+  assert.equal(endNotice(null, 'live'), null, 'la que pidio colgarla, u otra ventana');
+  assert.equal(endNotice({ mode: 'live', started: false }, 'live'), null, 'la que no arranco ya dice por que');
+  assert.equal(endNotice({ mode: 'dictation', started: true }, 'dictation'), null, 'el dictado tiene sus avisos');
+  assert.equal(endNotice({ mode: 'dictation', started: true }, 'live'), null);
+  assert.ok(voiceNoticeMs('ended') >= 10_000, 'manda a mirar otra pestana: hay que llegar a leerlo');
+  const web = (name) => readFileSync(new URL(`../../web/src/${name}`, import.meta.url), 'utf8');
+  const hook = web('useComposerVoice.ts');
+  assert.ok(/current\.started = true;/.test(hook) && /endNotice\(current, message\.mode\)/.test(hook) && /if \(told !== null\) setNotice\(told\);/.test(hook));
+  assert.ok(/voice\.notice === 'ended'\s*\? t\('composer\.voice\.ended'\)/.test(web('Composer.tsx')));
+  assert.ok(/voice\.notice === 'ended' \? 'handoff-notice' : 'composer-problem'/.test(web('Composer.tsx')), 'no es un fallo');
 }
 
 // ---------------------------------------------------------------------------
@@ -2007,4 +2442,4 @@ function followWorld(timeline, releaseAt, readMs = 40) {
   assert.ok(/sizeGroup="agent"/.test(app), 'App.tsx: las terminales de los agentes comparten grupo');
 }
 
-console.log('Capacidades de voz nativa, versiones, secuencias de PTY, liberación por socket, dictado al cuadro, gesto de Espacio, dictado apagado, dictado con el micrófono abierto (texto a medias, caja larga, tamaño sin panel) y la voz de Antigravity mirando la pantalla (un permiso abierto no se contesta nunca): todo bien.');
+console.log('Capacidades de voz nativa, versiones, secuencias de PTY, liberación por socket, dictado al cuadro, gesto de Espacio, dictado apagado, dictado con el micrófono abierto (texto a medias, caja larga, tamaño sin panel), la voz de Antigravity mirando la pantalla (un permiso abierto no se contesta nunca) y la charla de Codex por su panel y su titulo (colgar no abre otra): todo bien.');

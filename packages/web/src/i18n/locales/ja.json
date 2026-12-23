@@ -199,6 +199,7 @@
   "composer.voice.asked": "{{label}} にオンにするよう依頼しました。もう一度押したまま話してください。言語は CLI の {{command}} で設定できます。",
   "composer.voice.blocked": "音声入力の前に、CLIで開いている質問に回答してください。",
   "composer.voice.dictate": "音声で入力",
+  "composer.voice.ended": "音声チャットが終了しました。自分で終了していない場合は、CLI タブに理由が表示されていることがあります。",
   "composer.voice.hangUpPrompt": "マイクはまだオンです。CLIは応答を待っている間、音声チャットを終了できません。応答すると自動的に終了します。",
   "composer.voice.hangUpStuck": "マイクはまだオンです。音声チャットが終了しませんでした。CLIで終了してください。",
   "composer.voice.hangingUp": "音声チャットを終了しています…",

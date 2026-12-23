@@ -790,9 +790,10 @@ Availability depends on the CLI's version and setup.
   With Claude Code, it shows in the box as you speak.
 - **Live conversation** has its own button: click to start, click again to end.
   It also ends when you switch to another tab or window, so the microphone isn't
-  left on. With Antigravity CLI, what you say and what it answers also show in
-  the conversation. Small talk shows along with your next request; what's said
-  after the last one doesn't show.
+  left on. If it ends on its own, the button turns off and the app says so. With
+  Antigravity CLI, what you say and what it answers also show in the
+  conversation. Small talk shows along with your next request; what's said after
+  the last one doesn't show.
 - **With Antigravity CLI, a request waiting for your answer goes first.** The
   CLI can't end a live conversation until you answer: the button stays red, the
   app says the microphone is still on, and it ends by itself once you answer. If
@@ -1136,10 +1137,11 @@ when the app starts says whether it's configured.
   the recording has started. The dictation's language is set in the CLI.
 - **"The dictation stayed in the CLI's box"**: it couldn't be moved to the
   message box; it's in the CLI tab.
-- **"The microphone is still on"** (Antigravity CLI): you ended the live
-  conversation while the CLI was waiting for an answer. Answer it, and the
-  conversation ends by itself. If the app says it didn't end, end it in the CLI
-  tab: the line below its box names the key.
+- **"The microphone is still on"**: you ended the live conversation while the
+  CLI was waiting for an answer. Answer it, and the conversation ends by itself.
+  If the app says it didn't end, end it in the CLI tab, which shows how.
+- **"The voice chat ended"**, and you didn't end it: the connection was cut, or
+  the CLI couldn't start it. The CLI tab may say why.
 - **No voice buttons:** they depend on the CLI and its version (see
   [voice](#voice)), and don't show on a paired device.
 
