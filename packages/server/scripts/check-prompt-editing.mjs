@@ -1181,6 +1181,79 @@ const CX_FAST = { keyGapMs: 0, stepTimeoutMs: 300, pollMs: 1, settleMs: 60 };
   check('I25 "si" y "**si**" se ven iguales: se vuelve al de arriba, sea cual sea', (await alikePair(['si', '**si**'])) && (await alikePair(['**si**', 'si'])));
 }
 
+/*
+  23-12-2026 (§10.27): el pie de Codex. Su linea de estado se parte en varias
+  filas, y se puede cambiar con `/statusline`: escribiendo no queda nada que se
+  conozca debajo de la caja, y volver atras terminaba en "no se pudo confirmar"
+  con el mensaje suelto en la caja de Codex.
+*/
+{
+  const { CODEX_FOOTER_SCREENS: F, CODEX_DIALOG_SCREENS: D } = await import('./fixtures/codex-footer-screens.mjs');
+  const read = (screen) => codexRewind.readCodexRewindScreen(screen.lines, screen.lines.map(() => ''));
+  const wrong = [];
+  const expect = (names, mode, box) => {
+    for (const name of names) {
+      const [group, state] = name.split('.');
+      const screen = read(F[group][state]);
+      if (screen.mode !== mode || (box !== undefined && screen.box !== box) || (mode === 'normal' && screen.oddBox !== null)) wrong.push([name, screen.mode, screen.box]);
+    }
+  };
+  expect(['long45.empty', 'long45.plan', 'long45.afterTurn', 'long45.shortcuts', 'low74.empty', 'short74.empty', 'warning45.empty', 'warning45.plan', 'warning45.afterTurn', 'warning74.plan', 'warning74.afterTurn', 'own74.empty', 'own74.plan', 'own74.shortcuts', 'off74.empty', 'off74.plan'], 'normal', '');
+  expect(['long45.typed', 'long45.planTyped', 'long45.typedAfterTurn', 'long45.typedOverShortcuts', 'low74.typed', 'short74.typed', 'warning45.typed', 'warning45.planTyped', 'warning74.planTyped', 'warning74.typedAfterTurn', 'own74.planTyped', 'off74.typed', 'off74.planTyped'], 'normal', 'hola que tal');
+  expect(['long45.typedLines'], 'normal', 'primera linea\n\ntercera linea, despues de una en blanco');
+  expect(['long45.typedLikeFooter'], 'normal', 'mira el archivo a  C:\\carpeta\\b.txt y dime');
+  expect(['long45.escHint', 'own74.escHint', 'off74.escHint'], 'hint', '');
+  expect(['long45.browsing', 'own74.browsing', 'off74.browsing', 'cases110.browsing'], 'browsing', '');
+  expect(['long45.working', 'long45.workingTyped', 'warning45.working', 'own74.working', 'own74.workingTyped', 'off74.workingTyped'], 'other');
+  expect(['long45.typedTall', 'low74.typedTall', 'short74.typedTall', 'own74.typedTall', 'off74.typedTall'], 'normal');
+  check('I26 el pie de Codex partido en filas, con un aviso, en plan o apagado: el momento y la caja, sin una fila del pie en ella', wrong.length === 0, json(wrong));
+  check('I26 con una linea de estado propia no se sabe que es la caja, y se dice lo que se ve en ella',
+    ['typed', 'typedLines', 'bigPaste'].every((state) => read(F.own74[state]).mode === 'other') && read(F.own74.typed).oddBox === 'hola que tal' &&
+      read(F.own74.typedLines).oddBox === 'primera linea\n\ntercera linea, despues de una en blanco');
+  check('I26 trabajando, con un menu o sin nada aparte de la caja, no se dice nada',
+    read(F.own74.workingTyped).oddBox === null && read(D.inline74.statusline).oddBox === null && read({ lines: ['› uno', '  dos', '  tres', ...Array(9).fill('')] }).oddBox === null);
+
+  check('I26 un dialogo centrado, con la caja a la vista detras: no es momento de volver atras',
+    ['floating90', 'floating120', 'low120'].every((group) => read(D[group].fullaccess).mode === 'other' && read(D[group].fullaccess).oddBox === null));
+
+  /** La misma conversacion de siempre, con la linea de estado que se midio en `own74`. */
+  const own = (screen) => ({ lines: screen.lines.map((line) => (/·\s[A-Z]:\\/.test(line) ? '  GPT-6-Luna default fast · Context 100% left' : line)), inverse: [...screen.inverse] });
+  const states = (over = {}) => {
+    const all = codex74(over);
+    for (const state of Object.values(all)) state.screen = own(state.screen);
+    return all;
+  };
+  check('I27 (control del armado) debajo de la caja con el mensaje no queda nada que se conozca',
+    read(states().rewound.screen).mode === 'other' && read(states().rewound.screen).oddBox === LAST_74, json(read(states().rewound.screen)));
+  const cli = fakeCodex({ states: states(), start: 'idle' });
+  const outcome = await codexRewind.runCodexRewind(cli.io, cxRequest(LAST_74), CX_FAST);
+  check('I27 volver con una linea de estado propia: la caja tiene el mensaje que se eligio, y se vacia',
+    outcome.kind === 'done' && outcome.editorCleared && cli.state() === 'cleared' && same(cli.writes, [CX_ESC, CX_ESC, CX_ENTER, CX_CLEAR]), json({ outcome, writes: cli.writes }));
+  const other = states();
+  other.rewound = { screen: own(cxWithBox(CX['rewound-74x35'], ['Do you want to continue?'])), keys: { [CX_CLEAR]: 'cleared' } };
+  const strange = fakeCodex({ states: other, start: 'idle' });
+  const unsure = await codexRewind.runCodexRewind(strange.io, cxRequest(LAST_74), CX_FAST);
+  check('I27 si lo que se ve no es ese mensaje, no se da por hecho ni se toca nada mas',
+    unsure.kind === 'failed' && unsure.reason === 'not-confirmed' && !strange.writes.includes(CX_CLEAR), json({ unsure, writes: strange.writes }));
+  // La caja a medio vaciar: de tres lineas quedo la primera, que ya no es el mensaje entero.
+  const THREE = 'uno\ndos\ntres';
+  const half = states();
+  half.last.screen = own(cxReplace(CX['browse-last-74x35'], LAST_74, 'uno dos tres'));
+  half.rewound = { screen: own(cxWithBox(CX['rewound-74x35'], THREE.split('\n'))), keys: { [CX_CLEAR]: 'left' } };
+  half.left = { screen: own(cxWithBox(CX['rewound-74x35'], ['uno'])), keys: {} };
+  const slow = fakeCodex({ states: half, start: 'idle' });
+  const write = slow.io.write;
+  slow.io.write = (data) => {
+    // La primera tanda deja una linea; la segunda, la vacia.
+    if (data.includes(CX_CLEAR) && slow.state() === 'left') half.left.keys = { [CX_CLEAR]: 'cleared' };
+    return write(data);
+  };
+  const cleared = await codexRewind.runCodexRewind(slow.io, cxRequest(THREE), CX_FAST);
+  check('I27 una tanda que deja una parte corta del mensaje sigue siendo la caja: va otra, y queda vacia',
+    cleared.kind === 'done' && cleared.editorCleared && slow.state() === 'cleared' && slow.writes.filter((data) => data.includes(CX_CLEAR)).length === 2,
+    json({ cleared, writes: slow.writes, state: slow.state() }));
+}
+
 // --- J. El cableado de volver atras con Codex (hito 64), contra el fuente -----
 // El registro y el socket cargan node-pty: lo que no se puede correr aca se mira en el codigo.
 

@@ -1082,6 +1082,16 @@ export interface AgentInput {
   readonly requireKnownActivity?: boolean;
   /** Estado visible cuando todavia no hay id de sesion. */
   readonly initialScreenActivity?: (lines: readonly string[]) => TerminalActivity;
+  /**
+   * true si la caja de la CLI muestra lo que se acaba de escribir en ella
+   * (23-12-2026, §10.27). Con `requireKnownActivity` o `initialScreenActivity`,
+   * deja seguir en una pantalla cuyo estado no se reconoce: lo escrito puede
+   * tapar justo lo que la hacia reconocible. Nunca vale para la primera pieza,
+   * cuando lo que hay en la caja es del usuario.
+   *
+   * `lines` es la pantalla sin lo atenuado, y `written` el texto de cada pieza.
+   */
+  readonly showsWritten?: (lines: readonly string[], written: readonly string[]) => boolean;
   /** Indicador visible de que el arranque aun no acepta todas las piezas. */
   readonly startupPendingScreen?: RegExp;
   /**

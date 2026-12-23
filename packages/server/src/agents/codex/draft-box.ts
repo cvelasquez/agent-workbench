@@ -1,31 +1,16 @@
 import type { DraftBox, DraftStash } from '../adapter.js';
+import { composerEnd, composerRow } from './composer-box.js';
 import { codexScreenStatus } from './screen-status.js';
 
-const COMPOSER = /^\s*›(?:\s|$)/;
-const FOOTER = /^\s*(?:← for agents · \? for shortcuts|\? for shortcuts)\s*$/;
-const LOCATION_FOOTER = /^\s*\S.*\s·\s(?:[A-Za-z]:[\\/]|\/|~(?:[\\/]|$))/;
 const EMPTY_PROMPT = /^Ask Codex to do anything[.!…]*$/i;
 
 /** Lee solo la caja actual. Sin un pie reconocible, se trata como pantalla desconocida. */
 export function readCodexDraftBox(lines: readonly string[]): DraftBox | null {
   if (codexScreenStatus(lines).activity !== 'idle') return null;
-  let marker = -1;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (COMPOSER.test(lines[index] ?? '')) {
-      marker = index;
-      break;
-    }
-  }
+  const marker = composerRow(lines);
   if (marker < 0) return null;
-
-  let end = -1;
-  for (let index = marker + 1; index < lines.length; index += 1) {
-    if (FOOTER.test(lines[index] ?? '') || LOCATION_FOOTER.test(lines[index] ?? '')) {
-      end = index;
-      break;
-    }
-  }
-  if (end < 0) return null;
+  const end = composerEnd(lines, marker);
+  if (end === null) return null;
 
   const body = lines.slice(marker, end);
   const first = (body[0] ?? '').trim().replace(/^›\s?/, '').trim();

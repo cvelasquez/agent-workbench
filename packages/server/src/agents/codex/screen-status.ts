@@ -1,4 +1,5 @@
 import type { AgentStatus, StatusSource } from '../adapter.js';
+import { codexBrowsing, composerFoot, composerRow, COMPOSER_MARK, MARKED_OPTION } from './composer-box.js';
 import { parseCodexMenu, type CodexMenu } from './menu-screen.js';
 
 /**
@@ -36,10 +37,18 @@ export function codexScreenStatus(lines: readonly string[]): AgentStatus {
   if (/Approaching rate limits/i.test(text) && /Switch to/i.test(text)) {
     return { activity: 'waiting', waitingFor: 'dialog open' };
   }
+  // Con la conversacion abierta para volver atras, lo que se escriba son teclas de esa vista (§10.27).
+  if (codexBrowsing(lines)) return { activity: 'unknown', waitingFor: null };
   if (/esc to interrupt|Waiting for startup|esc cancel/i.test(text)) return { activity: 'busy', waitingFor: null };
-  // Al escribir, Codex sustituye el pie de atajos por modelo y carpeta. La
-  // opcion marcada de un menu (`› 1. ...`) no es la caja.
-  const composer = lines.findIndex((line) => /^\s*›(?:\s|$)/.test(line) && !/^\s*›\s+\d+\.\s/.test(line));
+  /*
+    El pie de la caja, por su forma y lo que dice (§10.27). Con el a la vista, un
+    mensaje que empieza con "1." es lo escrito y no la opcion de un menu: los
+    menus ponen ahi sus propios atajos.
+  */
+  const marker = composerRow(lines);
+  if (marker >= 0 && composerFoot(lines, marker)?.known === true) return { activity: 'idle', waitingFor: null };
+  // Una fila sola que lo dice, como se buscaba antes. La opcion marcada de un menu no es la caja.
+  const composer = lines.findIndex((line) => COMPOSER_MARK.test(line) && !MARKED_OPTION.test(line));
   if (composer >= 0 && lines.slice(composer + 1).some((line) =>
     /\? for shortcuts/.test(line) || /^\s*\S.*\s·\s(?:[A-Za-z]:[\\/]|\/|~(?:[\\/]|$))/.test(line),
   )) return { activity: 'idle', waitingFor: null };

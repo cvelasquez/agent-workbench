@@ -580,6 +580,11 @@ function pasted(payload: string, markers: boolean): string {
   return markers ? `${PASTE_START}${payload}${PASTE_END}` : payload;
 }
 
+/** Lo que la CLI recibe como texto de una pieza: sin los marcadores del pegado. */
+export function pieceText(piece: string): string {
+  return piece.replaceAll(PASTE_START, '').replaceAll(PASTE_END, '');
+}
+
 /** Lo que `buildSubmissionWrites` necesita saber de la CLI (`AgentInput`). */
 export interface SubmissionShape {
   readonly imageReference: ImageReferenceStyle | null;

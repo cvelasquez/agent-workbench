@@ -24,11 +24,14 @@
  *    No se pierde; la confirmacion lo espera (`confirmTimeoutMs`).
  *  - **Un menu** (una aprobacion, "Approaching rate limits", §10.12) reemplaza la
  *    caja y su pie: sin "? for shortcuts" no esta lista.
+ *  - **Angosto, en modo plan o con un aviso no entra "? for shortcuts"** (§10.27):
+ *    con el texto de ejemplo en la caja alcanza cualquier otro pie que se conozca.
  *
  * Se mira el final de la pantalla: arriba queda lo que ya se dibujo (el banner,
  * "Resuming session…", turnos anteriores).
  */
 
+import { bottomRows, codexBrowsing, composerFoot, composerRow } from './composer-box.js';
 import { codexMenuOpen } from './menu-screen.js';
 import { codexScreenStatus } from './screen-status.js';
 
@@ -40,12 +43,21 @@ const FOOTER = /\? for shortcuts/;
 const COMPOSER = /^\s*›\s/;
 /** Placeholder measured on the empty startup composer in codex-cli 0.166.0. */
 const EMPTY_COMPOSER = /^\s*›\s+Ask Codex to do anything\s*$/;
+/** Un comando escrito en la caja. */
+const COMMAND = /^\s*›\s+\/\S/;
+
+/** La caja con su texto de ejemplo, y debajo un pie que se conoce aunque no diga "? for shortcuts" (§10.27). */
+function emptyBox(lines: readonly string[]): boolean {
+  const marker = composerRow(lines);
+  return EMPTY_COMPOSER.test(lines[marker] ?? '') && composerFoot(lines, marker)?.known === true;
+}
 
 export function codexReadyScreen(lines: readonly string[]): boolean {
   // Un dialogo abierto (acceso completo, un plan) no tapa la caja de abajo: lo que se escriba cae adentro.
-  if (codexMenuOpen(lines)) return false;
-  const tail = lines.filter((line) => line.trim() !== '').slice(-8);
+  if (codexMenuOpen(lines) || codexBrowsing(lines)) return false;
+  const tail = bottomRows(lines);
   if (tail.some((line) => BUSY.test(line))) return false;
+  if (emptyBox(lines)) return true;
   const footer = tail.findIndex((line) => FOOTER.test(line));
   if (footer <= 0) return false;
   return tail.slice(0, footer).some((line) => COMPOSER.test(line));
@@ -59,15 +71,18 @@ export function codexEmptyComposerScreen(lines: readonly string[]): boolean {
 
 /** The permissions command is also accepted while Codex is working. */
 export function codexPermissionComposerScreen(lines: readonly string[], requireEmpty = true): boolean {
-  if (codexMenuOpen(lines)) return false;
-  const tail = lines.filter((line) => line.trim() !== '').slice(-8);
+  if (codexMenuOpen(lines) || codexBrowsing(lines)) return false;
+  const tail = bottomRows(lines);
   if (tail.some((line) => /Waiting for startup|esc cancel/.test(line))) return false;
   // Al pegar el comando, Codex reemplaza los atajos por modelo y carpeta.
   // Esa pantalla tambien acepta Enter; un dialogo sigue bloqueado.
   if (!requireEmpty) {
-    const status = codexScreenStatus(tail);
-    return (status.activity === 'idle' || status.activity === 'busy') && tail.some((line) => COMPOSER.test(line));
+    const { activity } = codexScreenStatus(lines);
+    // Con una linea de estado del usuario el pie no dice nada que se conozca: alcanza con ver el comando.
+    if (activity === 'unknown') return COMMAND.test(lines[composerRow(lines)] ?? '');
+    return (activity === 'idle' || activity === 'busy') && tail.some((line) => COMPOSER.test(line));
   }
+  if (emptyBox(lines)) return true;
   const footer = tail.findIndex((line) => FOOTER.test(line));
-  return footer > 0 && tail.slice(0, footer).some((line) => (requireEmpty ? EMPTY_COMPOSER : COMPOSER).test(line));
+  return footer > 0 && tail.slice(0, footer).some((line) => EMPTY_COMPOSER.test(line));
 }

@@ -39,6 +39,9 @@
  *    archivos no se tocan: Codex no los deshace.
  *  - `Esc` en la vista sale sin cambiar nada.
  *  - La caja crece hasta el 60 % de la pantalla, y asi de alta tapa su pie.
+ *  - Con una linea de estado del usuario (`/statusline`), debajo de un mensaje no
+ *    queda nada que se conozca (§10.27). Despues del `Enter` de la app alcanza
+ *    con que la caja muestre el mensaje elegido.
  *  - Se vacia con `Ctrl+U`, que borra hasta el principio de la linea
  *    (2n-1 veces para n lineas) y con la caja vacia no hace nada. **Nunca
  *    `Ctrl+C`**: con la caja vacia arma la salida y el segundo cierra Codex
@@ -57,6 +60,7 @@ import { asRecord } from '@agent-workbench/shared';
 import type { RewindDriver, RewindFailure, RewindIo, RewindOutcome, RewindRequest } from '../adapter.js';
 import { parseJsonlLine } from '../../jsonl-reader.js';
 import { promptKey } from '../../rewind-target.js';
+import { bottomRows, codexBrowsing, composerEnd, composerFoot, composerRow, COMPOSER_MARK, isWritten } from './composer-box.js';
 import { findReadableRollout } from './find-rollout.js';
 import { codexMenuOpen } from './menu-screen.js';
 import { readRolloutLine } from './rollout-image.js';
@@ -71,11 +75,7 @@ const CLEAR_LINE = '\x15';
 /** Cuantas tandas de `Ctrl+U`, como mucho: alcanza con una, salvo que la caja tenga mas lineas que el mensaje del hilo. */
 const MAX_CLEAR_ROUNDS = 20;
 
-const COMPOSER = /^\s*›(?:\s|$)/;
-const SHORTCUTS_FOOTER = /^\s*(?:← for agents · \? for shortcuts|\? for shortcuts)\s*$/;
-const LOCATION_FOOTER = /^\s*\S.*\s·\s(?:[A-Za-z]:[\\/]|\/|~(?:[\\/]|$))/;
 const ESC_AGAIN = /^\s*esc again to edit previous message\s*$/;
-const BROWSING = /^\s*Browsing\b.*↵ rewind/;
 const EMPTY_PROMPT = /^Ask Codex to do anything[.!…]*$/i;
 const BUSY = /esc to interrupt|Working \(|Waiting for startup|esc cancel/;
 
@@ -94,6 +94,12 @@ export interface CodexRewindScreen {
    * `Ctrl+U`, tambien el que borra un salto de linea y deja el mismo texto.
    */
   boxKey: string;
+  /**
+   * Lo que se ve en la caja si lo que tiene debajo no se reconoce: una linea de
+   * estado del usuario (§10.27). El modo es `other`, porque la pantalla sola no
+   * alcanza para saber que es la caja. null en cualquier otro caso.
+   */
+  oddBox: string | null;
   /** El mensaje elegido, lo que esta en inverso, linea por linea; '' si Codex no marco nada ("1."), null sin la vista. */
   selected: string | null;
   /** true si el elegido se ve de punta a punta: su marca `›` arriba, y abajo algo mas de la conversacion. */
@@ -108,35 +114,33 @@ export interface CodexRewindScreen {
  * pero con un menu abierto el modo es `other` y la caja no se usa: descartarla
  * aca dejaba sin leer un mensaje que empieza con "1.".
  *
- * `tall`: no tiene pie y ocupa al menos media pantalla. Asi queda con un texto
- * largo: crece hasta el 60 % (medido a 74x40, 45x30 y 120x32), y el cursor
- * puede dejar una fila en blanco al final.
+ * `footed`: debajo tiene un pie que se conoce. `tall`: no lo tiene y ocupa al
+ * menos media pantalla. Asi queda con un texto largo: crece hasta el 60 %
+ * (medido a 74x40, 45x30, 120x32 y 74x13), contando un renglon en blanco arriba
+ * y otro abajo, y el cursor puede dejar otra fila en blanco al final. `odd`: lo
+ * escrito, si lo que tiene debajo no se conoce (§10.27).
  */
-function boxOf(lines: readonly string[]): { text: string; row: number; tall: boolean; key: string } | null {
-  let marker = -1;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (COMPOSER.test(lines[index] ?? '')) {
-      marker = index;
-      break;
-    }
-  }
-  if (marker < 0) return null;
-  const body: string[] = [];
-  let height = 1;
-  let footer = false;
-  for (let index = marker; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    footer = index > marker && (LOCATION_FOOTER.test(line) || SHORTCUTS_FOOTER.test(line) || ESC_AGAIN.test(line) || BROWSING.test(line));
-    if (footer) break;
-    body.push(index === marker ? line.replace(/^\s*›\s?/, '') : line.replace(/^ {2}/, ''));
-    if (line.trim().length > 0) height = body.length;
-  }
-  const text = body.join('\n').trim();
+function boxOf(lines: readonly string[]): { text: string; row: number; footed: boolean; tall: boolean; odd: string | null; key: string } | null {
+  const row = composerRow(lines);
+  if (row < 0) return null;
+  const end = composerEnd(lines, row);
+  const body = lines
+    .slice(row, end ?? lines.length)
+    .map((line, index) => (index === 0 ? line.replace(/^\s*›\s?/, '') : line.replace(/^ {2}/, '')));
+  let height = body.length;
+  while (height > 1 && (body[height - 1] ?? '').trim().length === 0) height -= 1;
+  const written = (rows: readonly string[]): string => {
+    const text = rows.join('\n').trim();
+    return EMPTY_PROMPT.test(text) ? '' : text;
+  };
+  const foot = end === null ? composerFoot(lines, row) : null;
   return {
-    text: EMPTY_PROMPT.test(text) ? '' : text,
-    row: marker,
-    tall: !footer && height * 2 >= lines.length,
-    key: `${marker}:${body.map((line) => line.trimEnd()).join('\n')}`,
+    text: written(body),
+    row,
+    footed: end !== null,
+    tall: end === null && (height + 2) * 2 >= lines.length,
+    odd: foot === null ? null : written(body.slice(0, foot.row - row)),
+    key: `${row}:${body.map((line) => line.trimEnd()).join('\n')}`,
   };
 }
 
@@ -144,17 +148,20 @@ function boxOf(lines: readonly string[]): { text: string; row: number; tall: boo
 export function readCodexRewindScreen(lines: readonly string[], inverse: readonly string[]): CodexRewindScreen {
   const filled = lines.map((line, row) => ({ line, row })).filter(({ line }) => line.trim().length > 0);
   const last = filled.at(-1)?.line ?? '';
-  const tail = filled.slice(-8).map(({ line }) => line);
   const box = boxOf(lines);
   // Con la caja asi de alta, lo del final es lo que hay escrito en ella: el estado del agente va encima.
-  const status = box?.tall === true ? filled.filter(({ row }) => row < box.row).slice(-8).map(({ line }) => line) : tail;
+  const status = box?.tall === true ? filled.filter(({ row }) => row < box.row).slice(-8).map(({ line }) => line) : bottomRows(lines);
 
   let mode: CodexRewindScreen['mode'];
-  if (BROWSING.test(last)) mode = 'browsing';
+  let oddBox: string | null = null;
+  if (codexBrowsing(lines)) mode = 'browsing';
   else if (ESC_AGAIN.test(last)) mode = 'hint';
   else if (status.some((line) => BUSY.test(line)) || codexMenuOpen(lines)) mode = 'other';
-  else if (box !== null && (box.tall || SHORTCUTS_FOOTER.test(last) || LOCATION_FOOTER.test(last) || filled.slice(-4).some(({ line }) => LOCATION_FOOTER.test(line)))) mode = 'normal';
-  else mode = 'other';
+  else if (box !== null && (box.tall || box.footed)) mode = 'normal';
+  else {
+    mode = 'other';
+    oddBox = box?.odd ?? null;
+  }
 
   let selected: string | null = null;
   let whole = false;
@@ -169,10 +176,10 @@ export function readCodexRewindScreen(lines: readonly string[], inverse: readonl
     // Debajo, algo con letras: un renglon en blanco de una cita (`>`) puede ser el ultimo que se ve del elegido.
     whole =
       first === undefined || end === undefined ||
-      (COMPOSER.test(lines[first] ?? '') && lines.slice(end + 1, boxRow).some((line) => /[\p{L}\p{N}]/u.test(line)));
+      (COMPOSER_MARK.test(lines[first] ?? '') && lines.slice(end + 1, boxRow).some((line) => /[\p{L}\p{N}]/u.test(line)));
     viewKey = [...lines.slice(0, boxRow), ...rows.map(({ text, row }) => `${row}:${text}`)].join('\n');
   }
-  return { mode, box: box?.text ?? null, boxKey: box?.key ?? '', selected, whole, viewKey };
+  return { mode, box: box?.text ?? null, boxKey: box?.key ?? '', oddBox, selected, whole, viewKey };
 }
 
 /**
@@ -305,18 +312,31 @@ async function leave(io: RewindIo, timing: CodexRewindTiming, reason: RewindFail
 const GONE: RewindOutcome = { kind: 'failed', reason: 'gone' };
 
 /**
- * Vacia la caja, donde quedo un mensaje de `lines` lineas. true si quedo vacia.
+ * Lo que hay en la caja despues de nuestro `Enter`, o null si lo que se ve no
+ * es ella. Donde el pie no se conoce, es la caja si muestra el mensaje que se
+ * eligio: entero, o una parte de al menos `minPart` letras.
+ */
+function boxAfterEnter(screen: CodexRewindScreen, message: string, minPart?: number): string | null {
+  if (screen.mode === 'normal') return screen.box;
+  return screen.oddBox !== null && isWritten(screen.oddBox, [message], minPart) ? screen.oddBox : null;
+}
+
+/**
+ * Vacia la caja, donde quedo `message`. true si quedo vacia.
  *
  * Los `Ctrl+U` van juntos, dos por linea (uno borra lo escrito y otro el
  * salto): de a uno y mirando la pantalla, una cita larga tardaba demasiado. Con
  * la caja vacia los que sobran no hacen nada (medido).
  */
-async function clearBox(io: RewindIo, timing: CodexRewindTiming, lines: number): Promise<boolean> {
+async function clearBox(io: RewindIo, timing: CodexRewindTiming, message: string): Promise<boolean> {
+  const keys = CLEAR_LINE.repeat(2 * message.split('\n').length - 1);
+  // Lo que va quedando es siempre el principio del mensaje, por corto que sea.
+  const left = (screen: CodexRewindScreen): string | null => boxAfterEnter(screen, message, 1);
   for (let round = 0; round < MAX_CLEAR_ROUNDS; round += 1) {
-    const start = await waitForScreen(io, timing, (screen) => screen.mode === 'normal' && screen.box !== null);
+    const start = await waitForScreen(io, timing, (screen) => left(screen) !== null);
     if (!start.ok) return false;
-    if (start.screen.box === '') return true;
-    if (!io.write(CLEAR_LINE.repeat(2 * lines - 1))) return false;
+    if (left(start.screen) === '') return true;
+    if (!io.write(keys)) return false;
     // Codex los toma de a uno: se espera a que quede vacia, o a que deje de cambiar.
     let last = start.screen.boxKey;
     for (let changedAt = io.now(); io.now() - changedAt < timing.stepTimeoutMs; ) {
@@ -417,7 +437,7 @@ export async function runCodexRewind(
 
   // 4. Enter: vuelve. Desde aca Codex ya lo hizo: lo que sigue no se deshace.
   if (!io.write(ENTER)) return GONE;
-  const done = await waitForScreen(io, timing, (screen) => screen.mode === 'normal' && (screen.box ?? '').length > 0);
+  const done = await waitForScreen(io, timing, (screen) => (boxAfterEnter(screen, target) ?? '').length > 0);
   if (!done.ok) {
     // La conversacion sigue abierta: no volvio. Se sale sin elegir.
     if (done.screen.mode === 'browsing') return leave(io, timing, 'not-confirmed');
@@ -425,7 +445,7 @@ export async function runCodexRewind(
   }
 
   // 5. El mensaje quedo en la caja, que estaba vacia: se vacia.
-  const editorCleared = await clearBox(io, timing, target.split('\n').length);
+  const editorCleared = await clearBox(io, timing, target);
   return { kind: 'done', codeRestored: false, editorCleared };
 }
 

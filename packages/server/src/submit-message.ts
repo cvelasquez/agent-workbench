@@ -22,6 +22,10 @@
  *    Enter caeria sobre la opcion resaltada.
  *  - **El dialogo del arranque** (§12.14): antes de la primera pieza de una
  *    pestana sin conversacion se mira la pantalla.
+ *  - **Una pantalla que no se reconoce**, en la CLI que lo declara
+ *    (`requireKnownActivity`): no se escribe. Con una pieza ya escrita se mira
+ *    ademas la caja, porque lo escrito puede tapar lo que la hacia reconocible
+ *    (`showsWritten`, §10.27).
  *
  * Y, dentro del turno y antes de pegar, **lo escrito en la caja de la CLI** se
  * aparta con su tecla, si la tiene (§5.3.1, `cli-draft.ts`).
@@ -30,7 +34,7 @@
 import type { AgentAdapter, AgentInput } from './agents/adapter.js';
 import type { ServerText, TerminalActivity, TerminalId } from '@agent-workbench/shared';
 import { setCliDraftAside, type DraftAside } from './cli-draft.js';
-import { buildSubmissionWrites, screenShowsDialog, submissionPayload, submitRefusal, submitStartDelayMs } from './pty-input.js';
+import { buildSubmissionWrites, pieceText, screenShowsDialog, submissionPayload, submitRefusal, submitStartDelayMs } from './pty-input.js';
 import type { EnqueueOptions, PieceGuard, PieceWriter, WriteLane, WriteOutcome } from './terminal-write-queue.js';
 
 /** Lo justo de la pantalla emulada de una pestana (`TerminalRegistry.watchScreen`). */
@@ -42,6 +46,18 @@ export interface SubmitScreen {
 }
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Cuantas veces seguidas se mira una pantalla que no se reconoce, con algo ya
+ * escrito, y cada cuanto. Frenar ahi deja el mensaje a medias en la caja de la
+ * CLI, y una lectura puede caer en un redibujo sin terminar.
+ *
+ * Mientras cambia, se sigue mirando: con la PC ocupada Codex dibuja lo pegado
+ * letra por letra. `MAX_LOOKS` es para la que no para de moverse.
+ */
+const UNKNOWN_LOOKS = 20;
+const MAX_LOOKS = 300;
+const UNKNOWN_LOOK_GAP_MS = 100;
 
 export interface SubmitMessageDeps {
   adapterOf(terminalId: TerminalId): AgentAdapter | null;
@@ -156,10 +172,58 @@ export function prepareSubmit(deps: SubmitMessageDeps, terminalId: TerminalId): 
   let stoppedByUnknownActivity = false;
   let stoppedByWaiting = false;
   let stoppedByStartup = false;
+
+  /** Como esta la CLI para recibir una pieza. `unknown`: su pantalla no se reconoce, y la CLI pide que se reconozca. */
+  const lookAtCli = async (): Promise<'free' | 'waiting' | 'starting' | 'unknown'> => {
+    const sessionId = deps.sessionIdOf(terminalId);
+    if (sessionId) await submitting?.status?.refresh?.(sessionId);
+    const activity = deps.activityOf(terminalId);
+    if (activity === 'waiting') return 'waiting';
+    if (sessionId) return activity === 'unknown' && deps.inputOf(terminalId).requireKnownActivity === true ? 'unknown' : 'free';
+    if (input.initialScreenActivity === undefined) return 'free';
+    const screen = deps.watchScreen(terminalId);
+    if (screen === null) return 'unknown';
+    try {
+      // Sin UUID, solo una caja inequívocamente libre demuestra que la TUI ya acepta el primer envío.
+      const seen = input.initialScreenActivity(await screen.lines());
+      if (seen === 'idle') return 'free';
+      return seen === 'waiting' || seen === 'unknown' ? seen : 'starting';
+    } finally {
+      screen.dispose();
+    }
+  };
+
+  /**
+   * Lo mismo, y si la pantalla no se reconoce, mirando en la caja lo que ya se
+   * escribio de este envio (§10.27). Antes de la primera pieza no: lo que haya
+   * en la caja es del usuario.
+   */
+  const waitForCli = async (written: readonly string[]): ReturnType<typeof lookAtCli> => {
+    let before = '';
+    let still = 0;
+    for (let look = 1; ; look += 1) {
+      const cli = await lookAtCli();
+      if (cli !== 'unknown' || written.length === 0 || input.showsWritten === undefined) return cli;
+      const screen = deps.watchScreen(terminalId);
+      let lines: readonly string[] = [];
+      try {
+        lines = (await screen?.linesWithoutFaint?.()) ?? [];
+      } finally {
+        screen?.dispose();
+      }
+      if (input.showsWritten(lines, written.map(pieceText))) return 'free';
+      const seen = lines.join('\n');
+      still = seen === before ? still + 1 : 1;
+      before = seen;
+      if (still >= UNKNOWN_LOOKS || look >= MAX_LOOKS) return 'unknown';
+      await (deps.wait ?? delay)(UNKNOWN_LOOK_GAP_MS);
+    }
+  };
+
   // Otra vez antes de cada pieza, leyendo el archivo en el momento (§10.8).
   const approvalGuard =
     submitting !== null && (guardsPending || blocksWhileWaiting || isBlind())
-      ? async (): Promise<boolean> => {
+      ? async (written: readonly string[]): Promise<boolean> => {
           const current = deps.launchedAtOf(terminalId);
           // Sin proceso no hay menu: la escritura la rechaza la terminal.
           if (current === null) return true;
@@ -177,29 +241,10 @@ export function prepareSubmit(deps: SubmitMessageDeps, terminalId: TerminalId): 
             }
           }
           if (blocksWhileWaiting) {
-            const sessionId = deps.sessionIdOf(terminalId);
-            if (sessionId) await submitting.status?.refresh?.(sessionId);
-            if (deps.activityOf(terminalId) === 'waiting') { stoppedByWaiting = true; return false; }
-            if (sessionId && deps.inputOf(terminalId).requireKnownActivity && deps.activityOf(terminalId) === 'unknown') {
-              stoppedByUnknownActivity = true;
-              return false;
-            }
-            if (!sessionId && input.initialScreenActivity !== undefined) {
-              const screen = deps.watchScreen(terminalId);
-              if (screen === null) { stoppedByUnknownActivity = true; return false; }
-              try {
-                const activity = input.initialScreenActivity(await screen.lines());
-                // Sin UUID, solo una caja inequívocamente libre demuestra que la TUI ya acepta el primer envío.
-                if (activity !== 'idle') {
-                  if (activity === 'waiting') stoppedByWaiting = true;
-                  else if (activity === 'unknown') stoppedByUnknownActivity = true;
-                  else stoppedByStartup = true;
-                  return false;
-                }
-              } finally {
-                screen.dispose();
-              }
-            }
+            const cli = await waitForCli(written);
+            if (cli === 'waiting') { stoppedByWaiting = true; return false; }
+            if (cli === 'starting') { stoppedByStartup = true; return false; }
+            if (cli === 'unknown') { stoppedByUnknownActivity = true; return false; }
           }
           if (isBlind() && (await deps.conversations.checkOpenToolCall(terminalId, current))) return false;
           return !guardsPending || (await deps.conversations.checkWaitingFor(terminalId)) === null;
@@ -213,7 +258,7 @@ export function prepareSubmit(deps: SubmitMessageDeps, terminalId: TerminalId): 
   let stoppedByDialog = false;
   const pieceGuard =
     firstMessage || approvalGuard !== undefined
-      ? async (): Promise<boolean> => {
+      ? async (written: readonly string[]): Promise<boolean> => {
           if (firstMessage && startupDialog !== undefined) {
             const screen = deps.watchScreen(terminalId);
             if (screen !== null) {
@@ -225,7 +270,7 @@ export function prepareSubmit(deps: SubmitMessageDeps, terminalId: TerminalId): 
               if (stoppedByDialog) return false;
             }
           }
-          return approvalGuard === undefined ? true : approvalGuard();
+          return approvalGuard === undefined ? true : approvalGuard(written);
         }
       : undefined;
 

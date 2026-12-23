@@ -678,6 +678,11 @@ const makeWait = (waits) => async (ms) => {
     });
   });
   check('M5.6 una interrupcion durante la guarda: interrupted y nada escrito', racedOutcome === 'interrupted' && raced.length === 0);
+
+  // La guarda sabe que se escribio en esta tanda: antes de la primera, nada (§10.27).
+  const told = [];
+  await queue.enqueue('t1', async (lane) => { await lane.writePieces(['ruta', 'texto', '\r'], 400, () => true, (written) => { told.push([...written]); return true; }); });
+  check('M5.6 la guarda recibe lo que ya se escribio de la tanda, sin la pieza que sigue', JSON.stringify(told) === JSON.stringify([[], ['ruta'], ['ruta', 'texto']]), JSON.stringify(told));
   check('M5.6 la fila se olvida al vaciarse', queue.busyTerminals() === 0);
 }
 
@@ -1123,6 +1128,169 @@ const { CodexRolloutSink } = await import('../src/agents/codex/rollout-sink.ts')
   check('una aprobacion con la marca movida a otra opcion queda tocada', readCodexQuestion(move(S['cmd-74x22-1'].lines))?.untouched === false && readCodexQuestion(move(S['patch-45x30-1'].lines))?.untouched === false);
   const scrolled = S['cmd-74x22-1'].lines.filter((line) => !/^\s*›? ?1\. Yes, proceed/.test(line));
   check('si la opcion 1 ya no se ve (alguien bajo la lista) no hay tarjeta', readCodexQuestion(scrolled) === null);
+}
+// El pie de la caja (§10.27), con las pantallas medidas de la 0.172. Desde la 0.170 la linea `modelo · carpeta · titulo`
+// se parte en varias filas, y se puede cambiar o apagar con `/statusline`: con una carpeta de ruta larga, o en un
+// telefono, la app decia "no se reconoce la pantalla" o "Codex tiene algo escrito" y no le mandaba nada.
+{
+  const { CODEX_FOOTER_SCREENS: F, CODEX_DIALOG_SCREENS: D } = await import('./fixtures/codex-footer-screens.mjs');
+  const { CODEX_MENU_SCREENS: MENUS } = await import('./fixtures/codex-menu-screens.mjs');
+  const { parseCodexMenu } = await import('../src/agents/codex/menu-screen.ts');
+  const { composerFoot, composerRow, showsWritten } = await import('../src/agents/codex/composer-box.ts');
+  const { codexScreenStatus } = await import('../src/agents/codex/screen-status.ts');
+  const { readCodexDraftBox } = await import('../src/agents/codex/draft-box.ts');
+  const { codexReadyScreen, codexEmptyComposerScreen, codexPermissionComposerScreen } = await import('../src/agents/codex/ready-screen.ts');
+  const EMPTY = ['empty', 'plan', 'afterTurn', 'shortcuts', 'escHint'];
+  const each = (test) => Object.entries(F)
+    .flatMap(([group, states]) => Object.entries(states).filter(([state]) => state !== 'browsing').map(([state, screen]) => [`${group}.${state}`, state, screen]))
+    .filter(([name, state, screen]) => !test(state, screen, name)).map(([name]) => name);
+  const none = (names, label) => check(label, names.length === 0, names.join(', '));
+  /** Lo escrito con una linea de estado propia, o mas alto que la pantalla: el pie no dice nada que se conozca, o no esta. */
+  const ODD = new Set(['own74.typed', 'own74.typedLines', 'own74.command', 'own74.bigPaste', 'own74.typedWrapped', 'own74.typedHalf',
+    'long45.typedTall', 'low74.typedHalf', 'low74.typedTall', 'short74.typedTall', 'own74.typedTall', 'off74.typedTall']);
+
+  // ---- Los fixtures tienen lo que cada caso necesita: si no, no probarian nada ----
+  const split = F.long45.typed.lines.filter((line) => /AppData|Online Store|checkout/.test(line));
+  check('F1 el fixture de la carpeta larga trae la linea de estado partida en filas, sin ` · carpeta` en ninguna',
+    split.length === 3 && !F.long45.typed.lines.some((line) => /·\s+[~A-Z]/.test(line)), JSON.stringify(split));
+  check('F1 el de la linea propia no nombra ni atajos ni carpeta al escribir',
+    !/for shortcuts|for agents|[~\\]/.test(F.own74.typed.lines.join('\n')) && /Context 100% left/.test(F.own74.typed.lines.join('\n')));
+  check('F1 el de un mensaje mas alto que la pantalla no trae ningun pie', !/GPT-6|AppData/.test(F.long45.typedTall.lines.join('\n')) && /linea 36/.test(F.long45.typedTall.lines.join('\n')));
+
+  // ---- El pie: el ultimo bloque de filas, aparte de la caja por un renglon en blanco ----
+  const foot = (screen) => composerFoot(screen.lines, composerRow(screen.lines));
+  none(each((state, screen, name) => (foot(screen)?.known === true) !== ODD.has(name)), 'F2 el pie se reconoce en todas las pantallas medidas, salvo donde no dice nada conocido');
+  check('F2 empieza en la linea de estado, tambien partida: ni una fila de ella queda en la caja',
+    /GPT-6-Luna default ·$/.test(F.long45.typed.lines[foot(F.long45.typed)?.row] ?? '') && foot(F.long45.typed).row === 26 &&
+      /GPT-6-Luna default ·$/.test(F.long45.empty.lines[foot(F.long45.empty)?.row] ?? ''));
+  check('F2 una linea propia se ubica igual, y se dice que no se conoce', foot(F.own74.typed)?.known === false && /Context 100% left/.test(F.own74.typed.lines[foot(F.own74.typed).row]));
+  check('F2 con la linea de estado apagada lo dice lo que queda a la derecha', foot(F.off74.typed)?.known === true);
+  check('F2 un texto que parece un pie, adentro de la caja, no lo es',
+    foot(F.long45.typedLikeFooter)?.row > composerRow(F.long45.typedLikeFooter.lines) + 1 && /GPT-6-Luna/.test(F.long45.typedLikeFooter.lines[foot(F.long45.typedLikeFooter).row]));
+  check('F2 sin renglon en blanco en el medio no hay pie aparte: es lo escrito', composerFoot(['› linea 1', '  linea 2', '  linea 3'], 0) === null);
+  check('F2 mas de cuatro filas seguidas no son el pie de Codex', composerFoot(['› hola', '', '  a', '  b', '  c', '  d', '  e'], 0) === null);
+  const known = (...rows) => composerFoot(['› hola', '', ...rows.map((row) => `  ${row}`)], 0)?.known === true;
+  const unknown = ['? for shortcuts', '← for agents', '? / esc close', 'tab to queue message', 'esc again to edit previous message', 'ctrl + c again to quit', 'Plan mode',
+    '⚠ 1 warning · f2 to view', '⚠ 2 warnings · /warnings to view', '⚠ 1 · f2', '⚠ 12', '42% context left'].filter((row) => !known('Context 100% left', row));
+  none(unknown, 'F2 cada cosa que Codex escribe ahi alcanza sola, debajo de una linea de estado que no dice nada');
+  check('F2 (control) y esa linea sola no alcanza', !known('Context 100% left') && !known('Context 100% left', 'otra cosa'));
+  const nowhere = ['~\\Projects\\web', 'GPT-6-Luna default · ~', 'GPT-6-Luna default · ~ · titulo del hilo', '/home/ana/web', 'GPT-6-Luna default · \\\\servidor\\proyectos\\web'].filter((row) => !known(row));
+  none(nowhere, 'F2 la carpeta, este donde este: sola, la del usuario, con el titulo detras o en la red');
+  check('F2 y con el punto que la separa caido en otra fila', known('GPT-6-Luna default', '· C:\\Projects\\web') && known('GPT-6-Luna default ·', 'C:\\Projects\\web'));
+  check('F2 nombrada en medio de un texto no cuenta', !known('Codex va a leer C:\\Projects\\web y nada mas'));
+
+  // ---- El estado ----
+  none(each((state, screen, name) => {
+    const expected = /^working/.test(state) ? 'busy' : ODD.has(name) ? 'unknown' : 'idle';
+    return codexScreenStatus(screen.lines).activity === expected;
+  }), 'F3 el estado: libre con el pie de Codex, trabajando con su aviso, y sin reconocer solo donde el pie no dice nada');
+  check('F3 un primer mensaje que empieza con "1." no se toma por la opcion de un menu', codexScreenStatus(F.cases110.typedNumbered.lines).activity === 'idle');
+  check('F3 con la vista de volver atras abierta no esta libre: lo pegado perdia sus primeras letras (`hjkl` son teclas ahi)',
+    ['cases110', 'long45', 'own74', 'off74'].every((group) => codexScreenStatus(F[group].browsing.lines).activity === 'unknown'));
+  check('F3 y ya cerrada, si', codexScreenStatus(F.cases110.pasteOverBrowsing.lines).activity === 'idle');
+
+  // ---- Lo que hay escrito en la caja ----
+  none(each((state, screen, name) => {
+    const box = readCodexDraftBox(screen.clean);
+    if (ODD.has(name)) return box === null;
+    return box !== null && box.text === !(EMPTY.includes(state) || state === 'working');
+  }), 'F4 la caja: vacia o con texto en todas, y sin leer donde no se sabe');
+
+  // ---- Lista para un mensaje programado o una nota, y para el comando de permisos ----
+  none(each((state, screen) => codexReadyScreen(screen.lines) === EMPTY.includes(state)), 'F5 lista: con la caja vacia y nada mas, tambien en un telefono con plan o con un aviso');
+  none(each((state, screen) => codexEmptyComposerScreen(screen.lines) === EMPTY.includes(state)), 'F5 y vacia, lo mismo');
+  none(each((state, screen) => codexPermissionComposerScreen(screen.lines) === (EMPTY.includes(state) || state === 'working')), 'F5 los permisos se piden con la caja vacia, tambien trabajando');
+  check('F5 con la vista de volver atras no esta lista, aunque debajo se vea la caja vacia',
+    ['cases110', 'long45', 'own74', 'off74'].every((group) => !codexReadyScreen(F[group].browsing.lines) && !codexPermissionComposerScreen(F[group].browsing.lines)));
+  // Un comando es una linea: los mensajes de varias filas no son de este camino.
+  none(each((state, screen, name) => ['typedHalf', 'typedWrapped'].includes(state) || codexPermissionComposerScreen(screen.lines, false) === (state === 'command' || !ODD.has(name))),
+    'F5 el Enter de los permisos: con el comando a la vista, aunque el pie no se conozca');
+  const busyAbove = F.long45.working.lines;
+  const working = busyAbove.findIndex((line) => /esc to interrupt/.test(line));
+  const queued = [...busyAbove.slice(5, working + 1), '  • uno en cola', '  • otro en cola', '  • y otro mas', ...busyAbove.slice(working + 1)];
+  check('F5 un pie de cuatro filas no esconde el aviso de que esta trabajando',
+    working > 0 && codexReadyScreen(queued.filter((line) => !/^› /.test(line) || /Ask Codex/.test(line))) === false);
+
+  // ---- Un dialogo no es la caja ----
+  check('F6 ningun menu medido se toma por la caja', Object.entries(MENUS).every(([, { lines }]) => codexScreenStatus(lines).activity === 'waiting' && readCodexDraftBox(lines) === null && !codexReadyScreen(lines)));
+  const free = Object.entries(D.inline74).filter(([, { lines, clean }]) => codexScreenStatus(lines).activity === 'idle' || readCodexDraftBox(clean) !== null || codexReadyScreen(lines));
+  none(free.map(([name]) => name), 'F6 ningun otro dialogo tampoco');
+  // Su `esc cancel` se leia como el arranque de Codex: ocupado, y un mensaje caia adentro. A 45 columnas el pie va en dos filas (medido).
+  const toggles = { ...Object.fromEntries(['statusline', 'title', 'experimental'].map((name) => [name, D.inline74[name].lines])),
+    'statusline a 45': ['  Configure Status Line', '', '› [x] model', '  [ ] current-dir', '', '  space toggle · ←/→ reorder · enter save ·', '  esc cancel'] };
+  none(Object.entries(toggles).filter(([, lines]) => { const { activity, waitingFor } = codexScreenStatus(lines); return activity !== 'waiting' || waitingFor !== 'dialog open'; }).map(([name]) => name),
+    'F6 /statusline, /title y /experimental: hay un dialogo abierto');
+  /*
+    Desde la 0.166 las confirmaciones flotan en el centro, de 72 columnas como mucho: la conversacion queda a los lados y
+    la caja debajo, con su pie. Con "Enable full access?" abierto la app veia a Codex libre: un "1" del mensaje elegia
+    "Yes, continue anyway", y sin el, su Enter contestaba y el mensaje se perdia.
+  */
+  const floating = Object.entries(D).filter(([group]) => group !== 'inline74').flatMap(([group, states]) => Object.entries(states).map(([state, screen]) => [`${group}.${state}`, screen]));
+  const shared = ['floating90', 'floating120'].map((group) => D[group].fullaccess.lines);
+  check('F6 (control) hay dialogos centrados que comparten el renglon de su pie con la conversacion, y dejan la caja con el suyo',
+    shared.every((lines) => lines.some((line) => /\S.*\s{2}enter select · esc back/.test(line)) && !lines.some((line) => /^\s*enter select · esc back\s*$/.test(line)) && composerFoot(lines, composerRow(lines))?.known === true));
+  /** Lo que se ve mal de una pantalla con un dialogo: null si nada. */
+  const asFree = (lines) => {
+    const { activity, waitingFor } = codexScreenStatus(lines);
+    if (activity !== 'waiting' || waitingFor !== 'dialog open') return `${activity} ${waitingFor}`;
+    return codexReadyScreen(lines) || codexEmptyComposerScreen(lines) || codexPermissionComposerScreen(lines) || codexPermissionComposerScreen(lines, false) ? 'lista' : null;
+  };
+  const wrongOnes = (cases) => cases.flatMap(([name, lines]) => { const wrong = asFree(lines); return wrong === null ? [] : [`${name}: ${wrong}`]; });
+  none(wrongOnes(floating.map(([name, { lines }]) => [name, lines])), 'F6 con un dialogo centrado Codex espera, y no se le escribe nada');
+  const over = D.floating74.memories.lines;
+  const hint = over.findIndex((line) => /enter select · esc back/.test(line));
+  const beside = (left, right = '') => over.with(hint, `${left.padEnd(2)}${over[hint].trimEnd().slice(2).padEnd(70)}${right}`);
+  none(wrongOnes([...['•', '›', '──', '■', '└', 'co', '1.'].map((left) => [left, beside(left)]), ['co a los dos lados', beside('co', 'co')], ['co a la derecha', beside('', 'co')]]),
+    'F6 tampoco con lo que asoma por sus dos columnas de margen');
+  // La conversacion habla de una aprobacion, y sus renglones y los del dialogo forman juntos un menu entero: 1, 2 y 3.
+  const quoted = [...D.floating120.fullaccess.lines];
+  const left = (row, text) => { quoted[row] = `${text.padEnd(24)}${quoted[row].slice(24)}`; };
+  quoted[10] = '  Would you like to run the following command?';
+  quoted[11] = '';
+  quoted[12] = '  $ mkdir algo';
+  left(18, '  1. Yes, proceed (y)');
+  left(22, '  3. No (esc)');
+  const mixed = parseCodexMenu(quoted);
+  check('F6 de un dialogo que comparte sus renglones no se lee mas que eso: ninguna tarjeta sale de la conversacion que asoma',
+    mixed?.kind === 'dialog' && mixed.title === '' && mixed.options.length === 0 && mixed.selected === 0, JSON.stringify(mixed));
+  const alone = parseCodexMenu(quoted.map((line, row) => (row === 23 ? `${''.padEnd(26)}enter select · esc back` : line)));
+  check('F6 (control) con el pie solo en su renglon, esa pantalla si se lee como una aprobacion', alone?.kind === 'command' && alone.options.length === 3, JSON.stringify(alone));
+  const saying = (text) => F.short74.empty.lines.with(12, `  ${text}`);
+  check('F6 el agente que nombra esas teclas en medio de una frase no abre ningun dialogo',
+    F.short74.empty.lines[12] === '' && ['Con enter select · esc back sales de ahi', 'el pie dice "enter select · esc back"', 'enter select · esc back y listo'].every((text) => codexScreenStatus(saying(text)).activity === 'idle'));
+  check('F6 la casilla elegida de un menu que no se conoce no es la caja', codexScreenStatus(['› [x] algo', '', '  GPT-6-Luna · a', '  b', '  c', '  d', '  modelo · C:\\web']).activity === 'unknown');
+
+  // ---- Lo que se acaba de escribir, a la vista en la caja ----
+  const LINES = (count) => Array.from({ length: count }, (_, index) => `linea ${index + 1}`).join('\n');
+  const WORDS = (count) => Array.from({ length: count }, (_, index) => `palabra${index}`).join(' ');
+  check('F7 con una linea de estado propia, la caja muestra lo pegado',
+    showsWritten(F.own74.typed.clean, ['hola que tal']) && showsWritten(F.own74.typedLines.clean, ['primera linea\n\ntercera linea, despues de una en blanco']) &&
+      showsWritten(F.own74.typedWrapped.clean, [`${WORDS(60)} · fin`]));
+  check('F7 un mensaje mas alto que la pantalla se reconoce por la parte que se ve',
+    showsWritten(F.long45.typedTall.clean, [LINES(36)]) && showsWritten(F.own74.typedTall.clean, [LINES(40)]) && showsWritten(F.low74.typedTall.clean, [LINES(19)]));
+  check('F7 lo largo, que Codex resume, tambien', showsWritten(F.own74.bigPaste.clean, [WORDS(200)]));
+  check('F7 sin pie a la vista, el ultimo parrafo tambien es de lo escrito', showsWritten(['› a', '', '', '', '', '  b'], ['a\n\n\n\n\nb']));
+  check('F7 otro texto no', !showsWritten(F.own74.typed.clean, ['hola que tal estas']) && !showsWritten(F.own74.typed.clean, ['algo distinto']) && !showsWritten(F.long45.typedTall.clean, [WORDS(200)]));
+  check('F7 ni una parte corta: podria ser la opcion de un dialogo', !showsWritten(['› Yes', '', '  algo que no se conoce'], ['Yes, hazlo asi']) && showsWritten(['› Yes', '', '  algo que no se conoce'], ['Yes.']));
+  check('F7 ni la caja vacia', !showsWritten(F.own74.empty.clean, ['hola que tal']) && !showsWritten(['› ', '', '  algo'], ['👍']));
+  check('F7 solo simbolos: los mismos', showsWritten(['› 👍', '', '  algo'], ['👍']) && !showsWritten(['› ?', '', '  algo'], ['👍']) && showsWritten(['› ¿?', '', '  algo'], ['¿?']));
+  check('F7 una imagen se ve como su etiqueta, sola o con el texto detras',
+    showsWritten(['› [Image #1]', '', '  algo'], ['C:\\tmp\\uno.png']) && showsWritten(['› [Image #1] [Image #2] que ves', '', '  algo'], ['C:\\tmp\\uno.png', 'C:\\tmp\\dos.png', 'que ves']) &&
+      showsWritten(['› [Image #1] que ves [Image', '  #2]', '', '  algo'], ['C:\\tmp\\uno.png', 'que ves']) && !showsWritten(['› [Image #1] borralo todo', '', '  algo'], ['C:\\tmp\\uno.png', 'que ves']));
+  check('F7 y si Codex no la adjunta, su ruta delante del texto', showsWritten(['› C:\\tmp\\uno.png que ves', '', '  algo'], ['C:\\tmp\\uno.png', 'que ves']));
+  check('F7 un mensaje que empieza con "1." o trae una linea con la marca de la caja',
+    showsWritten(['› 1. Revisa el titulo', '  2. No hagas nada', '', '  algo'], ['1. Revisa el titulo\n2. No hagas nada']) &&
+      showsWritten(['› mira lo que dice Codex:', '  › 1. Yes, proceed', '', '  algo'], ['mira lo que dice Codex:\n› 1. Yes, proceed']));
+  check('F7 la marca atenuada de un mensaje ya mandado no es la caja: sin lo atenuado no esta',
+    !/^›/m.test(F.long45.browsing.clean.join('\n')) && !showsWritten(F.long45.browsing.clean, ['Ask Codex to do anything']));
+  check('F7 ningun menu ni dialogo muestra lo pegado',
+    Object.values(MENUS).every(({ lines }) => !showsWritten(lines, ['haz algo, por favor'])) && Object.values(D).flatMap((states) => Object.values(states)).every(({ clean }) => !showsWritten(clean, ['hola que tal'])));
+}
+// El cableado de los permisos: la caja vacia se pide solo antes de la primera pieza, y la guarda de siempre recibe lo ya escrito (§10.27).
+{
+  const socket = await (await import('node:fs/promises')).readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
+  check('F8 el selector de permisos pide la caja vacia solo antes de escribir', /plan\.pieceGuard = async \(written\)[\s\S]{0,2000}?ready = codexPermissionComposerScreen\(lines, written\.length === 0\);/.test(socket));
+  check('F8 y le pasa a la guarda de siempre lo que ya escribio', /if \(normalGuard !== undefined && !\(await normalGuard\(written\)\)\) \{/.test(socket));
 }
 // La tarjeta de la pregunta de Codex debe caducar al cerrarse la TUI o cambiar
 // la sesion; una tarjeta anterior nunca puede contestar la sesion siguiente.

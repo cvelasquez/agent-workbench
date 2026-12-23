@@ -27,9 +27,10 @@ export type PieceWriter = (piece: string) => boolean;
 
 /**
  * Se pregunta justo antes de cada pieza. false: esa pieza y las que siguen no
- * se escriben.
+ * se escriben. `written` son las de esta tanda que ya se escribieron: vacio
+ * antes de la primera (§10.27).
  */
-export type PieceGuard = () => boolean | Promise<boolean>;
+export type PieceGuard = (written: readonly string[]) => boolean | Promise<boolean>;
 
 /**
  * Como termino una tanda de piezas.
@@ -131,7 +132,7 @@ export class TerminalWriteQueue {
         for (const [index, piece] of pieces.entries()) {
           if (index > 0 && gapMs > 0) await this.wait(gapMs);
           if (interrupted()) return 'interrupted';
-          if (guard !== undefined && !(await guard())) return 'blocked';
+          if (guard !== undefined && !(await guard(pieces.slice(0, index)))) return 'blocked';
           // La guarda puede tardar —lee el archivo—: un Esc mientras tanto gana.
           if (interrupted()) return 'interrupted';
           if (!write(piece)) return 'refused';
