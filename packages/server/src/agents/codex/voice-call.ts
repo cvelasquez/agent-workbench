@@ -30,27 +30,23 @@
  */
 
 import type { NativeVoiceCall } from '../adapter.js';
+import { composerEnd, composerRow, COMPOSER_MARK, MARKED_OPTION } from './composer-box.js';
 import { codexMenuOpen } from './menu-screen.js';
 
 const PANEL = /^ ?voice\b.*\/voice st/;
 /** Donde empieza la caja, contando desde el panel: los medidores y un renglon en blanco en el medio. */
 const PANEL_REACH = 4;
-const MARKER = /^\s*›(?:\s|$)/;
-/** La opcion elegida de un menu tambien lleva `›`. */
-const OPTION = /^\s*›\s*\d+\.\s/;
-/** El pie de la caja: los atajos, o el modelo y la carpeta. Un menu lo reemplaza por el suyo. */
-const FOOT = /\? for shortcuts|← for agents|\s·\s(?:[A-Za-z]:[\\/]|\/|~)/;
 
 export const CODEX_VOICE_CALL: NativeVoiceCall = {
   isLive(lines) {
     if (codexMenuOpen(lines)) return null;
     const above = (line: string, index: number): boolean =>
-      PANEL.test(line) && lines.slice(index + 1, index + 1 + PANEL_REACH).some((below) => MARKER.test(below));
+      PANEL.test(line) && lines.slice(index + 1, index + 1 + PANEL_REACH).some((below) => COMPOSER_MARK.test(below));
     if (lines.some(above)) return true;
-    let box = lines.length - 1;
-    while (box >= 0 && !MARKER.test(lines[box] ?? '')) box -= 1;
+    const box = composerRow(lines);
     if (box < 0) return null;
-    return OPTION.test(lines[box] ?? '') && !lines.slice(box + 1).some((line) => FOOT.test(line)) ? null : false;
+    // Una lista escrita en la caja tambien parece la opcion de un menu: lo dice el pie que tiene debajo.
+    return MARKED_OPTION.test(lines[box] ?? '') && composerEnd(lines, box) === null ? null : false;
   },
   hangUpKey: '\u001b[19~',
   openTitle: /^●(?:\s|$)/,

@@ -29,6 +29,7 @@ import {
 } from '../src/voice-command.ts';
 import { CODEX_MENU_SCREENS } from './fixtures/codex-menu-screens.mjs';
 import * as codexCalls from './fixtures/codex-voice-screens.mjs';
+import { CODEX_DIALOG_SCREENS, CODEX_FOOTER_SCREENS } from './fixtures/codex-footer-screens.mjs';
 import * as calls from './fixtures/voice-call-screens.mjs';
 import * as live from './fixtures/voice-live-screens.mjs';
 import * as offScreens from './fixtures/voice-off-screens.mjs';
@@ -968,6 +969,21 @@ const withPanel = (panel, screen = codexCalls.CODEX_CALL_CONNECTING) => screen.m
   assert.equal(isLive(['  Pick one', '', '› 1. This one', '  2. That one']), null);
   // Con cualquiera de los menus medidos no se sabe, tampoco con los que dejan la caja a la vista debajo.
   for (const [name, { lines }] of Object.entries(CODEX_MENU_SCREENS)) assert.equal(isLive(lines), null, name);
+  // La caja con su pie partido, el del usuario o tapado (§10.27): sin panel no hay charla, y con el si.
+  for (const [group, screens] of Object.entries(CODEX_FOOTER_SCREENS)) {
+    for (const [name, { lines }] of Object.entries(screens)) assert.equal(isLive(lines), false, `${group}.${name}`);
+  }
+  // Un dialogo centrado puede tapar el panel y deja la caja a la vista: tampoco se sabe.
+  for (const [group, screens] of Object.entries(CODEX_DIALOG_SCREENS)) {
+    if (group === 'inline74') continue;
+    for (const [name, { lines }] of Object.entries(screens)) assert.equal(isLive(lines), null, `${group}.${name}`);
+  }
+  const { typed: longFolder } = CODEX_FOOTER_SCREENS.long45;
+  const box = longFolder.lines.findLastIndex((row) => /^›/.test(row));
+  assert.ok(!longFolder.lines.some((row) => /\s·\s(?:[A-Za-z]:|~)/.test(row)), 'control: la carpeta no entra en la fila del modelo');
+  assert.equal(isLive(longFolder.lines.with(box, '› 1. comprar pan')), false, 'una lista escrita, con el pie partido en varias filas');
+  assert.equal(isLive(longFolder.lines.toSpliced(box, 0, codexPanel('listening', { cols: 45 }), '')), true);
+  assert.equal(isLive(['  Pick one', '', '› 1. This one', '  2. That one', '', '  some keys · other keys']), null, 'un menu con atajos que no se conocen');
 
   // El titulo: `●` mientras el microfono escucha, tambien con un permiso encima. Sin el no dice nada.
   for (const name of ['CODEX_TITLE_CALL', 'CODEX_TITLE_APPROVAL_CALL']) assert.ok(openTitle.test(codexCalls[name]), name);

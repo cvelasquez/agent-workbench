@@ -37,6 +37,7 @@ import { codexHome, isUuid } from './paths.js';
 import { codexScreenStatus, CodexScreenStatus } from './screen-status.js';
 import { createCodexScreenQuestions } from './question-screen.js';
 import { CODEX_DRAFT_STASH } from './draft-box.js';
+import { showsWritten } from './composer-box.js';
 import { createCodexRewind } from './rewind.js';
 import { CODEX_VOICE_CALL } from './voice-call.js';
 import { loadCodexModels, supportsCodexModelCommand, supportsCodexPermissionCommand } from './catalog.js';
@@ -207,6 +208,8 @@ export function codexInput(platform: NodeJS.Platform): AgentInput {
     draftStash: CODEX_DRAFT_STASH,
     requireKnownActivity: true,
     initialScreenActivity: (lines) => codexScreenStatus(lines).activity,
+    // Con una linea de estado del usuario, o un mensaje mas alto que la pantalla, no queda pie que se conozca (§10.27).
+    showsWritten,
     startupPendingScreen: /Waiting for startup/i,
   };
 }

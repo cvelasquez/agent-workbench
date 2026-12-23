@@ -1387,7 +1387,7 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
             let accepted = 0;
             for (const piece of pieces) {
               if (stopAfter !== null && accepted >= stopAfter) return 'interrupted';
-              if (guard !== undefined && !(await guard())) return 'blocked';
+              if (guard !== undefined && !(await guard(pieces.slice(0, accepted)))) return 'blocked';
               if (!write(piece)) return 'refused';
               accepted += 1;
             }
@@ -1502,6 +1502,109 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
     const { result, written } = await send(world, 'describe la imagen', ['C:\\tmp\\uno.png']);
     check('Codex detiene el texto y Enter si el arranque espera tras pegar la imagen',
       result?.kind === 'blocked' && result.starting && written.length === 1);
+  }
+  /*
+    23-12-2026 (§10.27): con una linea de estado propia, o con un mensaje mas alto
+    que la pantalla, debajo de la caja no queda nada que se conozca. Con algo ya
+    escrito, lo que dice que es la caja es lo que se ve en ella.
+  */
+  {
+    const { CODEX_FOOTER_SCREENS: F, CODEX_DIALOG_SCREENS: D } = await import('./fixtures/codex-footer-screens.mjs');
+    const { codexScreenStatus } = await import('../src/agents/codex/screen-status.ts');
+    const adapter = { label: 'Codex', capabilities: caps({ waitingBlocksSubmit: true }), status: {} };
+    /**
+     * Codex de mentira: `screens[n]` es lo que se ve con n piezas escritas (o una funcion de cuantas esperas van, si
+     * cambia sola), y `torn` cuantas lecturas de esa pantalla salen a medio dibujar.
+     */
+    const codex = ({ sessionId = 's1', screens, torn = 0, input = inputs.codex }) => {
+      const world = fake({ input, adapter, sessionId });
+      let bad = torn;
+      const waits = [];
+      const now = () => {
+        const screen = screens[Math.min(world.log.filter((entry) => entry[0] === 'piece').length, screens.length - 1)];
+        return typeof screen === 'function' ? screen(waits.length) : screen;
+      };
+      const blank = { lines: Array(20).fill(''), clean: Array(20).fill('') };
+      const look = () => (world.log.some((entry) => entry[0] === 'piece') && bad > 0 ? (bad -= 1, blank) : now());
+      world.deps.activityOf = () => codexScreenStatus(look().lines).activity;
+      world.deps.watchScreen = () => ({ lines: async () => look().lines, linesWithoutFaint: async () => look().clean, dispose: () => undefined });
+      // Solo las de la guarda: antes de pegar tambien espera, menos, quien mira si la caja tiene algo escrito.
+      world.deps.wait = async (ms) => { if (ms === 100) waits.push(ms); };
+      return Object.assign(world, { waits });
+    };
+    const LINES = Array.from({ length: 40 }, (_, index) => `linea ${index + 1}`).join('\n');
+    const ENTER = buildSubmissionWrites('x', [], inputs.codex).at(-1);
+    check('Q1 (control) escribiendo con esa linea de estado la pantalla no se reconoce, y con la caja vacia si',
+      codexScreenStatus(F.own74.typed.lines).activity === 'unknown' && codexScreenStatus(F.own74.empty.lines).activity === 'idle' && codexScreenStatus(F.own74.typedTall.lines).activity === 'unknown');
+    for (const sessionId of ['s1', '']) {
+      const where = sessionId === '' ? 'nueva' : 'con conversacion';
+      const own = codex({ sessionId, screens: [F.own74.empty, F.own74.typed] });
+      const sent = await send(own, 'hola que tal');
+      check(`Q2 ${where}: con una linea de estado propia, el Enter sale porque la caja muestra lo pegado`,
+        sent.result?.kind === 'written' && sent.written.at(-1) === ENTER && own.waits.length === 0, JSON.stringify(sent));
+      const tall = await send(codex({ sessionId, screens: [F.long45.empty, F.long45.typedTall] }), LINES.split('\n').slice(0, 36).join('\n'));
+      check(`Q2 ${where}: un mensaje mas alto que la pantalla`, tall.result?.kind === 'written' && tall.written.at(-1) === ENTER, JSON.stringify(tall.result));
+      const foreign = codex({ sessionId, screens: [F.own74.empty, F.own74.typed] });
+      const stopped = await send(foreign, 'otra cosa muy distinta');
+      check(`Q3 ${where}: si lo que se ve no es lo pegado, el Enter no sale`,
+        stopped.result?.kind === 'blocked' && stopped.result.unknownActivity && stopped.written.length === 1 && !stopped.written.includes(ENTER), JSON.stringify(stopped));
+      const insisted = foreign.waits.reduce((sum, ms) => sum + ms, 0);
+      check(`Q3 ${where}: insiste un par de segundos, y no mas`, insisted >= 1_000 && insisted <= 3_000, `${insisted} ms`);
+      const theirs = codex({ sessionId, screens: [F.own74.typed] });
+      const draft = await send(theirs, 'hola que tal');
+      check(`Q4 ${where}: antes de la primera pieza no alcanza: lo que hay en la caja es del usuario`,
+        draft.result?.kind === 'blocked' && draft.result.unknownActivity && draft.written.length === 0 && theirs.waits.length === 0, JSON.stringify({ draft, waits: theirs.waits }));
+      const dialog = await send(codex({ sessionId, screens: [F.own74.empty, D.inline74.rename] }), 'hola que tal');
+      check(`Q5 ${where}: un dialogo que se abrio despues de pegar`, dialog.result?.kind === 'blocked' && dialog.written.length === 1, JSON.stringify(dialog));
+      // Uno centrado deja la caja a la vista: un "1" de lo pegado elegia "Yes, continue anyway" en el de acceso completo.
+      const floating = await send(codex({ sessionId, screens: [D.floating120.fullaccess] }), '120: hola que tal');
+      check(`Q5 ${where}: con el de acceso completo flotando sobre la conversacion no se escribe nada`, floating.written.length === 0 && floating.result?.kind !== 'written', JSON.stringify(floating));
+      const late = await send(codex({ sessionId, screens: [F.short74.empty, D.floating90.fullaccess] }), 'hola que tal');
+      check(`Q5 ${where}: y si se abrio despues de pegar, el Enter no sale`, late.result?.kind === 'blocked' && late.result.waitingNow && late.written.length === 1, JSON.stringify(late));
+      // La marca de un mensaje ya mandado va atenuada: uno igual, arriba de un dialogo, no es la caja.
+      const again = { lines: ['› hola que tal', '', '  Press any key'], clean: ['  hola que tal', '', '  Press any key'] };
+      const twice = await send(codex({ sessionId, screens: [F.own74.empty, again] }), 'hola que tal');
+      check(`Q5 ${where}: ni con el mismo mensaje ya mandado a la vista`, twice.result?.kind === 'blocked' && twice.written.length === 1, JSON.stringify(twice));
+      const half = codex({ sessionId, screens: [F.short74.empty, F.short74.typed], torn: 6 });
+      const redrawn = await send(half, 'hola que tal');
+      check(`Q6 ${where}: una lectura a medio dibujar con algo ya escrito no lo deja sin mandar`,
+        redrawn.result?.kind === 'written' && redrawn.written.at(-1) === ENTER && half.waits.length > 0, JSON.stringify({ redrawn, waits: half.waits }));
+    }
+    /*
+      Con la PC ocupada Codex dibuja lo pegado letra por letra, y mientras arranca no hay ningun pie: 26 lineas tardaron
+      17 s atadas a un procesador (medido). Frenar a los dos segundos dejaba el mensaje en su caja, sin mandar.
+    */
+    const drawn = (text, perLetter) => (waited) => {
+      const lines = ['  >_ OpenAI Codex (v0.172.0)', '     ~\\Projects\\web', '', ...`› ${text.slice(0, 1 + Math.floor(waited / perLetter))}`.split('\n')];
+      return { lines, clean: lines };
+    };
+    for (const sessionId of ['s1', '']) {
+      const slow = codex({ sessionId, screens: [F.short74.empty, drawn(LINES, 5)] });
+      const late = await send(slow, LINES);
+      check(`Q9 ${sessionId === '' ? 'nueva' : 'con conversacion'}: dibujado de a una letra cada medio segundo, se espera y el Enter sale`,
+        late.result?.kind === 'written' && late.written.at(-1) === ENTER && slow.waits.length > 60, JSON.stringify({ kind: late.result?.kind, waits: slow.waits.length }));
+    }
+    const stuck = codex({ screens: [F.short74.empty, (waited) => drawn(LINES, 5)(Math.min(waited, 30))] });
+    const half = await send(stuck, LINES);
+    check('Q9 si deja de avanzar, se frena un par de segundos despues', half.result?.kind === 'blocked' && half.written.length === 1 && stuck.waits.length > 40 && stuck.waits.length < 60, `${stuck.waits.length} esperas`);
+    const spinning = codex({ screens: [F.short74.empty, (waited) => ({ lines: [`  ${'⠋⠙⠹⠸'[waited % 4]} algo que no se conoce`], clean: [`  ${'⠋⠙⠹⠸'[waited % 4]} algo que no se conoce`] })] });
+    const endless = await send(spinning, 'hola que tal');
+    check('Q9 una pantalla que no se conoce y no para de moverse no lo deja esperando para siempre',
+      endless.result?.kind === 'blocked' && endless.written.length === 1 && spinning.waits.length >= 200 && spinning.waits.length <= 600, `${spinning.waits.length} esperas`);
+    const waiting = codex({ screens: [F.own74.empty, { lines: ['  Press enter to confirm or esc to cancel'], clean: [] }] });
+    const asked = await send(waiting, 'hola que tal');
+    check('Q5 un permiso que se abrio despues de pegar: espera, y sin mirar de nuevo', asked.result?.kind === 'blocked' && asked.result.waitingNow && waiting.waits.length === 0, JSON.stringify(asked));
+    const image = { lines: ['› [Image #1]', '', '  GPT-6-Luna default · Context 100% left'], clean: ['› [Image #1]', '', '  GPT-6-Luna default · Context 100% left'] };
+    const both = { lines: ['› [Image #1] que ves', '', '  GPT-6-Luna default · Context 100% left'], clean: ['› [Image #1] que ves', '', '  GPT-6-Luna default · Context 100% left'] };
+    const pictured = await send(codex({ screens: [F.own74.empty, image, both] }), 'que ves', ['C:\\tmp\\uno.png']);
+    check('Q7 con una imagen: la etiqueta, y despues la etiqueta y el texto', pictured.result?.kind === 'written' && pictured.written.length === 3, JSON.stringify(pictured));
+    const gone = codex({ sessionId: '', screens: [F.own74.empty] });
+    gone.deps.watchScreen = () => null;
+    const blindly = await send(gone, 'hola que tal');
+    check('Q8 una conversacion nueva sin pantalla que mirar: no se escribe', blindly.result?.kind === 'blocked' && blindly.result.unknownActivity && blindly.written.length === 0, JSON.stringify(blindly));
+    const without = { ...inputs.codex, showsWritten: undefined };
+    const strict = await send(codex({ input: without, screens: [F.own74.empty, F.own74.typed] }), 'hola que tal');
+    check('Q8 una CLI que no lo declara se frena como siempre', strict.result?.kind === 'blocked' && strict.result.unknownActivity && strict.written.length === 1);
   }
   {
     const adapter = { label: 'Antigravity CLI', capabilities: caps({ permissionCycle: { approvesPendingOnCycle: true } }), status: {} };

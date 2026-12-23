@@ -2571,9 +2571,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
             }
 
             let reason: CodexPermissionBlockReason = 'failed';
-            let piecesChecked = 0;
             const normalGuard = plan.pieceGuard;
-            plan.pieceGuard = async (): Promise<boolean> => {
+            plan.pieceGuard = async (written): Promise<boolean> => {
               const current = registry.get(terminalId);
               const currentAdapter = adapterOf(terminalId);
               if (current === null || !current.alive) { reason = 'gone'; return false; }
@@ -2595,16 +2594,15 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
               let ready = false;
               try {
                 const lines = await screen.lines();
-                ready = codexPermissionComposerScreen(lines, piecesChecked === 0);
+                ready = codexPermissionComposerScreen(lines, written.length === 0);
               } finally {
                 screen.dispose();
               }
               if (!ready) { reason = 'not-ready'; return false; }
-              if (normalGuard !== undefined && !(await normalGuard())) {
+              if (normalGuard !== undefined && !(await normalGuard(written))) {
                 reason = plan.stoppedByWaiting() ? 'waiting' : plan.stoppedByDialog() || plan.stoppedByStartup() ? 'not-ready' : 'tool-pending';
                 return false;
               }
-              piecesChecked += 1;
               return true;
             };
 

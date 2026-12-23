@@ -34,6 +34,9 @@
  *    lea de menos y se equivoque de boton.
  *  - **Los demas dialogos.** Cualquier pie conocido es un menu abierto, tenga
  *    tarjeta o no: lo que se escriba en la caja cae adentro del menu.
+ *  - **Los que flotan.** Una confirmacion ("Enable full access?") se dibuja en el
+ *    centro, de 72 columnas como mucho, con la conversacion a los lados y la caja
+ *    a la vista detras (§10.27): su pie se busca tambien en parte de un renglon.
  *
  * Puro: recibe las lineas de la pantalla y no sabe de ptys, de la CLI ni de la
  * tarjeta. De la tarjeta se ocupa `question-screen.ts`, del estado
@@ -85,6 +88,8 @@ const FOOTERS: readonly FooterRule[] = [
   { footer: 'confirm', test: /^Press enter to confirm or esc to cancel$/ },
   { footer: 'go-back', test: /^Press enter to confirm or esc to go back$/ },
   { footer: 'select', test: /^enter select · esc back$/ },
+  // `/statusline`, `/title` y `/experimental`: su `esc cancel` se leia como el arranque de Codex, ocupado (§10.27).
+  { footer: 'select', test: /^space toggle · (?:←\/→ reorder · )?enter save · esc cancel$/ },
   { footer: 'submit', test: /^enter to submit \| esc to cancel$/ },
   {
     footer: 'question',
@@ -135,12 +140,19 @@ interface FooterHit {
   readonly footer: CodexMenuFooter;
   /** El primer renglon del pie. */
   readonly index: number;
+  /** El de un dialogo que flota: la conversacion asoma en el mismo renglon. */
+  readonly shared: boolean;
 }
+
+const footerRule = (text: string): FooterRule | undefined => FOOTERS.find((rule) => rule.test.test(text));
 
 /**
  * El ultimo pie de la pantalla: uno a tres renglones seguidos que, juntos, son
  * un pie conocido. Puede no ser el ultimo renglon: un dialogo como el de acceso
  * completo no tapa la caja, que queda debajo.
+ *
+ * O la parte de un renglon, si el dialogo flota encima de la conversacion: Codex
+ * le deja dos columnas en blanco de cada lado como minimo.
  */
 function footerIn(rows: readonly string[]): FooterHit | null {
   for (let end = rows.length; end > 0; end -= 1) {
@@ -148,10 +160,11 @@ function footerIn(rows: readonly string[]): FooterHit | null {
     for (let take = 1; take <= 3; take += 1) {
       const start = end - take;
       if (start < 0 || isBlank(rows[start])) break;
-      const text = collapse(rows.slice(start, end).join(' '));
-      const hit = FOOTERS.find((rule) => rule.test.test(text));
-      if (hit !== undefined) return { footer: hit.footer, index: start };
+      const rule = footerRule(collapse(rows.slice(start, end).join(' ')));
+      if (rule !== undefined) return { footer: rule.footer, index: start, shared: false };
     }
+    const part = (rows[end - 1] ?? '').split(/\s{2,}/).map(footerRule).find((rule) => rule !== undefined);
+    if (part !== undefined) return { footer: part.footer, index: end - 1, shared: true };
   }
   return null;
 }
@@ -334,13 +347,14 @@ function headAbove(rows: readonly string[], firstOption: number): Head {
  * El menu que tiene la pantalla, o null si no tiene ninguno. Con un pie
  * conocido siempre devuelve algo: de un titulo que no se reconoce o de opciones
  * que no se leen sale un `dialog` sin opciones, porque el menu esta abierto de
- * todas formas.
+ * todas formas. Tampoco se leen las de uno que comparte sus renglones con la
+ * conversacion.
  */
 export function parseCodexMenu(lines: readonly string[]): CodexMenu | null {
   const rows = lines.map((line) => line.replace(/\s+$/, ''));
   const footer = footerIn(rows);
   if (footer === null) return null;
-  const block = optionsAbove(rows, footer.index);
+  const block = footer.shared ? NO_OPTIONS : optionsAbove(rows, footer.index);
   const head = block.first >= 0 ? headAbove(rows, block.first) : NO_HEAD;
   return {
     kind: head.kind,
