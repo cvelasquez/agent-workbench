@@ -402,7 +402,7 @@ try {
   check(
     '.gitignore con la memoria y los dos archivos creados de cero',
     lines6.includes('.agents/memory/') && lines6.includes('AGENTS.md') && lines6.includes('CLAUDE.md') &&
-      lines6.includes('# Memoria compartida de los agentes (Agent Workbench)'),
+      lines6.includes('# Shared memory for the agents (Agent Workbench)'),
     JSON.stringify(ignore6),
   );
   check('git check-ignore confirma la memoria', checkIgnore(c6, '.agents/memory/MEMORY.md') === 0);
@@ -414,7 +414,7 @@ try {
   check('segunda instalacion en el repo no aplica nada', applied6b.length === 0, JSON.stringify(applied6b));
   check(
     'y no duplica lineas',
-    ignore6b === ignore6 && count(ignore6b, '.agents/memory/') === 1 && count(ignore6b, '# Memoria compartida') === 1,
+    ignore6b === ignore6 && count(ignore6b, '.agents/memory/') === 1 && count(ignore6b, '# Shared memory') === 1,
   );
 
   const c6c = await project('c6c');
@@ -431,7 +431,7 @@ try {
     lines6c.includes('.agents/memory/') && lines6c.includes('CLAUDE.md') && !lines6c.includes('AGENTS.md'),
     JSON.stringify(ignore6c),
   );
-  check('el .gitignore previo sin salto final queda intacto al principio', ignore6c.startsWith('node_modules/\n\n# Memoria'));
+  check('el .gitignore previo sin salto final queda intacto al principio', ignore6c.startsWith('node_modules/\n\n# Shared memory'));
 
   // La linea ya esta pero el indice se versiono antes: git no ignora un archivo
   // con seguimiento, y aun asi no hay que volver a escribirla en cada instalacion.
@@ -449,6 +449,21 @@ try {
     'una linea que ya esta en .gitignore no se repite',
     (await readText(c6d, '.gitignore')) === gitignore6d && applied6d.every((c) => c.file !== '.gitignore'),
     JSON.stringify(applied6d.map((c) => c.file)),
+  );
+
+  // Hasta el 23-12-2026 ese comentario iba en espanol, con la interfaz en
+  // cualquier idioma. El de una instalacion de antes vale igual: no se agrega
+  // otro encima ni se le cambia.
+  const c6f = await project('c6f');
+  await put(c6f, 'README.md', '# Proyecto\n');
+  await put(c6f, '.gitignore', gitignore6d);
+  git(c6f, 'init', '-q', '-b', 'main');
+  commit(c6f, 'chore: inicio');
+  await installMemory(c6f, both, home);
+  check(
+    'con el comentario de una instalacion de antes, solo se suman las lineas que faltan',
+    (await readText(c6f, '.gitignore')) === `${gitignore6d}\nAGENTS.md\nCLAUDE.md\n`,
+    JSON.stringify(await readText(c6f, '.gitignore')),
   );
 
   // --- 6e. Una escritura que falla a mitad ------------------------------------

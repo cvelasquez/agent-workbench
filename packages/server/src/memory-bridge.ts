@@ -76,7 +76,10 @@ const GIT_TIMEOUT_MS = 15_000;
 const INDEX_REL = `${MEMORY_DIR}/${MEMORY_INDEX_FILE}`;
 const AGENTS_DIR_REL = MEMORY_DIR.split('/')[0] ?? '.agents';
 const GITIGNORE_REL = '.gitignore';
-const GITIGNORE_COMMENT = '# Memoria compartida de los agentes (Agent Workbench)';
+/** En ingles, como el bloque de AGENTS.md y el indice: queda escrito en el repo de cualquiera. */
+const GITIGNORE_COMMENT = '# Shared memory for the agents (Agent Workbench)';
+/** El que escribia hasta el 23-12-2026: donde ya esta, no se agrega otro. */
+const OLD_GITIGNORE_COMMENT = '# Memoria compartida de los agentes (Agent Workbench)';
 const GITIGNORE_MEMORY_LINE = `${MEMORY_DIR}/`;
 
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
@@ -486,7 +489,8 @@ async function planGitignore(plan: PlanBuilder, wanted: string[]): Promise<void>
   const missing = wanted.filter((line) => !existing.has(line));
   if (missing.length === 0) return;
 
-  const lines = existing.has(GITIGNORE_COMMENT) ? missing : [GITIGNORE_COMMENT, ...missing];
+  const commented = existing.has(GITIGNORE_COMMENT) || existing.has(OLD_GITIGNORE_COMMENT);
+  const lines = commented ? missing : [GITIGNORE_COMMENT, ...missing];
   const section = lines.join('\n');
   const base = current ?? Buffer.alloc(0);
   const eol = current === null ? '\n' : dominantEol(current);
