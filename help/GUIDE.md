@@ -187,9 +187,9 @@ A dot on the tab says what the agent is doing:
 | sleeping | readable, no CLI open |
 | exited | the tab's CLI has closed; **Open CLI** starts it again |
 
-Codex doesn't publish its status, so its tabs have no working or waiting dot.
-Antigravity CLI publishes it only with its
-[status line](#antigravity-cli-status-line).
+Antigravity CLI publishes what it's doing only with its
+[status line](#antigravity-cli-status-line). Until you set it up, its tabs have
+no working or waiting dot.
 
 - **Close** with the tab's × or Alt+W. The × shows on the current tab and on
   the one under the mouse. You go back to the last tab you were in.
@@ -785,9 +785,9 @@ writes and asks, so you can follow it while you look at something else.
 
 - **What it reads:** the agent's text and its questions, from the next thing it
   says. It skips tools, their results, your messages and the agent's
-  reasoning; code blocks and tables are announced, not read. Depending on the
-  CLI, it also tells you when the agent is waiting for you (never with Codex,
-  which doesn't publish it).
+  reasoning; code blocks and tables are announced, not read. It also tells you
+  when the agent is waiting for you (with Antigravity CLI, once its
+  [status line](#antigravity-cli-status-line) is set up).
 - **One tab at a time**, in the whole app. Turning it on in another tab, or in
   another window, moves it there, and only that window speaks; the others show
   the speaker dimmed, and a click brings it to them.
