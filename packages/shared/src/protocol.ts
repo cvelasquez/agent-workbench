@@ -187,6 +187,7 @@ import {
 } from './conversation.js';
 import {
   FILE_MEDIA_URL_PATTERN,
+  isFileMediaUrl,
   isContentHash,
   parseDocCheckRef,
   parseDocCheckResult,
@@ -886,7 +887,7 @@ export const DOCS_CHECK_MAX = 8;
  * Pide la direccion de una imagen o un PDF del `cwd` para mostrarlo (Hito 65,
  * §6.4): el servidor hace las guardas de `files.read`, mira sus bytes y su
  * tamano, y contesta con un pase. Solo lo manda una pagina que recibio
- * `FilePreview.media`.
+ * `FilePreview.media`, o por un HTML que se va a ver formateado (§6.4.2).
  */
 export interface ClientFileMediaMessage {
   type: 'files.media';
@@ -2461,8 +2462,9 @@ export interface ServerDocsCheckedMessage {
 
 /**
  * Respuesta a `files.media`, solo al socket que pregunto: la direccion con el
- * pase (`/api/files/media/<pase>`), o null si ya no se puede mostrar (cambio,
- * crecio de mas, ya no esta). Sin cartel de error: el visor muestra lo de antes.
+ * pase (`/api/files/media/<pase>`, o la de una pagina web, §6.4.2), o null si
+ * ya no se puede mostrar (cambio, crecio de mas, ya no esta). Sin cartel de
+ * error: el visor muestra lo de antes.
  */
 export interface ServerFileMediaMessage {
   type: 'files.mediaReady';
@@ -4645,11 +4647,9 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       const requestId = asNonEmptyString(record['requestId']);
       const mediaPath = asNonEmptyString(record['path']);
       const rawUrl = record['url'];
-      // Solo una direccion de pase de este servidor: nunca algo que haga a la pagina pedir otra cosa.
-      const url = typeof rawUrl === 'string' && FILE_MEDIA_URL_PATTERN.test(rawUrl) ? rawUrl : null;
-      return terminalId === null || requestId === null || mediaPath === null
-        ? null
-        : { type: 'files.mediaReady', terminalId, requestId, path: mediaPath, url };
+      if (terminalId === null || requestId === null || mediaPath === null) return null;
+      // Solo una direccion de pase de este servidor, y la de su tipo: nunca algo que haga a la pagina pedir otra cosa.
+      return { type: 'files.mediaReady', terminalId, requestId, path: mediaPath, url: isFileMediaUrl(mediaPath, rawUrl) ? rawUrl : null };
     }
     case 'files.namedChecked': {
       const terminalId = asNonEmptyString(record['terminalId']);

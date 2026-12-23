@@ -816,13 +816,17 @@ try {
     const socket = await readFile(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
     const guard = index.indexOf('app.use(createAuthMiddleware(port, token, remote));');
     const route = index.indexOf("app.get('/api/files/media/:pass'");
-    check('15.5 la ruta va detrás de la guarda de todas, y el dueño sale de la credencial con que se entró',
-      guard > 0 && route > guard &&
-        /const credential = matchCredential\(request, token, remote\.verifier\(\)\);[\s\S]{0,200}deviceOwner\(credential\.deviceId\) : HOST_OWNER;[\s\S]{0,200}mediaPasses\.redeem\(pass, owner\)/.test(index));
-    check('15.6 revocar un equipo borra sus pases',
-      index.includes('remote.onRevoked((deviceId) => mediaPasses.revokeDevice(deviceId));'));
+    // §6.4.2: una página web formateada va por otra ruta, con las mismas reglas y sus propios pases.
+    const pageRoute = index.indexOf('app.get(FILE_PAGE_PATH,');
+    check('15.5 las dos rutas van detrás de la guarda de todas, y el dueño sale de la credencial con que se entró',
+      guard > 0 && route > guard && pageRoute > guard &&
+        /const ownerOf = \(request: Request\): string \| null => \{\s*const credential = matchCredential\(request, token, remote\.verifier\(\)\);\s*return credential === null \? null : credential\.kind === 'device' \? deviceOwner\(credential\.deviceId\) : HOST_OWNER;/.test(index) &&
+        /^[\s\S]{0,120}const owner = ownerOf\(request\);[\s\S]{0,200}mediaPasses\.redeem\(pass, owner\)/.test(index.slice(route)) &&
+        /^[\s\S]{0,120}const owner = ownerOf\(request\);[\s\S]{0,200}pagePasses\.redeem\(pass, owner\)/.test(index.slice(pageRoute)));
+    check('15.6 revocar un equipo borra sus pases, los dos',
+      /remote\.onRevoked\(\(deviceId\) => \{\s*mediaPasses\.revokeDevice\(deviceId\);\s*pagePasses\.revokeDevice\(deviceId\);\s*\}\);/.test(index));
     check('15.7 el pase sale con el dueño del socket que lo pidió',
-      /case 'files\.media':[\s\S]{0,900}owner: deviceId === null \? HOST_OWNER : deviceOwner\(deviceId\),/.test(socket));
+      /case 'files\.media':[\s\S]{0,400}const owner = deviceId === null \? HOST_OWNER : deviceOwner\(deviceId\);[\s\S]{0,300}pagePasses\.issue\(\{ owner, source \}\)[\s\S]{0,600}mediaPasses\.issue\(\{\s*owner,/.test(socket));
     check('15.8 un remoto puede ver imágenes y PDF y preguntar si cambiaron',
       remoteRefusal('files.media', true) === null && remoteRefusal('docs.check', true) === null);
     // §6.33.1: las imágenes que nombra el agente, con un pase de quien lo pidió; el teléfono las ve, pero no abre el explorador.

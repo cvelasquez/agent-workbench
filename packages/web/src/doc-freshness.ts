@@ -16,9 +16,13 @@
  *  - `goneKept`: ya no esta y se eligio seguir con esta. Una marca chica.
  *
  * Mientras se edita no hay aviso (§6.36: "no hay consulta mientras se edita").
+ *
+ * La version de una pagina web cuenta tambien sus CSS, sus imagenes y lo demas
+ * que usa (§6.4.2). En Codigo se ve solo el archivo: ahi un CSS que cambio no es
+ * un cambio (`ownOnly`).
  */
 
-import type { DocCheckResult } from '@agent-workbench/shared';
+import { ownVersion, type DocCheckResult } from '@agent-workbench/shared';
 
 /** Cada cuanto pregunta el visor, con la ventana enfocada. */
 export const DOC_CHECK_INTERVAL_MS = 5_000;
@@ -34,18 +38,26 @@ function sameDisk(a: DiskState | undefined, b: DiskState | undefined): boolean {
   return a.version === b.version;
 }
 
+/** De lo que hay en el disco, solo el archivo que se ve. */
+function onlyOwn(disk: DiskState | undefined): DiskState | undefined {
+  return disk?.state === 'version' ? { state: 'version', version: ownVersion(disk.version) } : disk;
+}
+
 /**
  * Que se muestra. `shown`: la version de lo que se ve (undefined: no trajo, y
  * no se pregunta). `disk`: lo ultimo que dijo el servidor desde que llego.
- * `kept`: lo del disco que se descarto con "Seguir con esta".
+ * `kept`: lo del disco que se descarto con "Seguir con esta". `ownOnly`: se ve
+ * el codigo de una pagina web, y sus otros archivos no cuentan.
  */
 export function docFreshness(
   shown: string | undefined,
   disk: DiskState | undefined,
   kept: DiskState | undefined,
   editing: boolean,
+  ownOnly = false,
 ): DocFreshness {
   if (editing || shown === undefined || disk === undefined) return 'current';
+  if (ownOnly) return docFreshness(ownVersion(shown), onlyOwn(disk), onlyOwn(kept), false);
   if (disk.state === 'gone') return kept?.state === 'gone' ? 'goneKept' : 'gone';
   if (disk.version === shown) return 'current';
   return sameDisk(kept, disk) ? 'older' : 'changed';

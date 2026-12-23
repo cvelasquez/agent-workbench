@@ -521,7 +521,7 @@ let cliLink = false;
   const socket = readFileSync(new URL('../src/terminal-socket.ts', import.meta.url), 'utf8');
   check('7.34 docs.check y files.media pasan por las guardas de leer',
     /case 'docs\.check':[\s\S]{0,900}fileVersion\(cwd, doc\.path, closed, docVersions\)/.test(socket) &&
-      /case 'files\.media':[\s\S]{0,500}locateMedia\(cwd, relativePath, closed\)[\s\S]{0,700}locate: \(\) => resolveForFiles\(cwd, relativePath, closed\)/.test(socket));
+      /case 'files\.media':[\s\S]{0,1000}locateMedia\(cwd, relativePath, closed\)[\s\S]{0,700}locate: \(\) => resolveForFiles\(cwd, relativePath, closed\)/.test(socket));
 }
 
 // --- 8. Lo que nombra el agente (§6.33.1, 21-12-2026) -----------------------------------

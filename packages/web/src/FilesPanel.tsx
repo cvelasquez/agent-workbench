@@ -393,7 +393,8 @@ export function FilesPanel({
       <div className="panel-body">
         {strip}
         <DocumentViewer
-          key={activeDoc.key}
+          // Con la pestana: dos proyectos pueden tener abierto un `index.html`, y no son el mismo.
+          key={`${docs.terminalId ?? ''}\u0000${activeDoc.key}`}
           doc={activeDoc}
           content={activeContent}
           readingText={t('files.readingFile')}

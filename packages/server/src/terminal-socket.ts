@@ -19,6 +19,7 @@ import {
   encodeServerMessage,
   codexPermissionCommand,
   isEmptyComposerDraft,
+  isHtmlPath,
   launchModeFor,
   tabStartsReadOnly,
   parseClientMessage,
@@ -76,6 +77,7 @@ import { debugLog } from './debug.js';
 import { cliFolders } from './cli-folders.js';
 import { docVersions, UNKNOWN_VERSION } from './doc-version.js';
 import { existingPaths, fileVersion, listDirectory, locateMedia, readPreview, resolveForFiles, searchFiles } from './file-browser.js';
+import { pageFits, pageUrl, type PageGrant } from './html-view.js';
 import { HOST_OWNER, deviceOwner, mediaUrl, type MediaPasses } from './media-passes.js';
 import { FileWriteError, saveProjectFile } from './file-write.js';
 import { readDiff } from './git-repo.js';
@@ -284,6 +286,7 @@ export interface TerminalSocketOptions {
   instances?: Pick<RunningInstances, 'othersRunning'>;
   /** Hito 65: los pases de las imagenes y los PDF del visor, que sirve la ruta HTTP. */
   mediaPasses: MediaPasses;
+  pagePasses: MediaPasses<PageGrant>;
   /** Hito 66 (§6.41): la carpeta de ayuda, que se anuncia en `hello` y se abre con `help.open`. */
   helpProject: HelpProject;
 }
@@ -310,6 +313,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     locations,
     scheduled,
     mediaPasses,
+    pagePasses,
     helpProject,
   } = options;
 
@@ -3606,22 +3610,30 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           break;
 
         /*
-          La direccion de una imagen o un PDF de Archivos (Hito 65, §6.4): con
-          las guardas de `files.read`, un pase que vale solo para este equipo.
-          La ruta HTTP vuelve a mirar todo al servir (`media-passes.ts`).
+          La direccion de una imagen o un PDF de Archivos (Hito 65, §6.4), o de
+          una pagina web para verla formateada (§6.4.2): con las guardas de
+          `files.read`, un pase que vale solo para este equipo. La ruta HTTP
+          vuelve a mirar todo al servir (`media-passes.ts`, `html-view.ts`).
         */
         case 'files.media':
           void (async () => {
             const { terminalId, requestId, path: relativePath } = message;
             const cwd = cwdOf(terminalId);
             const closed = await folders;
+            const owner = deviceId === null ? HOST_OWNER : deviceOwner(deviceId);
+            if (isHtmlPath(relativePath)) {
+              const source = cwd === null ? null : { cwd, relativePath, folders: closed };
+              const page = source !== null && (await pageFits(source)) ? pageUrl(pagePasses.issue({ owner, source })) : null;
+              send(socket, { type: 'files.mediaReady', terminalId, requestId, path: relativePath, url: page });
+              return;
+            }
             const found = cwd === null ? null : await locateMedia(cwd, relativePath, closed).catch(() => null);
             const url =
               cwd === null || found === null
                 ? null
                 : mediaUrl(
                     mediaPasses.issue({
-                      owner: deviceId === null ? HOST_OWNER : deviceOwner(deviceId),
+                      owner,
                       mediaType: found.media.mediaType,
                       fileName: path.basename(found.absolute),
                       locate: () => resolveForFiles(cwd, relativePath, closed),

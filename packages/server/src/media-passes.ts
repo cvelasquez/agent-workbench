@@ -17,7 +17,9 @@
  *    dio el pase. El tipo que se manda es el de esa firma, nunca uno adivinado,
  *    con `nosniff`: un HTML con nombre `.png` no se sirve.
  *  - **Ni SVG ni HTML**: los dos pueden llevar codigo que correria con los
- *    permisos de la pagina, que tiene la credencial del servidor.
+ *    permisos de la pagina, que tiene la credencial del servidor. Un HTML se ve
+ *    formateado por otra ruta, encerrado (`html-view.ts`, §6.4.2), con pases de
+ *    esta misma clase en otra lista: uno de aca no abre una pagina, ni al reves.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -69,15 +71,16 @@ export interface MediaGrant {
   locate: () => Promise<string>;
 }
 
-export class MediaPasses {
-  private readonly passes = new Map<string, { grant: MediaGrant; expiresAt: number }>();
+/** Los pases de una ruta. `Grant` es lo que da cada uno: un archivo, o una pagina web (§6.4.2). */
+export class MediaPasses<Grant extends { owner: string } = MediaGrant> {
+  private readonly passes = new Map<string, { grant: Grant; expiresAt: number }>();
 
   constructor(
     private readonly now: () => number = Date.now,
     private readonly ttlMs: number = MEDIA_PASS_TTL_MS,
   ) {}
 
-  issue(grant: MediaGrant): string {
+  issue(grant: Grant): string {
     const now = this.now();
     for (const [pass, entry] of this.passes) if (entry.expiresAt <= now) this.passes.delete(pass);
     while (this.passes.size >= MAX_PASSES) {
@@ -91,7 +94,7 @@ export class MediaPasses {
   }
 
   /** Lo que da ese pase a quien lo presenta, o null: no existe, vencio, o es de otro. */
-  redeem(pass: string, owner: string): MediaGrant | null {
+  redeem(pass: string, owner: string): Grant | null {
     if (!PASS_PATTERN.test(pass)) return null;
     const entry = this.passes.get(pass);
     if (entry === undefined) return null;

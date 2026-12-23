@@ -4678,6 +4678,84 @@ button.reply-quote-head:hover .reply-quote-text {
 }
 
 /*
+  Una pagina web de Archivos, formateada (§6.4.2). El fondo es el del navegador y
+  no el de la app: una pagina que no pinta el suyo se escribio para fondo blanco.
+*/
+.doc-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.doc-page-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  background: Canvas;
+}
+
+/* Lo que va en su lugar mientras llega, o si no se pudo: la linea de abajo no sube. */
+.doc-page-body {
+  flex: 1 1 auto;
+}
+
+/* La linea de abajo, siempre a la vista: que es esta vista, o que le falta, y abrirla con la app del sistema. */
+.doc-page-line {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--border);
+  background: var(--chrome-alt);
+  font-size: 11.5px;
+}
+
+.doc-page-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+}
+
+.doc-page-offline {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-dim);
+}
+
+.doc-page-warning {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--warning);
+  font: inherit;
+  text-align: left;
+  cursor: help;
+}
+
+.doc-page-open {
+  flex: 0 0 auto;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* De que se trata el aviso, al tocarlo: en el telefono no hay mouse que pasar por encima. */
+.doc-page-detail {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.doc-page-detail p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/*
   Editar un archivo (Hito 46, §6.36): el estado en la barra, los avisos, la
   lista de tus cambios y el cuadro. El cuadro no envuelve, como el codigo del
   visor, y llena lo que queda debajo de la barra.

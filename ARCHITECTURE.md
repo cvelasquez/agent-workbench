@@ -88,6 +88,18 @@ remote-execution vector.
   and works only for the credential that asked for it; revoking a device drops
   its passes. The route never receives a file name, and when it serves, it
   resolves the path and checks the signature again.
+- **A web page (HTML) in the Files tab is shown formatted in a locked frame**
+  (`html-view.ts`), because it runs code that isn't the app's. The server
+  builds one document with the page's own styles, scripts, images and fonts
+  inside (each file goes through the same checks as reading it) and serves it
+  through a route of its own, with a pass, behind the same credential check.
+  Nothing answers the page's requests. Four things lock it: an opaque origin
+  (`sandbox` without `allow-same-origin`, ever), a policy that loads nothing
+  from outside, `Connection-Allowlist`, which also closes WebRTC and DNS
+  lookups, and the interface's own `frame-src`, so the frame can't go to
+  another address. The view is offered only where every way out was measured to
+  be closed: Chrome and Edge 159 or newer, on a computer. Anywhere else the
+  file shows as source.
 - **What the agent names in the conversation** can be shown or opened even
   outside the project (`named-paths.ts`): an image as a thumbnail, any other file
   or folder in the system's file explorer. The page names a message and a
@@ -180,6 +192,7 @@ packages/
       path-guard.ts           resolveInside: the only way a client path becomes a real one
       named-paths.ts          what the agent names in the conversation, inside the project or not
       media-passes.ts         images and PDFs: the pass, and the route that serves them
+      html-view.ts            a web page of the Files tab, built as one document and served locked
       reveal.ts               opening something with the system, never through a shell
       cli-folders.ts          the CLIs' own folders, kept out of the Files tab
       file-write.ts           saving a file edited in the Files viewer, one of two writes in a project
@@ -514,8 +527,10 @@ list of separate branches (a tampered one, a folder that isn't a worktree, two
 PCs end to end), the effort a CLI is launched with (no level that isn't its own
 reaches the command line), which tab or console you go back to when you close
 one, the images and PDFs of the Files tab (recognized by their bytes, their
-pass and its route) and whether a document changed on disk, what the agent
-names outside the project (an image replaced after the message, a CLI's folder,
+pass and its route) and whether a document changed on disk, a web page shown
+formatted (nothing from outside the project gets in, the headers that lock it,
+the browsers it's offered in, and that it never opens a file by itself), what
+the agent names outside the project (an image replaced after the message, a CLI's folder,
 a network path) and opening it without a shell, replying to a message (the
 format of the quote, and what comes back when it's stopped or edited), the
 symbols sent as keys on Windows, changing a CLI's mode while watching its

@@ -12,12 +12,13 @@ import { createServer, type Server as HttpServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { TOKEN_QUERY_PARAM, type AgentInfo, type TerminalId } from '@agent-workbench/shared';
+import { FILE_PAGE_PASS_PARAM, FILE_PAGE_PATH, TOKEN_QUERY_PARAM, type AgentInfo, type TerminalId } from '@agent-workbench/shared';
 import { ArchivedSessions } from './archived-sessions.js';
 import type { CliLocation } from './agents/adapter.js';
 import { createAgentRegistry, type AgentRegistry } from './agents/registry.js';
 import { migrateLegacyConfigDir } from './config-dir-migration.js';
 import { ConversationHub } from './conversation-hub.js';
+import { interfacePolicy, servePage, type PageGrant } from './html-view.js';
 import { openBrowser } from './open-browser.js';
 import { ensurePtyHelperExecutable } from './pty-helper.js';
 import { RemoteAccessService } from './remote-access-service.js';
@@ -618,10 +619,23 @@ async function main(): Promise<void> {
     o ese equipo. Al servir se vuelve a mirar todo (`media-passes.ts`).
   */
   const mediaPasses = new MediaPasses();
-  remote.onRevoked((deviceId) => mediaPasses.revokeDevice(deviceId));
-  app.get('/api/files/media/:pass', (request: Request, response: Response) => {
+  /*
+    Una pagina web formateada (§6.4.2): el mismo pase, por una ruta aparte y
+    siempre igual. Asi la interfaz puede decirle al navegador que el marco no va
+    a ningun otro lado (`interfacePolicy`).
+  */
+  const pagePasses = new MediaPasses<PageGrant>();
+  remote.onRevoked((deviceId) => {
+    mediaPasses.revokeDevice(deviceId);
+    pagePasses.revokeDevice(deviceId);
+  });
+  /** De quien es una peticion: la PC, o un equipo emparejado. */
+  const ownerOf = (request: Request): string | null => {
     const credential = matchCredential(request, token, remote.verifier());
-    const owner = credential === null ? null : credential.kind === 'device' ? deviceOwner(credential.deviceId) : HOST_OWNER;
+    return credential === null ? null : credential.kind === 'device' ? deviceOwner(credential.deviceId) : HOST_OWNER;
+  };
+  app.get('/api/files/media/:pass', (request: Request, response: Response) => {
+    const owner = ownerOf(request);
     const pass = request.params['pass'];
     const grant = owner === null || typeof pass !== 'string' ? null : mediaPasses.redeem(pass, owner);
     if (grant === null) {
@@ -630,6 +644,22 @@ async function main(): Promise<void> {
       return;
     }
     void serveMedia(request, response, grant);
+  });
+  app.get(FILE_PAGE_PATH, (request: Request, response: Response) => {
+    const owner = ownerOf(request);
+    const pass = request.query[FILE_PAGE_PASS_PARAM];
+    const grant = owner === null || typeof pass !== 'string' ? null : pagePasses.redeem(pass, owner);
+    if (grant === null) {
+      response.setHeader('Cache-Control', 'no-store');
+      response.status(404).type('text/plain').send(NOT_FOUND_TEXT);
+      return;
+    }
+    void servePage(request, response, grant);
+  });
+  // Lo que sigue es la interfaz, en desarrollo o compilada: con su regla de marcos.
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    response.setHeader('Content-Security-Policy', interfacePolicy(request.headers.host));
+    next();
   });
   const closeUi = isProduction ? mountBuiltUi(app) : await mountDevUi(app, httpServer);
 
@@ -657,6 +687,7 @@ async function main(): Promise<void> {
     restored,
     instances,
     mediaPasses,
+    pagePasses,
     helpProject,
   });
 

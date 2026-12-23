@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  isHtmlPath,
   serverText,
   type DirectoryEntry,
   type DirectoryListing,
@@ -29,8 +30,9 @@ import {
   type HiddenReason,
 } from '@agent-workbench/shared';
 import type { CliFolders } from './cli-folders.js';
-import { UNKNOWN_VERSION, versionOfRead, type DocVersions } from './doc-version.js';
+import { UNKNOWN_VERSION, docVersions, versionOfRead, type DocVersions } from './doc-version.js';
 import { filterIgnored, findRepoRoot } from './git-repo.js';
+import { pageVersions } from './html-view.js';
 import { MEDIA_SNIFF_BYTES, detectMedia, mediaFits } from './media-passes.js';
 import { InvalidPathError, resolveInside, toPosixPath } from './path-guard.js';
 
@@ -537,7 +539,8 @@ export async function readHead(absolute: string, maxBytes: number): Promise<Buff
  * Uno que se puede editar llega con `editable` y la huella de su contenido: el
  * texto entero, sin cortar, y que pasa `isEditableText`. Desde el Hito 65 todo
  * llega con su `version` (`doc-version.ts`), y una imagen o un PDF, por sus
- * bytes, con `media` si no pasa el tope de su tipo.
+ * bytes, con `media` si no pasa el tope de su tipo. La version de una pagina
+ * web cuenta tambien los archivos que usa (§6.4.2).
  */
 export async function readPreview(cwd: string, relativePath: string, folders: CliFolders): Promise<FilePreview> {
   const absolute = await resolveForFiles(cwd, relativePath, folders);
@@ -577,7 +580,9 @@ export async function readPreview(cwd: string, relativePath: string, folders: Cl
     sizeBytes: info.size,
     truncated,
     binary: false,
-    version,
+    version: isHtmlPath(relativePath)
+      ? await pageVersions.versionOf({ cwd, relativePath, folders }, absolute, version, docVersions)
+      : version,
   };
   return truncated || !isEditableText(content, text) ? preview : { ...preview, editable: true, hash: contentHash(content) };
 }
@@ -602,7 +607,9 @@ export async function fileVersion(
     return UNKNOWN_VERSION;
   }
   if (await folders.contains(absolute)) return UNKNOWN_VERSION;
-  return versions.check(absolute);
+  const result = await versions.check(absolute);
+  if (result.state !== 'version' || !isHtmlPath(relativePath)) return result;
+  return { state: 'version', version: await pageVersions.versionOf({ cwd, relativePath, folders }, absolute, result.version, versions) };
 }
 
 /**

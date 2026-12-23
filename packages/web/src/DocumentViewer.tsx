@@ -9,8 +9,14 @@
  *    usuario), con un conmutador para ver el fuente. Lo arma el mismo
  *    `<Markdown>` del hilo: elementos de React sin HTML, y sin imagenes, asi que
  *    tampoco hay llamadas de red (§2.4).
+ *  - **Una pagina web tambien** (§6.4.2, pedido del usuario del 23-12-2026), en un
+ *    marco cerrado y sin Internet (`PagePreview`), donde el navegador lo puede
+ *    cerrar del todo; en los demas queda en Codigo, como antes. Un pedazo de
+ *    plantilla o la entrada de una app sin compilar se abren en Codigo:
+ *    formateados serian un renglon suelto, o nada.
  *  - **"Buscar en este documento"**, como en el hilo: Enter y Mayus+Enter saltan
- *    entre coincidencias, Esc limpia. Busca sobre lo que se ve (`useDocSearch`).
+ *    entre coincidencias, Esc limpia. Busca sobre lo que se ve (`useDocSearch`),
+ *    y en una pagina web, solo en Codigo: adentro del marco la app no lee.
  *  - **⟳ relee**: el agente puede haberlo cambiado mientras estaba abierto.
  *  - **Vuelve a la altura donde estaba** cuando se lo muestra de nuevo.
  *  - **Un archivo de texto se edita** (Hito 46, §6.36): Editar, Guardar y
@@ -26,6 +32,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { isHtmlPath } from '@agent-workbench/shared';
 import { DiffLines } from './DiffView.js';
 import { DOC_CHECK_INTERVAL_MS, docFreshness } from './doc-freshness.js';
 import { isMarkdownPath, resolveDocLink } from './doc-search.js';
@@ -34,6 +41,8 @@ import { CodePreview, MediaPreview, PreviewActions, pdfViewerAvailable } from '.
 import { t } from './i18n/index.js';
 import { serverTextMessage } from './i18n/server-text.js';
 import { Markdown } from './Markdown.js';
+import { opensFormatted } from './page-view.js';
+import { PageLine, PagePreview, pageViewAvailable } from './PagePreview.js';
 import type { DocContent, DocEditor, DocMedia } from './useDocuments.js';
 import { useDocSearch } from './useDocSearch.js';
 
@@ -65,7 +74,7 @@ interface DocumentViewerProps {
   onKeep?: () => void;
   /** "Cerrar", cuando ya no esta en el disco. */
   onCloseDoc?: () => void;
-  /** Solo en Archivos: la direccion de la imagen o el PDF, y pedirla. */
+  /** Solo en Archivos: la direccion de la imagen, el PDF o la pagina web, y pedirla. */
   media?: DocMedia;
   onRequestMedia?: () => void;
 }
@@ -102,10 +111,27 @@ export function DocumentViewer({
   const markdown =
     loaded !== null &&
     (loaded.kind === 'plan' || loaded.preview.language === 'markdown' || isMarkdownPath(loaded.preview.path));
-  const formatted = markdown && (doc.mode ?? 'formatted') === 'formatted';
+  const page = loaded !== null && loaded.kind === 'file' && !binary && isHtmlPath(loaded.preview.path);
+  const switchable = markdown || (page && pageViewAvailable());
+  const formatted = switchable && (doc.mode ?? (markdown || opensFormatted(text) ? 'formatted' : 'source')) === 'formatted';
+  const drawn = page && formatted;
+  /*
+    Lo que ya estaba leido antes de dibujar la pagina: al mostrarla, al cambiar de
+    modo o al empezar a editar. Se arma con lo que hay en el disco en ese momento,
+    asi que primero se lee otra vez: con lo de antes, el aviso de "cambio en el
+    disco" saldria encima de la version nueva.
+  */
+  const [before, setBefore] = useState(loaded);
   const language = loaded !== null && loaded.kind === 'file' ? loaded.preview.language : 'markdown';
 
-  const needle = query.trim();
+  const changeMode = (mode: DocMode): void => {
+    // La pagina dibujada y su codigo no tienen las mismas alturas: cada uno arranca arriba.
+    if (page) onScrollChange(0);
+    setBefore(loaded);
+    onModeChange(mode);
+  };
+
+  const needle = drawn ? '' : query.trim();
   const search = useDocSearch(bodyRef, scrollRef, needle, `${formatted ? 'f' : 's'}:${text.length}:${text.slice(0, 64)}`);
 
   // Volver a la altura donde se lo dejo, una vez, cuando hay algo que mostrar.
@@ -124,7 +150,10 @@ export function DocumentViewer({
   */
   const shownVersion = loaded === null ? undefined : loaded.kind === 'file' ? loaded.preview.version : loaded.plan.version;
   const editing = editor !== null && editor.edit !== null;
-  const freshness = docFreshness(shownVersion, content?.disk, content?.kept, editing);
+  const freshness = docFreshness(shownVersion, content?.disk, content?.kept, editing, page && !formatted);
+  useEffect(() => {
+    if (editing) setBefore(loaded);
+  }, [editing]);
   const checkable = shownVersion !== undefined && onCheck !== undefined && !editing;
   const checkRef = useRef(onCheck);
   checkRef.current = onCheck;
@@ -150,7 +179,7 @@ export function DocumentViewer({
           return target === null ? null : () => onOpenLink(target);
         };
 
-  const searchable = loaded !== null && !binary;
+  const searchable = loaded !== null && !binary && !drawn;
   const edit = editor?.edit ?? null;
 
   if (editor !== null && edit !== null) {
@@ -170,8 +199,8 @@ export function DocumentViewer({
         <input
           className="conversation-search-input"
           type="search"
-          placeholder={t('docs.search.placeholder')}
-          value={query}
+          placeholder={drawn ? t('docs.search.inSource') : t('docs.search.placeholder')}
+          value={drawn ? '' : query}
           disabled={!searchable}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -194,12 +223,12 @@ export function DocumentViewer({
             </button>
           </>
         )}
-        {markdown && (
+        {switchable && (
           <div className="doc-mode" role="group" aria-label={t('docs.mode.label')}>
-            <button className={formatted ? 'is-active' : ''} aria-pressed={formatted} onClick={() => onModeChange('formatted')}>
+            <button className={formatted ? 'is-active' : ''} aria-pressed={formatted} onClick={() => changeMode('formatted')}>
               {t('docs.mode.formatted')}
             </button>
-            <button className={formatted ? '' : 'is-active'} aria-pressed={!formatted} onClick={() => onModeChange('source')}>
+            <button className={formatted ? '' : 'is-active'} aria-pressed={!formatted} onClick={() => changeMode('source')}>
               {t('docs.mode.source')}
             </button>
           </div>
@@ -270,6 +299,22 @@ export function DocumentViewer({
           <p className="panel-note">{t('files.preview.binary')}</p>
           <PreviewActions onInsert={onInsert} onOpenWithSystem={onOpenWithSystem} />
         </div>
+      ) : drawn && onRequestMedia !== undefined ? (
+        <PagePreview
+          docKey={doc.key}
+          name={doc.title}
+          loaded={loaded}
+          stale={loaded === before}
+          loading={content?.loading === true}
+          failed={content?.failed === true}
+          entry={media}
+          onReload={onReload}
+          onRequest={onRequestMedia}
+          onOpenLink={onOpenLink}
+          onOpenWithSystem={onOpenWithSystem}
+          initialScroll={initialScroll}
+          onScrollChange={onScrollChange}
+        />
       ) : (
         <div className="panel-scroll" ref={scrollRef} onScroll={(event) => onScrollChange(event.currentTarget.scrollTop)}>
           <div ref={bodyRef} className={formatted ? 'plan-body' : 'doc-source'}>
@@ -278,11 +323,13 @@ export function DocumentViewer({
           {truncated && (
             <div className="preview-fallback">
               <p className="panel-note">{truncatedText}</p>
-              {loaded.kind === 'file' && <PreviewActions onInsert={onInsert} onOpenWithSystem={onOpenWithSystem} />}
+              {/* En una pagina web, abrirla con el sistema ya esta en la linea de abajo. */}
+              {loaded.kind === 'file' && <PreviewActions onInsert={onInsert} onOpenWithSystem={page ? null : onOpenWithSystem} />}
             </div>
           )}
         </div>
       )}
+      {page && !drawn && <PageLine onOpenWithSystem={onOpenWithSystem} />}
     </div>
   );
 }

@@ -270,7 +270,8 @@ Alt+P shows or hides it. Its tabs:
   also the [separate branches](#separate-branches) of the project.
 - **Files**: the project's file tree, with search by name and a preview with
   syntax highlighting. Open several files at once, each in its own tab;
-  Markdown opens formatted. One click puts a file's path in your message.
+  Markdown opens formatted, and so do [web pages](#web-pages). One click puts a
+  file's path in your message.
   Images show right there, and so do PDFs in a desktop browser. In a PDF,
   Ctrl+click (⌘+click on a Mac) opens a link in another browser tab, as the line
   below it says; its × hides that line on that device. If a file you're
@@ -295,6 +296,41 @@ right there. If the agent changed it while you were editing, nothing is
 overwritten: the viewer shows you the new version and you move your changes to
 it. Only the contents of a file that already exists are saved: nothing is
 created, renamed or deleted, and nothing is written in a CLI's own folder.
+
+### Web pages
+
+In the Files tab, an HTML file opens formatted, like Markdown, and **Source**
+shows its code. The page runs with its own styles, scripts, images and fonts
+from the project, in a closed view:
+
+- **No internet.** What the page asks from the internet isn't loaded: a Google
+  font, a library from a CDN, a map. The line below then says **Incomplete
+  view**, in amber: hover over it, or tap it, to see what's missing and where
+  it comes from. It isn't a design error, and there's nothing to ask the agent
+  to fix: with the default app the page shows complete. A font saved in the
+  project does show.
+- **Nothing is saved.** What you type in the page, or what it stores, is gone
+  when you leave it.
+- **Links.** One to another page of the project opens it in another tab of
+  Files. One to the internet or to an email address opens nothing, and nothing
+  is downloaded: the line says so.
+- **Search** works in **Source**.
+- **Open with the default app** is always in the line below, and opens the page
+  in your browser. It isn't there on a phone or another computer.
+
+The formatted view needs Chrome or Edge, version 159 or newer, on a computer:
+it's where the browser closes every way out to the internet. In Firefox, Safari
+and other browsers, and on a phone, the file opens in Source and the line says
+so.
+
+Two kinds of file open in Source, because formatted they would look blank: a
+piece of a template, and the first page of an app that has to be built (one
+that asks for `/src/main.tsx`, for example). You can still switch to
+**Formatted**.
+
+If a page freezes, the app keeps working. The next page you open can take about
+10 seconds to show, and says so: **The page didn't start. Trying again in a few
+seconds…**
 
 ### The console
 

@@ -105,7 +105,8 @@ export interface FilePreview {
   /**
    * La version de lo que se mando (Hito 65, §6.31): con ella el visor pregunta
    * si el archivo cambio en el disco (`docs.check`). Es opaca: solo se compara.
-   * Un servidor anterior no la manda, y el visor no pregunta.
+   * Un servidor anterior no la manda, y el visor no pregunta. La de una pagina
+   * web lleva despues de un punto la de sus archivos (`ownVersion`, §6.4.2).
    */
   version?: string;
   /**
@@ -144,9 +145,44 @@ export interface FileMedia {
 /** La direccion de un pase (`files.media`): la ruta nunca recibe un nombre de archivo (§2.4). */
 export const FILE_MEDIA_URL_PATTERN = /^\/api\/files\/media\/[A-Za-z0-9_-]{22}$/;
 
+/** Una pagina web, por su extension: se ve formateada en el visor (§6.4.2). */
+export function isHtmlPath(path: string): boolean {
+  return /\.html?$/i.test(path);
+}
+
+/**
+ * La direccion de una pagina armada (§6.4.2): siempre la misma ruta, con el
+ * pase en la consulta. Asi la interfaz puede decirle al navegador que el marco
+ * no va a ningun otro lado.
+ *
+ * Los tramos `~` son de mentira: dejan leer cuantas carpetas subio una
+ * direccion que armo la pagina. `../otra.html`, vista desde ahi, tiene un `~`
+ * menos; sin ellos no se distinguiria de `otra.html`.
+ */
+export const FILE_PAGE_LEVELS = 6;
+export const FILE_PAGE_FOLDER = `/api/files/page/${'~/'.repeat(FILE_PAGE_LEVELS)}`;
+export const FILE_PAGE_PATH = `${FILE_PAGE_FOLDER}view`;
+export const FILE_PAGE_PASS_PARAM = 'pass';
+export const FILE_PAGE_URL_PATTERN = new RegExp(`^${FILE_PAGE_PATH}\\?${FILE_PAGE_PASS_PARAM}=[A-Za-z0-9_-]{22}$`);
+
+/** La direccion que contesta `files.media`: la de una pagina para un HTML, y la de un pase de imagen o PDF para lo demas. */
+export function isFileMediaUrl(path: string, url: unknown): url is string {
+  return typeof url === 'string' && (isHtmlPath(path) ? FILE_PAGE_URL_PATTERN : FILE_MEDIA_URL_PATTERN).test(url);
+}
+
 /** Una version de un documento (`FilePreview.version`, `PlanContent.version`): corta y sin espacios. */
 export function isDocVersion(value: unknown): value is string {
   return typeof value === 'string' && /^[\w:.-]{1,128}$/.test(value);
+}
+
+/**
+ * De la version de una pagina web, la parte del propio archivo (§6.4.2): lo de
+ * despues del punto es de sus CSS, sus imagenes y lo demas que usa. En Codigo
+ * se ve solo el archivo, y un CSS que cambia no lo cambia.
+ */
+export function ownVersion(version: string): string {
+  const dot = version.indexOf('.');
+  return dot === -1 ? version : version.slice(0, dot);
 }
 
 export function parseFileMedia(value: unknown): FileMedia | null {

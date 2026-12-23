@@ -56,7 +56,15 @@ Only the latest published version is supported.
   route that takes a pass, never a file name. The server hands it out after the
   same checks as reading the file, and it expires in ten minutes and works only
   for the computer or paired device that asked for it. Files are recognized by
-  their bytes, and SVG and HTML are never served.
+  their bytes, and SVG and HTML are never served by it.
+- **A web page (HTML) in the Files tab can be shown formatted**, and it runs
+  its own code. It runs in a frame with an origin of its own, without the app's
+  credential, storage or page, and with no network: it can't request anything
+  from the internet or from the app, open a window, download a file or go to
+  another address. What it uses from the project travels inside it, and only
+  the kinds of file a page is made of. The view is offered only in Chrome and
+  Edge 159 or newer, on a computer, where every way out, WebRTC included, was
+  measured to be closed.
 - Opening a file or a folder with the system never goes through a shell.
 - Nothing is written in any CLI's folder, and the Files tab doesn't show those
   folders even when they fall inside a project. Inside a project, the only
