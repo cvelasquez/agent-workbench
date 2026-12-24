@@ -90,7 +90,7 @@ quelques fonctions dépendent de la CLI :
 
 | | Claude Code | Codex | OpenCode | Antigravity CLI | Pi |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Point de l'onglet : travaille, au repos, vous attend | ✓ | — | ✓ ¹ | ✓ ² | ✓ |
+| Point de l'onglet : travaille, au repos, vous attend | ✓ | ✓ | ✓ ¹ | ✓ ² | ✓ |
 | Répondre aux questions de l'agent depuis la conversation | ✓ | ✓ ⁴ | ✓ ¹ | ✓ | — |
 | Jauge de contexte | ✓ | ✓ | ✓ | ✓ ² | ✓ |
 | Sélecteurs de mode, de modèle et d'effort de raisonnement | ✓ | ✓ ⁴ | — | ✓ | ✓ ³ |

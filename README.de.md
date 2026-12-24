@@ -90,7 +90,7 @@ Funktionen von der CLI ab:
 
 | | Claude Code | Codex | OpenCode | Antigravity CLI | Pi |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Punkt auf dem Tab: arbeitet, bereit, wartet auf Sie | ✓ | — | ✓ ¹ | ✓ ² | ✓ |
+| Punkt auf dem Tab: arbeitet, bereit, wartet auf Sie | ✓ | ✓ | ✓ ¹ | ✓ ² | ✓ |
 | Fragen des Agenten in der Unterhaltung beantworten | ✓ | ✓ ⁴ | ✓ ¹ | ✓ | — |
 | Kontextanzeige | ✓ | ✓ | ✓ | ✓ ² | ✓ |
 | Auswahl von Modus, Modell und Denkaufwand | ✓ | ✓ ⁴ | — | ✓ | ✓ ³ |

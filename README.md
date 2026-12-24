@@ -89,7 +89,7 @@ CLI:
 
 | | Claude Code | Codex | OpenCode | Antigravity CLI | Pi |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Tab dot: working, idle, waiting for you | ✓ | — | ✓ ¹ | ✓ ² | ✓ |
+| Tab dot: working, idle, waiting for you | ✓ | ✓ | ✓ ¹ | ✓ ² | ✓ |
 | Answer the agent's questions from the conversation | ✓ | ✓ ⁴ | ✓ ¹ | ✓ | — |
 | Context meter | ✓ | ✓ | ✓ | ✓ ² | ✓ |
 | Mode, model and reasoning effort pickers | ✓ | ✓ ⁴ | — | ✓ | ✓ ³ |

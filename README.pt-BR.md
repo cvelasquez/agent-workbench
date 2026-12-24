@@ -90,7 +90,7 @@ dependem da CLI:
 
 | | Claude Code | Codex | OpenCode | Antigravity CLI | Pi |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Ponto da aba: trabalhando, ocioso, esperando por você | ✓ | — | ✓ ¹ | ✓ ² | ✓ |
+| Ponto da aba: trabalhando, ocioso, esperando por você | ✓ | ✓ | ✓ ¹ | ✓ ² | ✓ |
 | Responder às perguntas do agente pela conversa | ✓ | ✓ ⁴ | ✓ ¹ | ✓ | — |
 | Medidor de contexto | ✓ | ✓ | ✓ | ✓ ² | ✓ |
 | Seletores de modo, modelo e esforço de raciocínio | ✓ | ✓ ⁴ | — | ✓ | ✓ ³ |

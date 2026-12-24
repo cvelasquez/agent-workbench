@@ -39,7 +39,7 @@ export const DONE_HOLD_MS = 1500;
  * `→ waiting` es "te espera". Sin estado anterior no suena: es la tanda que
  * llega al conectar, o una pestaña recién lanzada, y ahí no cambió nada.
  * `unknown` y `offline` no suenan nunca: no dicen que el agente haya hecho
- * algo, y con Codex es lo único que hay (no publica estado).
+ * algo.
  */
 export function chimeFor(previous: TerminalActivity | undefined, next: TerminalActivity): Chime | null {
   if (previous === undefined || previous === next) return null;

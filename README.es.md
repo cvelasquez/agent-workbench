@@ -89,7 +89,7 @@ dependen de la CLI:
 
 | | Claude Code | Codex | OpenCode | Antigravity CLI | Pi |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Punto de la pestaña: trabajando, libre, esperándote | ✓ | — | ✓ ¹ | ✓ ² | ✓ |
+| Punto de la pestaña: trabajando, libre, esperándote | ✓ | ✓ | ✓ ¹ | ✓ ² | ✓ |
 | Contestar las preguntas del agente desde la conversación | ✓ | ✓ ⁴ | ✓ ¹ | ✓ | — |
 | Medidor de contexto | ✓ | ✓ | ✓ | ✓ ² | ✓ |
 | Selectores de modo, modelo y esfuerzo de razonamiento | ✓ | ✓ ⁴ | — | ✓ | ✓ ³ |

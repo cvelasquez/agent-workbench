@@ -1312,7 +1312,7 @@ rest: questions, for example, are answered in it.
 
 | | Claude Code | Codex | OpenCode | Antigravity CLI | Pi |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Tab dot: working, idle, waiting for you | yes | no | yes (1) | yes (2) | yes |
+| Tab dot: working, idle, waiting for you | yes | yes | yes (1) | yes (2) | yes |
 | Answer the agent's questions in the conversation | yes | yes (4) | yes (1) | yes | no |
 | Context meter | yes | yes | yes | yes (2) | yes |
 | Mode, model and effort pickers | yes | yes (4) | no | yes | yes (3) |
