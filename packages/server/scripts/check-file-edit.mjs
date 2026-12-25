@@ -38,9 +38,22 @@
  */
 
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import fsPromises, { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+
+// Que archivos se abren y cuales siguen abiertos: envuelto antes de importar nada del servidor.
+const opens = { paths: [], alive: new Set() };
+const realOpen = fsPromises.open;
+fsPromises.open = async (...args) => {
+  const handle = await realOpen(...args);
+  opens.paths.push(String(args[0]));
+  opens.alive.add(handle);
+  handle.once('close', () => opens.alive.delete(handle));
+  return handle;
+};
+syncBuiltinESMExports();
 
 // El home, APPDATA y git van a la carpeta del chequeo antes de importar nada.
 const root = await mkdtemp(path.join(os.tmpdir(), 'aw-file-edit-'));
@@ -70,6 +83,13 @@ const check = (label, ok, extra = '') => {
 const json = (value) => JSON.stringify(value);
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const windows = process.platform === 'win32';
+
+/** Espera a que algo sea cierto, con limite. */
+async function until(condition, ms = 5_000) {
+  const deadline = Date.now() + ms;
+  while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  return condition();
+}
 
 /** El error que lanzo, o null. */
 async function thrown(promise) {
@@ -379,6 +399,12 @@ let cliLink = false;
   await handle.write(PDF, 0, PDF.length, 0);
   await handle.truncate(MEDIA_MAX_BYTES.pdf + 1);
   await handle.close();
+  // Y uno justo en el tope, para cortarle el pedido por la mitad.
+  const longPdf = path.join(project, 'media', 'largo.pdf');
+  const longPdfHandle = await openFile(longPdf, 'w');
+  await longPdfHandle.write(PDF, 0, PDF.length, 0);
+  await longPdfHandle.truncate(MEDIA_MAX_BYTES.pdf);
+  await longPdfHandle.close();
   await writeFile(path.join(cliDir, 'captura.png'), PNG);
 
   const png = await readPreview(project, 'media/foto.png', folders);
@@ -454,6 +480,21 @@ let cliLink = false;
     }
     void serveMedia(request, response, found);
   });
+  // Uno que el navegador ya corto cuando el servidor llega a abrir el archivo.
+  let lateArrived = () => undefined;
+  app.get('/tarde', (request, response) => {
+    void serveMedia(request, response, {
+      owner: HOST_OWNER,
+      mediaType: 'application/pdf',
+      fileName: 'largo.pdf',
+      locate: async () => {
+        const closed = once(response, 'close');
+        lateArrived();
+        await closed;
+        return longPdf;
+      },
+    });
+  });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
@@ -491,6 +532,37 @@ let cliLink = false;
     await rm(swap);
     const deleted = await fetch(base + swapUrl);
     check('7.26 uno que se borro: 404', deleted.status === 404);
+
+    // Un navegador corta el pedido al cerrar la imagen o el PDF, o al irse de la pagina.
+    const { default: http } = await import('node:http');
+    const longUrl = issue('media/largo.pdf', 'application/pdf');
+    opens.paths.length = 0;
+    const whole2 = await fetch(base + longUrl);
+    const wholeBytes = (await whole2.arrayBuffer()).byteLength;
+    check('7.38 control: uno que se baja entero se abre una vez y se cierra',
+      wholeBytes === MEDIA_MAX_BYTES.pdf && opens.paths.length === 1 && (await until(() => opens.alive.size === 0)), json({ wholeBytes, opens: opens.paths.length }));
+    for (let turn = 0; turn < 3; turn++) {
+      await new Promise((resolve) => {
+        const request = http.get(base + longUrl, { agent: false }, (response) => {
+          response.once('data', () => request.destroy());
+          response.on('close', resolve);
+          response.on('error', () => undefined);
+        });
+        request.on('error', () => undefined);
+      });
+    }
+    check('7.39 si el navegador corta el pedido a la mitad, el archivo se cierra igual',
+      opens.paths.length === 4 && (await until(() => opens.alive.size === 0)), `${opens.alive.size} abiertos de ${opens.paths.length}`);
+    opens.alive.clear();
+    for (let turn = 0; turn < 3; turn++) {
+      const arrived = new Promise((resolve) => { lateArrived = resolve; });
+      const request = http.get(`${base}/tarde`, { agent: false });
+      request.on('error', () => undefined);
+      await arrived;
+      request.destroy();
+    }
+    check('7.40 y si lo corta antes de que el servidor abra el archivo, tambien',
+      (await until(() => opens.paths.length === 7)) && (await until(() => opens.alive.size === 0)), `${opens.alive.size} abiertos de ${opens.paths.length}`);
   } finally {
     server.close();
   }

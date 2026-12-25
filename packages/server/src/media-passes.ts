@@ -24,6 +24,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { open, type FileHandle } from 'node:fs/promises';
+import { pipeline } from 'node:stream';
 import type { Request, Response } from 'express';
 import { FILE_MEDIA_TYPES, type FileMedia, type FileMediaKind } from '@agent-workbench/shared';
 import { detectImageFormat } from './image-signature.js';
@@ -185,11 +186,14 @@ export async function serveMedia(request: Request, response: Response, grant: Me
       return;
     }
 
-    // El flujo se queda con el archivo y lo cierra al terminar.
+    /*
+      El flujo se queda con el archivo, y `pipeline` lo cierra al terminar y
+      tambien si el navegador corta el pedido, antes o durante. Con `pipe`
+      quedaba abierto (25-12-2026).
+    */
     const stream = handle.createReadStream({ start, end, autoClose: true });
     handle = null;
-    stream.on('error', () => response.destroy());
-    stream.pipe(response);
+    pipeline(stream, response, () => undefined);
   } catch {
     notFound();
   } finally {
