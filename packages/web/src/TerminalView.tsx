@@ -16,7 +16,7 @@
  * vuelve, se reengancha y repinta con el replay.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
@@ -92,11 +92,16 @@ interface TerminalViewProps {
   active: boolean;
   theme: 'light' | 'dark';
   /**
-   * Si al activarse se lleva el foco del teclado. La consola del panel derecho
-   * dice que no: esta siempre activa, y con el default se robaria el foco de la
-   * pestana del agente en cada recarga de la pagina.
+   * Un pedido de foco sin atender. **Una terminal no toma sola el foco del
+   * teclado, que es del cuadro de escritura** (§5.0.1): al quedar a la vista lo
+   * toma si alguien la pidio, y borra el pedido. Ausente, nunca: asi es la del
+   * agente, y para teclear en ella se hace clic.
+   *
+   * Hasta el 25-12-2026 era al reves, un `autoFocus` que nacia encendido y habia
+   * que apagar. La consola del pie no lo apagaba, y llegar a una pestana que la
+   * tenia abierta le daba el foco: `Shift+Tab` dejaba de cambiar de pestana.
    */
-  autoFocus?: boolean;
+  focusAsked?: MutableRefObject<boolean>;
   /**
    * Ctrl+V lo pega el navegador en vez de llegar a la pty como `^V` (§5.2).
    * Solo las consolas del pie, y solo con el navegador en Windows: en la terminal
@@ -117,7 +122,7 @@ export function TerminalView({
   connection,
   active,
   theme,
-  autoFocus = true,
+  focusAsked,
   pasteOnCtrlV = false,
   sizeGroup,
 }: TerminalViewProps): JSX.Element {
@@ -546,7 +551,10 @@ export function TerminalView({
       } catch {
         return;
       }
-      if (autoFocus) terminal.focus();
+      if (focusAsked?.current === true) {
+        focusAsked.current = false;
+        terminal.focus();
+      }
       if (terminal.cols > 0 && terminal.rows > 0) {
         connection.send({
           type: 'resize',
@@ -558,7 +566,7 @@ export function TerminalView({
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [active, autoFocus, terminalId, connection]);
+  }, [active, focusAsked, terminalId, connection]);
 
   return (
     <div

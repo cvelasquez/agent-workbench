@@ -378,6 +378,10 @@ which shell opens in ⚙ Settings › Panels and console, or hide the console
 there (hiding it closes the open terminals). On Windows, Ctrl+V pastes text in
 the console, as in Windows Terminal.
 
+Opening or choosing a terminal puts the keyboard in it. Switching to another tab
+puts it back in the message box, even if that tab has the console open: click the
+console to type in it.
+
 ### The context meter and plan usage
 
 **The context meter** shows how much of the model's context window the

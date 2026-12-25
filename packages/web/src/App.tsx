@@ -735,6 +735,17 @@ export function App(): JSX.Element {
   const activeShell = consoleShells.find((shell) => shell.terminalId === activeShellId) ?? null;
 
   /*
+    El foco del teclado es del cuadro de escritura, y una consola lo toma solo si
+    se la pidio (§5.0.1). El pedido vale una vez y en la pestana donde se hizo: si
+    se cambia antes de que la consola abra, ni la de la otra pestana ni esa, al
+    volver, se quedan con el.
+  */
+  const consoleFocusAsked = useRef(false);
+  useEffect(() => {
+    consoleFocusAsked.current = false;
+  }, [activeTerminalId]);
+
+  /*
     La fila de teclas de la vista angosta (hito 38): a la pty que se ve, como si
     la hubiera tecleado xterm. En la vista CLI, la de la pestana; desde el
     25-09-2026 tambien en la Consola, a su shell: sin ella no habia como cortar
@@ -1351,6 +1362,7 @@ export function App(): JSX.Element {
     memoria; el hueco ofrece abrirla (`console-shells.ts`, §6.0.1).
   */
   const unfoldConsole = useCallback(() => {
+    consoleFocusAsked.current = true;
     setConsoleVisible(true);
     writeStored(CONSOLE_VISIBLE_KEY, 'true');
     const cwd = shellToOpenOnUnfold({
@@ -2052,7 +2064,7 @@ export function App(): JSX.Element {
                 active={terminal.terminalId === activeTerminalId}
                 theme={terminalTheme.resolved}
                 /*
-                  La terminal no se lleva el foco sola.
+                  Sin `focusAsked`: la terminal del agente no se lleva el foco.
 
                   Lo hacia al activarse una pestana, desde un
                   `setTimeout(0)` que corre **despues** del foco que pide
@@ -2066,7 +2078,6 @@ export function App(): JSX.Element {
                   teclear en la CLI hace clic en ella, que es lo que uno
                   hace con una terminal.
                 */
-                autoFocus={false}
                 // Con el panel oculto no se puede medir: toma lo ultimo que midio otra (`terminal-size.ts`).
                 sizeGroup="agent"
               />
@@ -2102,6 +2113,7 @@ export function App(): JSX.Element {
         connection={connection}
         shells={consoleShells}
         activeShellId={activeShell?.terminalId ?? null}
+        focusAsked={consoleFocusAsked}
         cwd={activeTerminal.cwd}
         shellName={consoleShellName}
         theme={terminalTheme.resolved}

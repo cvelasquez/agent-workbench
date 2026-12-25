@@ -32,6 +32,7 @@
  * verdad es la × de cada solapa, y eso si termina el proceso.
  */
 
+import type { MutableRefObject } from 'react';
 import type { TerminalDescriptor, TerminalId } from '@agent-workbench/shared';
 import { TerminalView } from './TerminalView.js';
 import type { AgentConnection } from './connection.js';
@@ -47,6 +48,12 @@ interface ConsolePaneProps {
   /** Las consolas abiertas en este directorio, en orden de apertura. */
   shells: TerminalDescriptor[];
   activeShellId: TerminalId | null;
+  /**
+   * El pedido de foco (§5.0.1). Lo que se hace en este panel —abrir una, elegir
+   * otra, cerrar la que se ve— lo pide para la que quede a la vista. Que haya una
+   * abierta en la pestana a la que se llega, no.
+   */
+  focusAsked: MutableRefObject<boolean>;
   /** Directorio donde se abren. Es el de la pestana activa. */
   cwd: string;
   /** Nombre de la consola del sistema, o null si el servidor no encontro ninguna. */
@@ -76,6 +83,7 @@ export function ConsolePane({
   connection,
   shells,
   activeShellId,
+  focusAsked,
   cwd,
   shellName,
   theme,
@@ -88,6 +96,10 @@ export function ConsolePane({
 }: ConsolePaneProps): JSX.Element {
   const label = shellName ?? t('console.name');
   const active = shells.find((shell) => shell.terminalId === activeShellId) ?? null;
+  const open = (): void => {
+    focusAsked.current = true;
+    onOpen();
+  };
 
   return (
     <section className="console-pane">
@@ -102,7 +114,10 @@ export function ConsolePane({
             >
               <button
                 className="strip-tab-label"
-                onClick={() => onSelect(shell.terminalId)}
+                onClick={() => {
+                  if (shell.terminalId !== active?.terminalId) focusAsked.current = true;
+                  onSelect(shell.terminalId);
+                }}
                 title={
                   shell.alive
                     ? t('console.tab.title', {
@@ -118,7 +133,11 @@ export function ConsolePane({
               </button>
               <button
                 className="strip-tab-close"
-                onClick={() => onCloseShell(shell.terminalId)}
+                onClick={() => {
+                  // El foco pasa a la que toma su lugar. Cerrar otra no cambia la que se ve.
+                  if (shell.terminalId === active?.terminalId && shells.length > 1) focusAsked.current = true;
+                  onCloseShell(shell.terminalId);
+                }}
                 title={t('console.tab.close')}
               >
                 ×
@@ -129,7 +148,7 @@ export function ConsolePane({
           {shellName !== null && (
             <button
               className="strip-tab-new"
-              onClick={onOpen}
+              onClick={open}
               title={t('console.openAnother', { shell: label, cwd })}
             >
               +
@@ -160,7 +179,7 @@ export function ConsolePane({
             {shellName === null ? (
               <p className="panel-note">{t('console.noShell')}</p>
             ) : (
-              <button className="link-button" onClick={onOpen}>
+              <button className="link-button" onClick={open}>
                 {t('console.openIn', { shell: label, cwd })}
               </button>
             )}
@@ -173,6 +192,7 @@ export function ConsolePane({
                 terminalId={shell.terminalId}
                 connection={connection}
                 active={shell.terminalId === active?.terminalId}
+                focusAsked={focusAsked}
                 theme={theme}
                 pasteOnCtrlV={PASTE_ON_CTRL_V}
               />

@@ -18,6 +18,8 @@
  *    se ve, y al cargar la página ninguna es recién abierta.
  *  - **Quién las llama**: que la página decida con estas funciones, y que un
  *    cambio que no cambia nada devuelva lo mismo (la lista llega a cada rato).
+ *  - **El foco del teclado** (§5.0.1): llegar a una pestaña con la consola abierta
+ *    no se lo da a la consola. Se lo daba, y `Shift+Tab` dejaba de responder.
  *
  * Puro: no carga React, ni un navegador, ni el servidor.
  */
@@ -240,6 +242,32 @@ const without = (trail, ...closed) => withTabs(trail, trail.open.filter((id) => 
     /withConsoleSelected\(current, terminalId\)/.test(workspace));
   check('8.8 el error de antes se cierra igual al pasar con Alt que al hacer clic',
     /const passTab = useCallback\(\s*\(terminalId: TerminalId\) => \{\s*if \(terminalId !== activeTerminalId\) dismissError\(\);\s*passTerminal\(terminalId\);/.test(app));
+
+  /*
+    9. El foco del teclado es del cuadro de escritura (25-12-2026, §5.0.1). La
+    consola del pie se lo llevaba al llegar a su pestaña: `Shift+Tab` le entraba
+    a ella en vez de cambiar de pestaña, y lo que se escribía también. Andando, con
+    Chrome: `docs/herramientas/foco-consola/prueba-demo.mjs`.
+  */
+  const view = noComments(await readFile(new URL('TerminalView.tsx', webSrc), 'utf8'));
+  const asks = (text) => (text.match(/[fF]ocusAsked\.current = true;/g) ?? []).length;
+  check('9.1 una terminal toma el foco sólo si se la pidió, y el pedido vale una vez',
+    (view.match(/\.focus\(\)/g) ?? []).length === 1 &&
+    /if \(focusAsked\?\.current === true\) \{\s*focusAsked\.current = false;\s*terminal\.focus\(\);\s*\}/.test(view));
+  const agentView = app.slice(app.indexOf('<TerminalView'), app.indexOf('/>', app.indexOf('<TerminalView')));
+  check('9.2 la terminal del agente no se pide nunca: para teclear en ella se hace clic',
+    agentView.includes('sizeGroup="agent"') && !/focus/i.test(agentView) && (app.match(/<TerminalView/g) ?? []).length === 1);
+  check('9.3 cambiar de pestaña borra el pedido: el que quedó sin atender no vale en la otra ni al volver',
+    /useEffect\(\(\) => \{\s*consoleFocusAsked\.current = false;\s*\}, \[activeTerminalId\]\);/.test(app));
+  const unfold = app.slice(app.indexOf('const unfoldConsole = useCallback('), app.indexOf('const hidePanelFromBar = useCallback('));
+  check('9.4 desplegar la consola la pide, y es lo único de la página que lo hace fuera de ella',
+    asks(unfold) === 1 && asks(app) === 1 && /focusAsked=\{consoleFocusAsked\}/.test(app));
+  check('9.5 en la consola la piden abrir una (el + y el enlace del hueco), elegir otra y cerrar la que se ve si queda alguna',
+    /const open = \(\): void => \{\s*focusAsked\.current = true;\s*onOpen\(\);\s*\};/.test(pane) &&
+    (pane.match(/onClick=\{open\}/g) ?? []).length === 2 && !/onClick=\{onOpen\}/.test(pane) &&
+    /if \(shell\.terminalId !== active\?\.terminalId\) focusAsked\.current = true;\s*onSelect\(shell\.terminalId\);/.test(pane) &&
+    /if \(shell\.terminalId === active\?\.terminalId && shells\.length > 1\) focusAsked\.current = true;\s*onCloseShell\(shell\.terminalId\);/.test(pane) &&
+    asks(pane) === 3 && /focusAsked=\{focusAsked\}/.test(pane));
 }
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
