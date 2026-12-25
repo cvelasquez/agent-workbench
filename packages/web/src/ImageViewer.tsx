@@ -3,7 +3,8 @@
  *
  * Lo usan los dos sitios donde hay miniaturas, y en los dos por el mismo
  * motivo: **una miniatura de 56 o 180 px no alcanza para leer una captura**,
- * que es para lo que se pegan.
+ * que es para lo que se pegan. El fondo, el pie y la forma de cerrarlo
+ * (`Viewer`) son tambien los de un video del hilo (`VideoViewer.tsx`).
  *
  * Va superpuesto y no en el sitio, y eso no es estetica:
  *
@@ -28,13 +29,12 @@
  * los estilos del sitio desde el que se abrio.
  */
 
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { FolderIcon } from './FolderIcon.js';
 import { t } from './i18n/index.js';
 
-interface ImageViewerProps {
-  src: string;
+export interface ViewerProps {
   /** Lo que se lee al pie. Un nombre de archivo, o de donde salio. */
   caption: string;
   onClose: () => void;
@@ -47,10 +47,19 @@ interface ImageViewerProps {
   revealTitle?: string;
 }
 
-export function ImageViewer({ src, caption, onClose, onReveal = null, revealTitle }: ImageViewerProps): JSX.Element {
+export function ImageViewer({ src, ...viewer }: ViewerProps & { src: string }): JSX.Element {
+  return (
+    <Viewer {...viewer}>
+      <img className="viewer-image" src={src} alt={viewer.caption} />
+    </Viewer>
+  );
+}
+
+export function Viewer({ caption, onClose, onReveal = null, revealTitle, children }: ViewerProps & { children: ReactNode }): JSX.Element {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
+      // Con un video a pantalla completa, Escape es para salir de ella.
+      if (event.key !== 'Escape' || document.fullscreenElement !== null) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -67,7 +76,7 @@ export function ImageViewer({ src, caption, onClose, onReveal = null, revealTitl
     */
     <div className="viewer" onClick={onClose} role="presentation">
       <div className="viewer-frame" onClick={(event) => event.stopPropagation()}>
-        <img className="viewer-image" src={src} alt={caption} />
+        {children}
       </div>
       <div className="viewer-bar">
         <span className="viewer-caption">{caption}</span>

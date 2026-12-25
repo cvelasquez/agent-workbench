@@ -1510,6 +1510,7 @@
   "thread.turn.queued": "отправлено во время работы",
   "thread.turn.queuedTitle": "Вы написали это, пока агент работал: сообщение попало в уже идущий ход",
   "thread.turn.you": "Вы",
+  "thread.video.openTitle": "Нажмите, чтобы посмотреть видео",
   "thread.wake.exited": "CLI этой вкладки закрылся.",
   "thread.wake.exitedWithCode": "CLI этой вкладки закрылся (код выхода {{code}}).",
   "thread.wake.open": "Открыть CLI",

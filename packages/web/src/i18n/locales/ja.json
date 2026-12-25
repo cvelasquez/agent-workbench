@@ -1366,6 +1366,7 @@
   "thread.turn.queued": "作業中に送信",
   "thread.turn.queuedTitle": "エージェントの作業中に入力したメッセージです。進行中のターンに取り込まれました",
   "thread.turn.you": "あなた",
+  "thread.video.openTitle": "クリックして動画を再生",
   "thread.wake.exited": "このタブの CLI は終了しました。",
   "thread.wake.exitedWithCode": "このタブの CLI は終了しました（終了コード {{code}}）。",
   "thread.wake.open": "CLI を起動",

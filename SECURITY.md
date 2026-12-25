@@ -48,15 +48,15 @@ Only the latest published version is supported.
 - **What the agent names in a conversation** can be shown or opened even outside
   the project. The browser names a message and a position in it, never a path,
   and the server takes the path from the text it read from the CLI. Outside the
-  project it reads only the first bytes of a file named like an image, and shows
-  it if it is one; anything else only opens in the system's file explorer,
-  which doesn't open or run the file. A CLI's folder and network paths are always
-  refused, and a paired device can't open the explorer.
-- Images and PDFs, from the Files tab or from the conversation, travel through a
-  route that takes a pass, never a file name. The server hands it out after the
-  same checks as reading the file, and it expires in ten minutes and works only
-  for the computer or paired device that asked for it. Files are recognized by
-  their bytes, and SVG and HTML are never served by it.
+  project it reads only the first bytes of a file named like an image or an MP4
+  video, and shows it if it is one; anything else only opens in the system's file
+  explorer, which doesn't open or run the file. A CLI's folder and network paths
+  are always refused, and a paired device can't open the explorer.
+- The images and PDFs of the Files tab, and the images and MP4 videos the agent
+  names, travel through a route that takes a pass, never a file name. The server
+  hands it out after the same checks as reading the file, and it expires in ten
+  minutes and works only for the computer or paired device that asked for it.
+  Files are recognized by their bytes, and SVG and HTML are never served by it.
 - **A web page (HTML) in the Files tab can be shown formatted**, and it runs
   its own code. It runs in a frame with an origin of its own, without the app's
   credential, storage or page, and with no network: it can't request anything

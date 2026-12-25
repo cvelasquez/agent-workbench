@@ -204,17 +204,27 @@ export function narratorMessages(events: readonly ConversationEvent[], phrases: 
   return messages;
 }
 
-/** Qué hace el narrador mientras la voz de una CLI tiene el micrófono abierto (§5.3.3). */
+/**
+ * Qué hace el narrador mientras la voz de una CLI tiene el micrófono abierto
+ * (§5.3.3), o anda un video que nombró el agente (§6.33.1).
+ */
 export interface NarratorHold {
-  /** Espera callado: el micrófono lo oye, y lo que leía quedaba escrito en el dictado (medido). */
+  /**
+   * Espera callado: el micrófono lo oye, y lo que leía quedaba escrito en el
+   * dictado (medido). Con un video, su voz y la del narrador se pisarían.
+   */
   waits: boolean;
   /** Es una charla en vivo con la pestaña narrada: la voz ya cuenta lo que contesta el agente. */
   told: boolean;
 }
 
-export function narratorHold(narrated: TerminalId | null, microphones: readonly OpenMicrophone[]): NarratorHold {
+export function narratorHold(
+  narrated: TerminalId | null,
+  microphones: readonly OpenMicrophone[],
+  videoPlaying: boolean,
+): NarratorHold {
   return {
-    waits: microphones.length > 0,
+    waits: microphones.length > 0 || videoPlaying,
     told: microphones.some((microphone) => microphone.mode === 'live' && microphone.terminalId === narrated),
   };
 }

@@ -4,8 +4,9 @@
  * Pedido del usuario (13-10-2026): el agente cierra con "los pasos estan en
  * `docs/guia.md`", y para leerlo habia que ir a Archivos y buscarlo a mano.
  * Ahora esa mencion se abre con un clic en la solapa Archivos. Desde el
- * 21-12-2026 tambien se ven las imagenes que nombra, del proyecto o de afuera,
- * y lo de afuera se abre en el explorador del sistema.
+ * 21-12-2026 tambien se ven las imagenes que nombra, del proyecto o de afuera
+ * (y desde el 25-12-2026 los videos), y lo de afuera se abre en el explorador del
+ * sistema.
  *
  * Como se lee una mencion vive en `shared/thread-paths.ts`: el servidor la lee
  * igual, porque la pagina nombra un mensaje y una posicion, nunca una ruta de
@@ -14,6 +15,7 @@
  *
  *  - **Que se le pregunta al servidor** de las rutas del proyecto, y que cambia
  *    con su respuesta (`pathsToCheck`, `withChecked`).
+ *  - **Que se dibuja de lo que nombra un mensaje** (`shownAsThumbnails`).
  *  - **Debajo de que parrafo va cada imagen** (`assignToFirst`): la primera
  *    parte de texto que la nombra, y en ella el primer bloque.
  *
@@ -22,6 +24,8 @@
  * texto. Un archivo del proyecto se abre en Archivos; una carpeta, y lo de
  * afuera, en el explorador del sistema.
  */
+
+import { isShownKind, type NamedPathInfo, type ShownPathKind } from '@agent-workbench/shared';
 
 export {
   pathCandidates,
@@ -61,6 +65,23 @@ export function withChecked(
   const next = new Map(known);
   for (const path of asked) next.set(path, files.has(path) ? 'file' : folders.has(path) ? 'directory' : null);
   return next;
+}
+
+/** Cuantas miniaturas lleva un mensaje, como mucho: en un mes de historial, ninguno paso de 3. */
+const MAX_THUMBNAILS_PER_EVENT = 12;
+
+/** Una imagen o un video que se dibuja debajo del mensaje que lo nombro. */
+export interface ShownPath extends NamedPathInfo {
+  kind: ShownPathKind;
+}
+
+/**
+ * De lo que nombro un mensaje, lo que se dibuja debajo, en su orden: las
+ * imagenes y los videos, menos lo que cambio en el disco despues (`replaced`),
+ * que mostraria otra cosa.
+ */
+export function shownAsThumbnails(paths: readonly NamedPathInfo[]): ShownPath[] {
+  return paths.filter((path): path is ShownPath => isShownKind(path.kind) && !path.replaced).slice(0, MAX_THUMBNAILS_PER_EVENT);
 }
 
 /**

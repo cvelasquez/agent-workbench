@@ -3727,10 +3727,11 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
 
         /*
           Lo que nombran mensajes del agente y el hilo puede mostrar o abrir
-          (§6.33.1): las imagenes, del proyecto o de afuera, y las carpetas y los
-          archivos de afuera. La pagina nombra mensajes, nunca rutas (§2.4): las
-          rutas salen del texto de cada uno (`named-paths.ts`). Sin error para
-          ningun caso, como `files.check`: lo que no esta queda como texto.
+          (§6.33.1): las imagenes y los videos, del proyecto o de afuera, y las
+          carpetas y los archivos de afuera. La pagina nombra mensajes, nunca
+          rutas (§2.4): las rutas salen del texto de cada uno (`named-paths.ts`).
+          Sin error para ningun caso, como `files.check`: lo que no esta queda
+          como texto.
         */
         case 'files.named':
           void (async () => {
@@ -3752,9 +3753,9 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           break;
 
         /*
-          La miniatura de una imagen que nombro el agente (§6.33.1): un pase como
-          el de Archivos (§6.4.1), y al servir se vuelve a ubicar la misma ruta
-          con las mismas guardas. null si ya no es una imagen que se pueda mostrar.
+          Una imagen o un video que nombro el agente (§6.33.1): un pase como el de
+          Archivos (§6.4.1), y al servir se vuelve a ubicar la misma ruta con las
+          mismas guardas. null si ya no es algo que se pueda mostrar.
         */
         case 'files.namedMedia':
           void (async () => {
@@ -3765,7 +3766,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
             const found =
               root === null || event === undefined ? null : await locateNamedAt(event, index, root, closed).catch(() => null);
             const url =
-              root === null || found === null || found.kind !== 'image' || found.mediaType === null
+              root === null || found === null || found.mediaType === null
                 ? null
                 : mediaUrl(
                     mediaPasses.issue({
@@ -3774,7 +3775,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
                       fileName: path.basename(found.absolute),
                       locate: async () => {
                         const again = await locateNamed(found.mention, root.cwd, closed, root.platform);
-                        if (again === null || again.kind !== 'image') throw new Error('the named image is gone');
+                        if (again === null || again.mediaType !== found.mediaType) throw new Error('the named image or video is gone');
                         return again.absolute;
                       },
                     }),

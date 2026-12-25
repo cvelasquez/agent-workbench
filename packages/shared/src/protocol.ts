@@ -300,6 +300,7 @@ import {
   NAMED_PATHS_MAX,
   NAMED_PATH_KINDS,
   NAMED_PLACES,
+  isShownKind,
   type NamedPathInfo,
 } from './thread-paths.js';
 import {
@@ -974,8 +975,8 @@ export const FILES_NAMED_MAX_EVENT_ID_CHARS = 200;
 
 /**
  * Pregunta que nombran esos mensajes del agente que se pueda mostrar o abrir
- * (§6.33.1, 21-12-2026): las imagenes, del proyecto o de afuera, y las carpetas
- * y los archivos de afuera.
+ * (§6.33.1, 21-12-2026): las imagenes y los videos, del proyecto o de afuera, y
+ * las carpetas y los archivos de afuera.
  *
  * Viajan **ids de mensajes, nunca rutas** (§2.4): el servidor lee el texto de
  * cada uno con `namedPathsOf`, el mismo parser que la pagina, y contesta lo que
@@ -992,7 +993,7 @@ export interface ClientNamedPathsMessage {
 }
 
 /**
- * La direccion de la miniatura de una imagen que nombro un mensaje del agente
+ * La direccion de una imagen o un video que nombro un mensaje del agente
  * (§6.33.1): el mensaje y la posicion de la ruta en `namedPathsOf` de su texto.
  * Se contesta con un pase, como `files.media` (§6.4.1).
  */
@@ -1913,9 +1914,9 @@ export interface ServerHelloMessage {
   fileCheck: boolean;
   /**
    * Este servidor contesta `files.named`, `files.namedMedia` y
-   * `files.namedReveal` (§6.33.1): el hilo muestra las imagenes que nombra el
-   * agente y abre lo que nombra fuera del proyecto. Ausente, un servidor
-   * anterior, es false: el hilo queda como antes.
+   * `files.namedReveal` (§6.33.1): el hilo muestra las imagenes y los videos que
+   * nombra el agente y abre lo que nombra fuera del proyecto. Ausente, un
+   * servidor anterior, es false: el hilo queda como antes.
    */
   namedPaths: boolean;
   /**
@@ -3341,7 +3342,7 @@ export function parseNamedPathInfo(value: unknown): NamedPathInfo | null {
   const namedPath = asNonEmptyString(record['path']);
   const kind = asLiteral(record['kind'], NAMED_PATH_KINDS);
   if (index === null || place === null || namedPath === null || namedPath.length > FILES_CHECK_MAX_PATH_CHARS || kind === null) return null;
-  return { index, place, path: namedPath, kind, replaced: kind === 'image' && record['replaced'] === true };
+  return { index, place, path: namedPath, kind, replaced: isShownKind(kind) && record['replaced'] === true };
 }
 
 function parseNamedPathsOfEvent(value: unknown): NamedPathsOfEvent | null {

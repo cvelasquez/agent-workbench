@@ -1366,6 +1366,7 @@
   "thread.turn.queued": "작업 중에 보냄",
   "thread.turn.queuedTitle": "에이전트가 작업하는 동안 작성한 메시지입니다. 이미 진행 중이던 턴에 포함되었습니다",
   "thread.turn.you": "나",
+  "thread.video.openTitle": "클릭하여 동영상 재생",
   "thread.wake.exited": "이 탭의 CLI가 종료되었습니다.",
   "thread.wake.exitedWithCode": "이 탭의 CLI가 종료되었습니다(종료 코드 {{code}}).",
   "thread.wake.open": "CLI 열기",

@@ -101,15 +101,18 @@ remote-execution vector.
   be closed: Chrome and Edge 159 or newer, on a computer. Anywhere else the
   file shows as source.
 - **What the agent names in the conversation** can be shown or opened even
-  outside the project (`named-paths.ts`): an image as a thumbnail, any other file
-  or folder in the system's file explorer. The page names a message and a
-  position, never a path: the server takes the path from the text it read from the
-  CLI, so only what the agent wrote in that conversation can be reached. Outside
-  the project, only the first bytes of a file named like an image are read, to
-  check its signature, and the image is served with a pass like the Files tab's.
-  Never a CLI's folder (its real path is compared too) or a network path. The
-  explorer is launched directly (`explorer.exe /select,`), never through `cmd`,
-  and the file itself is never opened.
+  outside the project (`named-paths.ts`): an image or an MP4 video as a
+  thumbnail, any other file or folder in the system's file explorer. The page
+  names a message and a position, never a path: the server takes the path from the
+  text it read from the CLI, so only what the agent wrote in that conversation can
+  be reached. Outside the project, only the first bytes of a file named like an
+  image or an `.mp4` are read, to check its signature, and it's served with a
+  pass, by the same route as the images and PDFs of the Files tab. The Files tab
+  doesn't play videos, on purpose: it opens them with the system's default app,
+  which may be the user's video editor. Never a CLI's folder (its real path is
+  compared too) or a network path. The explorer is launched directly
+  (`explorer.exe /select,`), never through `cmd`, and the file itself is never
+  opened.
 - **Opening something with the system never goes through a shell**
   (`reveal.ts`). On Windows the app launches `explorer.exe` by its full path,
   with the path in quotes it writes itself: a folder opens in the explorer and a
@@ -191,7 +194,7 @@ packages/
       session-index.ts        the projects sidebar, built from every adapter's history
       path-guard.ts           resolveInside: the only way a client path becomes a real one
       named-paths.ts          what the agent names in the conversation, inside the project or not
-      media-passes.ts         images and PDFs: the pass, and the route that serves them
+      media-passes.ts         images, PDFs and MP4 videos: the pass, and the route that serves them
       html-view.ts            a web page of the Files tab, built as one document and served locked
       reveal.ts               opening something with the system, never through a shell
       cli-folders.ts          the CLIs' own folders, kept out of the Files tab
@@ -527,11 +530,12 @@ list of separate branches (a tampered one, a folder that isn't a worktree, two
 PCs end to end), the effort a CLI is launched with (no level that isn't its own
 reaches the command line), which tab or console you go back to when you close
 one, the images and PDFs of the Files tab (recognized by their bytes, their
-pass and its route) and whether a document changed on disk, a web page shown
+pass and its route, which closes the file even when the browser drops the
+request) and whether a document changed on disk, a web page shown
 formatted (nothing from outside the project gets in, the headers that lock it,
 the browsers it's offered in, and that it never opens a file by itself), what
-the agent names outside the project (an image replaced after the message, a CLI's folder,
-a network path) and opening it without a shell, replying to a message (the
+the agent names outside the project (an image or a video replaced after the message, a
+CLI's folder, a network path) and opening it without a shell, replying to a message (the
 format of the quote, and what comes back when it's stopped or edited), the
 symbols sent as keys on Windows, changing a CLI's mode while watching its
 screen, going back with Codex (the new file it continues the conversation in,

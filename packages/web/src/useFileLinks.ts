@@ -5,10 +5,11 @@
  *    23-10-2026 una carpeta, en el explorador del sistema. `project-paths.ts`
  *    saca los candidatos y aca se le pregunta al servidor cuales existen
  *    (`files.check`).
- *  - **Imagenes, y lo de afuera** (§6.33.1, 21-12-2026): las imagenes que
- *    nombra, del proyecto o de afuera, se ven debajo del parrafo que las nombra,
- *    y una carpeta o un archivo de afuera se abre en el explorador del sistema
- *    (un archivo, elegido en su carpeta: nunca se abre). Aca se pregunta por
+ *  - **Imagenes, videos, y lo de afuera** (§6.33.1, 21-12-2026): las imagenes
+ *    que nombra, del proyecto o de afuera, se ven debajo del parrafo que las
+ *    nombra (desde el 25-12-2026, tambien los videos), y una carpeta o un archivo
+ *    de afuera se abre en el explorador del sistema (un archivo, elegido en su
+ *    carpeta: nunca se abre). Aca se pregunta por
  *    **mensajes** (`files.named`), no por rutas: la pagina no nombra una ruta
  *    de afuera (§2.4), y el servidor la lee del texto de ese mensaje.
  *
@@ -22,7 +23,7 @@
  *    "listo, quedo en `docs/plan.md`" de despues vuelve enlace a los dos. Con lo
  *    de afuera igual: se abre con el primer mensaje que lo confirmo. Una
  *    miniatura, en cambio, es de su mensaje: la de uno viejo no se dibuja si la
- *    imagen cambio despues (`replaced`).
+ *    imagen o el video cambio despues (`replaced`).
  *  - **Lo de cada pestana va aparte**: la misma ruta relativa es otro archivo en
  *    otro proyecto. Al cerrar la pestana se olvida.
  *  - **Con el socket caido no se pierde nada**: lo que estaba en camino se
@@ -44,6 +45,7 @@ import {
   type ConversationEvent,
   type NamedMention,
   type NamedPathInfo,
+  type ShownPathKind,
   type TerminalId,
 } from '@agent-workbench/shared';
 import type { AgentConnection } from './connection.js';
@@ -53,6 +55,7 @@ import {
   pathsToCheck,
   projectLinkPathOf,
   projectPathOf,
+  shownAsThumbnails,
   withChecked,
   type PathKind,
   type ProjectRoot,
@@ -60,11 +63,10 @@ import {
 
 /** Cuantas rutas se preguntan, como mucho, por cada vez que cambia el hilo. */
 const MAX_PATHS_PER_PASS = 1_000;
-/** Cuantas miniaturas lleva un mensaje, como mucho: en un mes de historial, ninguno paso de 3. */
-const MAX_IMAGES_PER_EVENT = 12;
 
-/** Una imagen que nombro un mensaje del agente y se dibuja debajo (§6.33.1). */
+/** Una imagen, o un video, que nombro un mensaje del agente y se dibuja debajo (§6.33.1). */
 export interface NamedImage {
+  kind: ShownPathKind;
   eventId: string;
   /** Su posicion en `namedPathsOf` del texto del mensaje: con ella se pide. */
   index: number;
@@ -85,7 +87,7 @@ export interface FileLinks {
   code: CodeLinkResolver;
   /** Lo mismo para el destino de un enlace de Markdown. */
   link: LocalLinkResolver;
-  /** Las imagenes de un mensaje que se dibujan, en orden. [] si ninguna. */
+  /** Las imagenes y los videos de un mensaje que se dibujan, en orden. [] si ninguno. */
   imagesOf: (eventId: string) => readonly NamedImage[];
   /** Las claves de lo que nombra un texto: debajo de que parrafo va cada imagen. */
   keysIn: (text: string) => readonly string[];
@@ -95,6 +97,8 @@ export interface FileLinks {
   requestMedia: (image: NamedImage) => void;
   /** Muestra la imagen en su carpeta, en el explorador del sistema. null en un equipo remoto. */
   reveal: ((image: NamedImage) => void) | null;
+  /** Un video abierto en grande arranco o se detuvo: el narrador espera (§6.40). */
+  onVideoPlaying: (playing: boolean) => void;
 }
 
 interface TabPaths {
@@ -158,9 +162,22 @@ export function useFileLinks(options: {
    * afuera queda entonces como texto, y las miniaturas se ven igual.
    */
   onOpenFolder: ((relativePath: string) => void) | null;
+  onVideoPlaying: (playing: boolean) => void;
 }): FileLinks | null {
-  const { connection, agent, enabled, namedEnabled, terminalId, cwd, platform, events, liveTerminalIds, onOpen, onOpenFolder } =
-    options;
+  const {
+    connection,
+    agent,
+    enabled,
+    namedEnabled,
+    terminalId,
+    cwd,
+    platform,
+    events,
+    liveTerminalIds,
+    onOpen,
+    onOpenFolder,
+    onVideoPlaying,
+  } = options;
   const tabs = useRef(new Map<TerminalId, TabPaths>());
   const requests = useRef(new Map<string, { terminalId: TerminalId; paths: string[] }>());
   const named = useRef(new Map<TerminalId, TabNamed>());
@@ -374,15 +391,19 @@ export function useFileLinks(options: {
       code: (mention) => projectLinkOf(projectPathOf(mention, root)) ?? outsideLinkOf(namedMentionOf(mention, root)),
       link: (href) => (projectLinkOf(projectLinkPathOf(href, root)) ?? outsideLinkOf(namedLinkMentionOf(href, root)))?.open ?? null,
       imagesOf: (eventId) =>
-        (tab?.byEvent.get(eventId) ?? [])
-          .filter((path) => path.kind === 'image' && !path.replaced)
-          .slice(0, MAX_IMAGES_PER_EVENT)
-          .map((path) => ({ eventId, index: path.index, path: path.path, key: namedMentionKey(path, platform) })),
+        shownAsThumbnails(tab?.byEvent.get(eventId) ?? []).map((path) => ({
+          kind: path.kind,
+          eventId,
+          index: path.index,
+          path: path.path,
+          key: namedMentionKey(path, platform),
+        })),
       keysIn: (text) => namedPathsOf(text, root).map((mention) => namedMentionKey(mention, platform)),
       media: (image) => medias.get(mediaId(terminalId, image.eventId, image.index)),
       requestMedia,
       reveal: onOpenFolder === null ? null : (image) => revealAt(image.eventId, image.index),
+      onVideoPlaying,
     };
     // `version`: lo que cambia son los mapas de adentro, no su referencia.
-  }, [connection, enabled, namedEnabled, terminalId, root, platform, onOpen, onOpenFolder, medias, requestMedia, version]);
+  }, [connection, enabled, namedEnabled, terminalId, root, platform, onOpen, onOpenFolder, onVideoPlaying, medias, requestMedia, version]);
 }

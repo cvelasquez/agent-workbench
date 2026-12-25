@@ -21,7 +21,7 @@
  *    sola o un flujo alterno (`a.png:oculto`).
  *
  * **Lo que sale de aca es un candidato, no un enlace.** Que exista, que sea una
- * imagen y que no este en la carpeta de una CLI lo dice el servidor.
+ * imagen o un video y que no este en la carpeta de una CLI lo dice el servidor.
  */
 
 /** El largo de una ruta que se acepta: una mas larga no es de un proyecto real. */
@@ -44,8 +44,11 @@ export interface ProjectRoot {
  */
 export const FILE_TARGET_SOURCE = String.raw`file:(?:[^()\r\n]|\([^()\r\n]*\))+`;
 
-/** Las imagenes que el hilo muestra: las mismas que reconoce la firma del servidor. */
-export const IMAGE_PATH_EXTENSION = /\.(?:png|jpe?g|gif|webp)$/i;
+/**
+ * Como se llama lo que el hilo muestra: las imagenes que reconoce la firma del
+ * servidor y, desde el 25-12-2026, los videos MP4. Que lo sea lo dicen sus bytes.
+ */
+export const SHOWN_PATH_EXTENSION = /\.(?:png|jpe?g|gif|webp|mp4)$/i;
 
 /** Cuantas rutas de un mensaje mira el servidor, como mucho. */
 export const NAMED_PATHS_MAX = 40;
@@ -246,8 +249,8 @@ export function pathCandidates(text: string, root: ProjectRoot): string[] {
 }
 
 /**
- * Donde cae una ruta que nombra el agente (§6.33.1): `project`, una imagen del
- * proyecto, relativa; `outside`, cualquier cosa de afuera, absoluta.
+ * Donde cae una ruta que nombra el agente (§6.33.1): `project`, una imagen o un
+ * video del proyecto, relativa; `outside`, cualquier cosa de afuera, absoluta.
  */
 export type NamedPlace = 'project' | 'outside';
 
@@ -261,14 +264,14 @@ export interface NamedMention {
 
 /**
  * Lo que interesa de una mencion entre acentos graves para mostrar o abrir:
- * algo de afuera del proyecto, o una imagen de adentro. null si no es ninguna
- * de las dos (un archivo del proyecto que no es imagen se abre por §6.33).
+ * algo de afuera del proyecto, o una imagen o un video de adentro. null si no es
+ * ninguna de las dos (los demas archivos del proyecto se abren por §6.33).
  */
 export function namedMentionOf(mention: string, root: ProjectRoot): NamedMention | null {
   const outside = outsidePathOf(mention, root);
   if (outside !== null) return { place: 'outside', path: outside };
   const inside = projectPathOf(mention, root);
-  return inside !== null && IMAGE_PATH_EXTENSION.test(inside) ? { place: 'project', path: inside } : null;
+  return inside !== null && SHOWN_PATH_EXTENSION.test(inside) ? { place: 'project', path: inside } : null;
 }
 
 /** `namedMentionOf` para el destino de un enlace de Markdown. */
@@ -307,10 +310,17 @@ export function namedPathsOf(text: string, root: ProjectRoot): NamedMention[] {
   return found;
 }
 
-/** Que es una ruta nombrada que el servidor confirmo. */
-export type NamedPathKind = 'image' | 'file' | 'directory';
+/** Lo que se ve debajo del mensaje que lo nombra. */
+export type ShownPathKind = 'image' | 'video';
 
-export const NAMED_PATH_KINDS: readonly NamedPathKind[] = ['image', 'file', 'directory'];
+/** Que es una ruta nombrada que el servidor confirmo. */
+export type NamedPathKind = ShownPathKind | 'file' | 'directory';
+
+export const NAMED_PATH_KINDS: readonly NamedPathKind[] = ['image', 'video', 'file', 'directory'];
+
+export function isShownKind(kind: NamedPathKind): kind is ShownPathKind {
+  return kind === 'image' || kind === 'video';
+}
 
 /**
  * Una ruta que nombro un mensaje del agente y que el servidor confirmo
@@ -324,8 +334,8 @@ export interface NamedPathInfo {
   path: string;
   kind: NamedPathKind;
   /**
-   * Una imagen que cambio en el disco despues del mensaje: la miniatura
-   * mostraria otra, asi que no se dibuja. Solo en `image`.
+   * Una imagen o un video que cambio en el disco despues del mensaje: la
+   * miniatura mostraria otra cosa, asi que no se dibuja.
    */
   replaced: boolean;
 }

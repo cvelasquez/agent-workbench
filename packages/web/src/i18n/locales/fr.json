@@ -1414,6 +1414,7 @@
   "thread.turn.queued": "envoyé pendant que l'agent travaillait",
   "thread.turn.queuedTitle": "Vous l'avez écrit pendant que l'agent travaillait : il a rejoint le tour déjà en cours",
   "thread.turn.you": "Vous",
+  "thread.video.openTitle": "Cliquez pour lire la vidéo",
   "thread.wake.exited": "La CLI de cet onglet s'est fermée.",
   "thread.wake.exitedWithCode": "La CLI de cet onglet s'est fermée (code de sortie {{code}}).",
   "thread.wake.open": "Ouvrir la CLI",

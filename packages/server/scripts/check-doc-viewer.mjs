@@ -329,11 +329,13 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
     out('/D:/Otro/captura.png', codexWin) === 'D:\\Otro\\captura.png' && out('/D:/Otro/captura.png', win) === null);
 
   const mention = (value, root = win) => shared.namedMentionOf(value, root);
-  check('6.44 que interesa mostrar o abrir: cualquier cosa de afuera, y del proyecto solo una imagen',
+  check('6.44 que interesa mostrar o abrir: cualquier cosa de afuera, y del proyecto solo una imagen o un .mp4',
     json(mention('C:\\Otro\\x.mp4')) === json({ place: 'outside', path: 'C:\\Otro\\x.mp4' }) &&
       json(mention('media/foto.PNG')) === json({ place: 'project', path: 'media/foto.PNG' }) &&
       json(mention('D:\\Mi Proyecto\\media\\foto.jpg')) === json({ place: 'project', path: 'media/foto.jpg' }) &&
-      mention('src/app.ts') === null && mention('main') === null && mention('media/dibujo.svg') === null);
+      json(mention('videos/demo.MP4')) === json({ place: 'project', path: 'videos/demo.MP4' }) &&
+      mention('src/app.ts') === null && mention('main') === null && mention('media/dibujo.svg') === null &&
+      mention('videos/demo.mov') === null && mention('videos/demo.webm') === null && mention('videos/demo.mp4.txt') === null);
   check('6.45 el destino de un enlace: un file:/// de afuera y una ruta con unidad',
     json(shared.namedLinkMentionOf('file:///C:/Users/ana/Temp/captura%201.png', win)) === json({ place: 'outside', path: 'C:\\Users\\ana\\Temp\\captura 1.png' }) &&
       json(shared.namedLinkMentionOf('<C:/Otro/a b.png>', win)) === json({ place: 'outside', path: 'C:\\Otro\\a b.png' }) &&
@@ -386,14 +388,18 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
         { index: 1, place: 'outside', path: 'C:\\x', kind: 'directory', replaced: true },
         { index: 2, place: 'afuera', path: 'C:\\x', kind: 'file', replaced: false },
         { index: 3, place: 'outside', path: 'C:\\x\\b.exe', kind: 'ejecutable', replaced: false },
+        { index: 4, place: 'project', path: 'videos/demo.mp4', kind: 'video', replaced: true },
+        { index: 5, place: 'outside', path: 'C:\\x\\informe.pdf', kind: 'file', replaced: true },
       ] },
       { eventId: '', paths: [] },
     ],
   });
-  check('6.52 files.namedChecked: lo que no se entiende se descarta solo, y replaced es solo de una imagen',
+  check('6.52 files.namedChecked: lo que no se entiende se descarta solo, y replaced es solo de una imagen o un video',
     json(confirmed?.events) === json([{ eventId: 'a', paths: [
       { index: 0, place: 'outside', path: 'C:\\x\\a.png', kind: 'image', replaced: true },
       { index: 1, place: 'outside', path: 'C:\\x', kind: 'directory', replaced: false },
+      { index: 4, place: 'project', path: 'videos/demo.mp4', kind: 'video', replaced: true },
+      { index: 5, place: 'outside', path: 'C:\\x\\informe.pdf', kind: 'file', replaced: false },
     ] }]), json(confirmed));
   const mediaReady = { type: 'files.namedMediaReady', terminalId: 't1', requestId: 'r2', eventId: 'a', index: 0, url: '/api/files/media/' + 'a'.repeat(22) };
   check('6.53 files.namedMediaReady solo acepta una direccion de pase de este servidor',
@@ -410,8 +416,14 @@ const keys = (strip) => strip.docs.map((doc) => doc.key).join(',');
     hook.includes("if (mention === null || mention.place !== 'outside' || onOpenFolder === null) return null;") &&
       hook.includes("connection.send({ type: 'files.namedReveal', terminalId, eventId, index });") &&
       remote.includes("'files.namedReveal',"));
-  check('6.57 una miniatura solo de una imagen que no cambio despues del mensaje, y con tope por mensaje',
-    hook.includes(".filter((path) => path.kind === 'image' && !path.replaced)") && hook.includes('.slice(0, MAX_IMAGES_PER_EVENT)'));
+  const namedAs = (kind, index, replaced = false) => ({ index, place: 'outside', path: `C:\\x\\${kind}-${index}`, kind, replaced });
+  const shown = paths.shownAsThumbnails([
+    namedAs('image', 0), namedAs('image', 1, true), namedAs('video', 2), namedAs('video', 3, true), namedAs('file', 4), namedAs('directory', 5), namedAs('image', 6),
+  ]);
+  const manyShown = paths.shownAsThumbnails(Array.from({ length: 30 }, (_, index) => namedAs(index % 2 === 0 ? 'image' : 'video', index)));
+  check('6.57 una miniatura solo de una imagen o un video que no cambio despues del mensaje, en su orden y con tope por mensaje',
+    json(shown.map(({ kind, index }) => [kind, index])) === json([['image', 0], ['video', 2], ['image', 6]]) &&
+      manyShown.length === 12 && manyShown[11].index === 11 && hook.includes('shownAsThumbnails(tab?.byEvent.get(eventId) ?? [])'), json(shown));
   check('6.58 el hilo las dibuja debajo del bloque que las nombra, y no en lo que escribio el usuario',
     viewSource.includes('const shownImages = mine ? NO_NAMED_IMAGES : (fileLinks?.imagesOf(event.eventId) ?? NO_NAMED_IMAGES);') &&
       viewSource.includes('afterBlocks={') && viewSource.includes('<NamedImages key={at} images={group} links={fileLinks} />'));

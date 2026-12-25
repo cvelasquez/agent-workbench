@@ -170,6 +170,7 @@ export function useNarrator(
   activity: ReadonlyMap<TerminalId, TerminalActivity>,
   nameOf: (terminalId: TerminalId) => string,
   microphones: readonly OpenMicrophone[],
+  videoPlaying: boolean,
 ): NarratorState {
   const supported = useMemo(() => speechAvailable() && !insidePhoneApp(navigator.userAgent), []);
   const windowId = useMemo(() => windowIdOfThisWindow(), []);
@@ -188,7 +189,7 @@ export function useNarrator(
 
   const isOwner = holder !== null && holder.windowId === windowId;
   const ownedTerminal = isOwner ? holder.terminalId : null;
-  const { waits, told } = narratorHold(ownedTerminal, microphones);
+  const { waits, told } = narratorHold(ownedTerminal, microphones, videoPlaying);
 
   const choice = useMemo(
     () => pickVoice(rawVoices, { saved: savedVoice, uiLocale: getLocale(), browserLanguages: navigator.languages ?? [] }),
@@ -275,7 +276,7 @@ export function useNarrator(
     refreshCounts();
   }, [refreshCounts]);
 
-  // Con el micrófono abierto se calla enseguida, y al cerrarlo sigue desde el trozo que cortó.
+  // Con el micrófono abierto, o un video andando, se calla enseguida, y después sigue desde el trozo que cortó.
   useEffect(() => {
     if (!waits) {
       pump();

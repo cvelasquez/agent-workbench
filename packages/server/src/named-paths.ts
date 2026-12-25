@@ -1,8 +1,8 @@
 /**
  * Lo que nombra un mensaje del agente y el hilo puede mostrar o abrir (§6.33.1,
  * 21-12-2026): las imagenes, del proyecto o de afuera, que se ven como
- * miniaturas, y las carpetas y los archivos de afuera, que se abren en el
- * explorador del sistema.
+ * miniaturas (desde el 25-12-2026 tambien los videos MP4), y las carpetas y los
+ * archivos de afuera, que se abren en el explorador del sistema.
  *
  * Pedido del usuario: el agente le dejaba `C:\Users\…\Temp\claude\…\captura.png`
  * y para verla tenia que abrir el explorador de Windows y pegar la ruta. Hasta
@@ -16,24 +16,27 @@
  *
  * Las guardas, segun donde caiga:
  *
- *  - **Del proyecto** (solo imagenes): las de Archivos, `resolveForFiles`
- *    (dentro del `cwd`, tambien por un enlace, y fuera de la carpeta de toda CLI).
+ *  - **Del proyecto** (solo imagenes y videos): las de Archivos,
+ *    `resolveForFiles` (dentro del `cwd`, tambien por un enlace, y fuera de la
+ *    carpeta de toda CLI).
  *  - **De afuera**: absoluta y local, nunca de red (el parser ya las descarta, y
  *    aca se mira otra vez), y nunca en la carpeta de una CLI, tampoco por un
  *    enlace (`CliFolders.contains`). De un archivo de afuera **solo se leen los
- *    primeros bytes de los que se llaman como una imagen**, para mirar su firma:
- *    un `id_rsa` que nombre el agente se ofrece para mostrar en su carpeta, sin
- *    abrirlo.
+ *    primeros bytes de los que se llaman como una imagen o un `.mp4`**, para
+ *    mirar su firma: un `id_rsa` que nombre el agente se ofrece para mostrar en
+ *    su carpeta, sin abrirlo.
  *
- * Una imagen es lo que dicen sus bytes (`detectMedia`), nunca su nombre, y con
- * el tope de Archivos (§6.4.1). Una que cambio en el disco despues del mensaje
- * se marca `replaced`: su miniatura mostraria otra.
+ * Una imagen o un video es lo que dicen sus bytes (`detectServed`), nunca su
+ * nombre; la imagen, con el tope de Archivos (§6.4.1), y el video sin tope. Lo
+ * que cambio en el disco despues del mensaje se marca `replaced`: su miniatura
+ * mostraria otra cosa.
  */
 
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  IMAGE_PATH_EXTENSION,
+  SHOWN_PATH_EXTENSION,
+  isShownKind,
   namedPathsOf,
   type ConversationEvent,
   type NamedMention,
@@ -43,12 +46,12 @@ import {
 } from '@agent-workbench/shared';
 import type { CliFolders } from './cli-folders.js';
 import { resolveForFiles } from './file-browser.js';
-import { MEDIA_SNIFF_BYTES, detectMedia, mediaFits } from './media-passes.js';
+import { MEDIA_SNIFF_BYTES, detectServed, mediaFits } from './media-passes.js';
 
 /**
- * Cuanto despues del mensaje puede tener fecha la imagen sin que cuente como
- * otra: la hora del mensaje y la del archivo salen del mismo reloj, y esto
- * cubre los discos que la guardan de a 2 s (FAT32).
+ * Cuanto despues del mensaje puede tener fecha la imagen o el video sin que
+ * cuente como otro: la hora del mensaje y la del archivo salen del mismo reloj,
+ * y esto cubre los discos que la guardan de a 2 s (FAT32).
  */
 export const NAMED_REPLACED_MARGIN_MS = 2_000;
 
@@ -59,7 +62,7 @@ export interface LocatedNamedPath {
   kind: NamedPathKind;
   /** Solo de un archivo: su fecha de modificacion, en ms. */
   modifiedAt: number;
-  /** Solo de una imagen: el tipo que dicen sus bytes, el que se sirve. */
+  /** Solo de una imagen o un video: el tipo que dicen sus bytes, el que se sirve. */
   mediaType: string | null;
 }
 
@@ -93,7 +96,7 @@ export function isLocalAbsolute(value: string, platform: string = process.platfo
  */
 async function locateMention(mention: NamedMention, cwd: string, folders: CliFolders, platform: string): Promise<string | null> {
   if (mention.place === 'project') {
-    if (!IMAGE_PATH_EXTENSION.test(mention.path)) return null;
+    if (!SHOWN_PATH_EXTENSION.test(mention.path)) return null;
     return resolveForFiles(cwd, mention.path, folders).catch(() => null);
   }
   if (!isLocalAbsolute(mention.path, platform)) return null;
@@ -118,9 +121,9 @@ async function sniff(absolute: string): Promise<Buffer | null> {
 }
 
 /**
- * Ubica una mencion y dice que es: una imagen que se puede mostrar, una
- * carpeta o un archivo. null si no esta, no pasa las guardas, o es algo del
- * proyecto que no es una imagen (eso lo abre §6.33, no esto).
+ * Ubica una mencion y dice que es: una imagen o un video que se puede mostrar,
+ * una carpeta o un archivo. null si no esta, no pasa las guardas, o es algo del
+ * proyecto que no se muestra (eso lo abre §6.33, no esto).
  */
 export async function locateNamed(
   mention: NamedMention,
@@ -146,16 +149,16 @@ export async function locateNamed(
     modifiedAt: info.mtimeMs,
     mediaType,
   });
-  // Solo se abre lo que se llama como una imagen, y es una si sus bytes lo dicen.
-  if (IMAGE_PATH_EXTENSION.test(absolute)) {
+  // Solo se abre lo que se llama como una imagen o un video, y es lo que digan sus bytes.
+  if (SHOWN_PATH_EXTENSION.test(absolute)) {
     const head = await sniff(absolute);
-    const media = head === null ? null : detectMedia(head);
-    if (media !== null && media.kind === 'image' && mediaFits(media, info.size)) return located('image', media.mediaType);
+    const media = head === null ? null : detectServed(head);
+    if (media !== null && media.kind !== 'pdf' && mediaFits(media, info.size)) return located(media.kind, media.mediaType);
   }
   return outside ? located('file') : null;
 }
 
-/** true si la imagen cambio en el disco despues del mensaje que la nombra. */
+/** true si la imagen o el video cambio en el disco despues del mensaje que lo nombra. */
 export function replacedAfter(modifiedAt: number, messageAt: number): boolean {
   return messageAt > 0 && modifiedAt > messageAt + NAMED_REPLACED_MARGIN_MS;
 }
@@ -176,7 +179,7 @@ export async function inspectNamedPaths(event: ConversationEvent, root: ProjectR
       place: mention.place,
       path: mention.path,
       kind: located.kind,
-      replaced: located.kind === 'image' && replacedAfter(located.modifiedAt, event.at),
+      replaced: isShownKind(located.kind) && replacedAfter(located.modifiedAt, event.at),
     });
   }
   return found;

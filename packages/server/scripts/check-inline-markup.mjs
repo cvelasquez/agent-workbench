@@ -240,6 +240,52 @@ check(
     JSON.stringify(numbered));
   check('10.3 sin nada que poner, el mismo dibujo de siempre',
     draw(text, { afterBlocks: () => [] }) === draw(text) && draw(text, { afterBlocks: (seen) => seen.map(() => null) }) === draw(text));
+
+  // Las miniaturas mismas: una imagen, y desde el 25-12-2026 un video con su boton de reproducir.
+  const { NamedImages } = await tsImport('../../web/src/NamedImages.tsx', {
+    parentURL: import.meta.url,
+    tsconfig: fileURLToPath(new URL('../../web/tsconfig.json', import.meta.url)),
+  });
+  const thumb = (kind, index, path) => ({ eventId: 'e1', index, path, key: path, kind });
+  const drawThumbs = (images, addresses) =>
+    renderToStaticMarkup(createElement(NamedImages, {
+      images,
+      links: { media: (image) => addresses[image.index], requestMedia: () => undefined, reveal: null, onVideoPlaying: () => undefined },
+    }));
+  const ready = (url) => ({ url, receivedAt: Date.now() });
+  const picture = thumb('image', 0, 'C:\\x\\captura.png');
+  const film = thumb('video', 1, 'C:\\x\\con espacio\\demo.mp4');
+  const both = drawThumbs([picture, film], [ready('/api/files/media/a'), ready('/api/files/media/b')]);
+  check('10.4 una imagen es una imagen, y un video un boton con su primer cuadro, sin sonido y sin bajarlo entero',
+    /^<div class="named-images"><img class="conversation-image" src="\/api\/files\/media\/a" alt="captura\.png"[^>]*\/?><button [^>]*class="named-video"/.test(both) &&
+      /<video class="conversation-image"[^>]* src="\/api\/files\/media\/b"/.test(both) && /<video[^>]* preload="metadata"/.test(both) && /<video[^>]* muted=""/.test(both) &&
+      !/<video[^>]* (?:controls|autoplay)/i.test(both), both);
+  check('10.5 el boton dice que video es y que hace el clic',
+    /<button [^>]*aria-label="demo\.mp4"/.test(both) && /<button [^>]*title="[^"]+"/.test(both), both);
+  const waiting = drawThumbs([film], []);
+  const gone = drawThumbs([film], [undefined, ready(null)]);
+  check('10.6 mientras llega su direccion, un aviso; si ya no se puede mostrar, nada: la ruta sigue en el texto',
+    /class="conversation-image-placeholder"/.test(waiting) && !waiting.includes('<video') && !/<video|<button|placeholder/.test(gone), `${waiting} | ${gone}`);
+
+  // El video en grande, cuando su direccion vence a la mitad. Los avisos van en el orden medido en Chrome y
+  // Edge 159: el error, y a los 2 ms una pausa que hace el navegador.
+  const { VideoResume } = await import('../../web/src/video-resume.ts');
+  const expired = new VideoResume();
+  const first = expired.loaded();
+  expired.played();
+  expired.failed(754.2, 1.5);
+  const byBrowser = expired.paused();
+  const goesOn = expired.loaded();
+  check('10.7 el que andaba sigue andando en ese segundo y a esa velocidad: la pausa de despues del error no es del usuario',
+    first === null && byBrowser === false && JSON.stringify(goesOn) === '{"time":754.2,"rate":1.5,"running":true}' && expired.loaded() === null,
+    JSON.stringify({ first, byBrowser, goesOn }));
+  const paused = new VideoResume();
+  const byUser = paused.paused();
+  paused.failed(30, 1);
+  paused.failed(0, 1);
+  const stays = paused.loaded();
+  check('10.8 el que el usuario pauso sigue en pausa, y si la direccion nueva tambien falla no se pierde por donde iba',
+    byUser === true && JSON.stringify(stays) === '{"time":30,"rate":1,"running":false}', JSON.stringify({ byUser, stays }));
 }
 
 console.log(failures === 0 ? '\nTodo bien.' : `\n${failures} fallo(s).`);

@@ -28,6 +28,10 @@
  *    imagen por sus bytes, de afuera solo la cabeza de lo que se llama como
  *    una, nunca la carpeta de una CLI ni por un enlace, nunca de red, la que
  *    cambio despues del mensaje, y el explorador sin `cmd`.
+ *  - **Los videos que nombra el agente** (§6.33.1, 25-12-2026): un `.mp4` por
+ *    sus bytes, sin tope de tamano y con las mismas guardas, y Archivos como
+ *    estaba. La ruta los sirve por partes, y **cierra el archivo aunque el
+ *    navegador corte el pedido**: con un video lo hace a cada rato.
  *  - **Abrir con la app del sistema** (§6.4, 21-12-2026): el explorador
  *    directo, con la ruta entre comillas armadas por la app, y nada de
  *    `reveal.ts` por `cmd`, donde un `&` en una ruta sin espacios ejecutaba lo
@@ -90,6 +94,10 @@ async function until(condition, ms = 5_000) {
   while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   return condition();
 }
+
+/** El principio de un archivo con la caja de un MP4, y su marca: `isom` es un video; `heic`, una foto. */
+const boxed = (brand) => Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from(`ftyp${brand}`, 'latin1'), Buffer.alloc(40, 5)]);
+const MP4 = boxed('isom');
 
 /** El error que lanzo, o null. */
 async function thrown(promise) {
@@ -456,6 +464,17 @@ let cliLink = false;
     outsideMedia instanceof InvalidPathError && cliMedia instanceof InvalidPathError && cliMedia.text.key === 'cliFolderClosed' &&
       linkMedia instanceof InvalidPathError);
 
+  // Un video se ve en el hilo (§6.33.1), y Archivos sigue como estaba: "No se muestra" y sus dos botones.
+  await writeFile(path.join(project, 'media', 'clip.mp4'), MP4);
+  const longClip = path.join(project, 'media', 'largo.mp4');
+  const longHandle = await openFile(longClip, 'w');
+  await longHandle.write(MP4, 0, MP4.length, 0);
+  await longHandle.truncate(MEDIA_MAX_BYTES.pdf * 3);
+  await longHandle.close();
+  const clip = await readPreview(project, 'media/clip.mp4', folders);
+  check('7.35 un .mp4 en Archivos sigue igual: binario, sin media, y sin nada a que darle un pase',
+    clip.binary === true && clip.media === undefined && (await locateMedia(project, 'media/clip.mp4', folders)) === null);
+
   // El pase.
   let now = 1_000_000;
   const passes = new MediaPasses(() => now, 10 * 60_000);
@@ -529,11 +548,37 @@ let cliLink = false;
     const otherImage = await fetch(base + swapUrl);
     check('7.25 un archivo cambiado por uno que no es imagen, o por otra imagen, no se sirve con el pase viejo',
       swapped.status === 404 && otherImage.status === 404 && swapped.headers.get('content-type')?.startsWith('text/plain') === true);
+    await writeFile(swap, MP4);
+    const imageToVideo = await fetch(base + swapUrl);
     await rm(swap);
     const deleted = await fetch(base + swapUrl);
     check('7.26 uno que se borro: 404', deleted.status === 404);
 
-    // Un navegador corta el pedido al cerrar la imagen o el PDF, o al irse de la pagina.
+    // Un video (§6.33.1): por partes y sin tope, que es como lo pide el navegador.
+    const videoPart = await fetch(base + issue('media/clip.mp4', 'video/mp4'), { headers: { Range: 'bytes=4-11' } });
+    const videoBody = Buffer.from(await videoPart.arrayBuffer());
+    const longPart = await fetch(base + issue('media/largo.mp4', 'video/mp4'), { headers: { Range: 'bytes=0-7' } });
+    await longPart.arrayBuffer();
+    check('7.36 un video se sirve por partes, con su tipo y nosniff, y sin tope de tamano',
+      videoPart.status === 206 && videoPart.headers.get('content-type') === 'video/mp4' && videoBody.toString('latin1') === 'ftypisom' &&
+        videoPart.headers.get('content-range') === `bytes 4-11/${MP4.length}` && videoPart.headers.get('x-content-type-options') === 'nosniff' &&
+        longPart.status === 206 && longPart.headers.get('content-range') === `bytes 0-7/${MEDIA_MAX_BYTES.pdf * 3}`,
+      json({ part: videoPart.status, long: longPart.status }));
+    const changed = path.join(project, 'media', 'cambia.mp4');
+    await writeFile(changed, MP4);
+    const changedUrl = issue('media/cambia.mp4', 'video/mp4');
+    const before = await fetch(base + changedUrl);
+    await before.arrayBuffer();
+    const statuses = [];
+    for (const bytes of [boxed('heic'), boxed('M4A '), PNG, '<html><script>alert(1)</script></html>']) {
+      await writeFile(changed, bytes);
+      statuses.push((await fetch(base + changedUrl)).status);
+    }
+    check('7.37 el pase de un video no sirve lo que ya no es un video (una foto HEIC, un audio, una imagen, una pagina), ni el de una imagen un video',
+      before.status === 200 && json(statuses) === json([404, 404, 404, 404]) && imageToVideo.status === 404,
+      json({ before: before.status, statuses, imageToVideo: imageToVideo.status }));
+
+    // Un navegador corta el pedido al tener el primer cuadro, al saltar y al cerrar el video.
     const { default: http } = await import('node:http');
     const longUrl = issue('media/largo.pdf', 'application/pdf');
     opens.paths.length = 0;
@@ -643,7 +688,10 @@ let cliLink = false;
     '\\\\servidor\\share\\captura.png',
   ];
   const message = event(`Te deje: ${mentions.map(code).join(', ')}.`);
+  opens.paths.length = 0;
   const found = await named.inspectNamedPaths(message, rootOf, folders);
+  const readFor = () => opens.paths.map((file) => path.relative(root, file).split(path.sep).join('/')).sort();
+  const imagesRead = readFor();
   const kinds = Object.fromEntries(found.map((item) => [item.path, item.kind]));
   check('8.1 una imagen de afuera, una carpeta y un archivo de afuera, y una imagen del proyecto',
     kinds[path.join(outside, 'captura.png')] === 'image' && kinds[outside] === 'directory' &&
@@ -698,9 +746,9 @@ let cliLink = false;
 
   const source = readFileSync(new URL('../src/named-paths.ts', import.meta.url), 'utf8');
   const locateBody = source.slice(source.indexOf('export async function locateNamed('), source.indexOf('export function replacedAfter'));
-  check('8.10 de un archivo solo se lee la cabeza, y solo de uno que se llama como una imagen',
-    locateBody.length > 0 && /if \(IMAGE_PATH_EXTENSION\.test\(absolute\)\) \{\s*const head = await sniff\(absolute\);/.test(locateBody) &&
-      (locateBody.match(/sniff\(/g) ?? []).length === 1 && !/readFile\(/.test(source));
+  check('8.10 de un archivo solo se lee la cabeza, y solo de uno que se llama como una imagen: secreto.txt no se abre',
+    json(imagesRead) === json(['afuera/captura.png', 'afuera/enorme.png', 'afuera/falsa.png', 'home/proyecto/media/foto.png']) &&
+      (locateBody.match(/sniff\(/g) ?? []).length === 1 && !/readFile\(/.test(source), json(imagesRead));
 
   check('8.11 una ruta absoluta local, nunca de red ni sin normalizar',
     named.isLocalAbsolute('C:\\x\\y.png', 'win32') && !named.isLocalAbsolute('C:/x/y.png', 'win32') &&
@@ -708,6 +756,59 @@ let cliLink = false;
       !named.isLocalAbsolute('C:\\x\\..\\y.png', 'win32') && !named.isLocalAbsolute('x\\y.png', 'win32') &&
       named.isLocalAbsolute('/home/ana/y.png', 'linux') && !named.isLocalAbsolute('//servidor/y.png', 'linux') &&
       !named.isLocalAbsolute('/home/ana/../y.png', 'linux') && !named.isLocalAbsolute('C:\\x\u0000.png', 'win32'));
+
+  // Los videos (25-12-2026): un .mp4 que nombra el agente, con las mismas guardas que una imagen.
+  await writeFile(path.join(outside, 'clip.mp4'), MP4);
+  await writeFile(path.join(outside, 'falso.mp4'), '<html><script>alert(1)</script></html>');
+  await writeFile(path.join(outside, 'foto-iphone.mp4'), boxed('heic'));
+  await writeFile(path.join(outside, 'nota-de-voz.mp4'), boxed('M4A '));
+  await writeFile(path.join(outside, 'clip.mov'), MP4);
+  await writeFile(path.join(project, 'media', 'falso.mp4'), 'no soy un video\n');
+  await writeFile(path.join(cliDir, 'clip.mp4'), MP4);
+  const hugeClip = path.join(outside, 'enorme.mp4');
+  const hugeHandle = await openFile(hugeClip, 'w');
+  await hugeHandle.write(MP4, 0, MP4.length, 0);
+  await hugeHandle.truncate(MEDIA_MAX_BYTES.pdf * 3);
+  await hugeHandle.close();
+  const videoMessage = event([
+    path.join(outside, 'clip.mp4'),
+    hugeClip,
+    path.join(outside, 'falso.mp4'),
+    path.join(outside, 'foto-iphone.mp4'),
+    path.join(outside, 'nota-de-voz.mp4'),
+    path.join(outside, 'clip.mov'),
+    'media/clip.mp4',
+    'media/falso.mp4',
+    'media/no-esta.mp4',
+    path.join(cliDir, 'clip.mp4'),
+    path.join(home, 'enlace-cli', 'clip.mp4'),
+    '\\\\servidor\\share\\clip.mp4',
+  ].map(code).join(', '));
+  opens.paths.length = 0;
+  const videos = await named.inspectNamedPaths(videoMessage, rootOf, folders);
+  const videosRead = readFor();
+  const videoKinds = Object.fromEntries(videos.map((item) => [item.path, item.kind]));
+  check('8.17 un .mp4, del proyecto o de afuera, es un video por sus bytes, y sin tope de tamano',
+    videoKinds[path.join(outside, 'clip.mp4')] === 'video' && videoKinds['media/clip.mp4'] === 'video' && videoKinds[hugeClip] === 'video', json(videoKinds));
+  check('8.18 uno que no es un video (una pagina, una foto del iPhone, un audio) es un archivo mas afuera, y nada en el proyecto; otro formato no se mira',
+    videoKinds[path.join(outside, 'falso.mp4')] === 'file' && videoKinds[path.join(outside, 'foto-iphone.mp4')] === 'file' &&
+      videoKinds[path.join(outside, 'nota-de-voz.mp4')] === 'file' && videoKinds[path.join(outside, 'clip.mov')] === 'file' &&
+      !('media/falso.mp4' in videoKinds) && !('media/no-esta.mp4' in videoKinds), json(videoKinds));
+  check('8.19 ni en la carpeta de una CLI, ni por un enlace hacia ella, ni de red: no se ofrece ni se abre',
+    videos.length === 7 &&
+      json(videosRead) === json([
+        'afuera/clip.mp4', 'afuera/enorme.mp4', 'afuera/falso.mp4', 'afuera/foto-iphone.mp4', 'afuera/nota-de-voz.mp4',
+        'home/proyecto/media/clip.mp4', 'home/proyecto/media/falso.mp4',
+      ]), json({ found: videos.length, videosRead }));
+  const clipPath = path.join(outside, 'clip.mp4');
+  const videoAt = await named.locateNamedAt(videoMessage, videos.find((item) => item.path === clipPath)?.index ?? 39, rootOf, folders);
+  check('8.20 se ubica por mensaje y posicion, con el tipo de su firma', videoAt?.absolute === clipPath && videoAt?.mediaType === 'video/mp4', json(videoAt));
+  await utimes(clipPath, asOf(30), asOf(30));
+  const redone = (await named.inspectNamedPaths(videoMessage, rootOf, folders)).find((item) => item.path === clipPath);
+  await utimes(clipPath, asOf(1), asOf(1));
+  const sameClip = (await named.inspectNamedPaths(videoMessage, rootOf, folders)).find((item) => item.path === clipPath);
+  check('8.21 un video que se rehizo despues del mensaje se marca replaced; dentro del margen, no',
+    redone?.kind === 'video' && redone.replaced === true && sameClip?.replaced === false, json({ redone, sameClip }));
 
   // El explorador, sin cmd: un & de la ruta no es otro comando.
   const dir = showInFolderCommand('C:\\Mis cosas\\a&calc', true, 'win32', 'C:\\Windows');
@@ -729,6 +830,9 @@ let cliLink = false;
     socket.includes('namedPaths: true,') && /conversations\.agentEvents\(terminalId, eventIds\)/.test(namedCase) &&
       /inspectNamedPaths\(event, root, closed\)/.test(namedCase) && /locateNamedAt\(event, index, root, closed\)/.test(namedCase) &&
       /locate: async \(\) => \{\s*const again = await locateNamed\(found\.mention, root\.cwd, closed, root\.platform\);/.test(namedCase));
+  check('8.22 el pase sale con el tipo de la firma, y al servir tiene que seguir siendo ese',
+    /found === null \|\| found\.mediaType === null/.test(namedCase) && /mediaType: found\.mediaType,/.test(namedCase) &&
+      /if \(again === null \|\| again\.mediaType !== found\.mediaType\) throw/.test(namedCase));
   check('8.16 y mostrar en la carpeta va al explorador, nunca a revealPath (cmd)',
     /case 'files\.namedReveal':[\s\S]{0,900}showInFolder\(found\.absolute, found\.kind === 'directory'\)/.test(namedCase) &&
       !namedCase.includes('revealPath('));

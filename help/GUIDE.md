@@ -249,9 +249,12 @@ The messages as cards, live, with tool calls folded.
   quote takes you to the original.
 - A file of the project that the agent names opens in the Files tab with one
   click, and a folder opens in the system's file explorer.
-- An image the agent names, in the project or outside it, shows as a
-  thumbnail under the paragraph that names it. Click it to see it large; its
-  folder button shows it in the file explorer.
+- An image or an MP4 video the agent names, in the project or outside it, shows
+  as a thumbnail under the paragraph that names it. Click an image to see it
+  large, or a video to play it with sound; the folder button shows it in the file
+  explorer. If the file changed after that message, it has no thumbnail: it would
+  show something else. A video your browser can't play has none either. In both
+  cases, the link in the text works as always.
 - A folder or a file outside the project that the agent names opens in the
   file explorer, with the file selected: the app never opens or runs the file.
   A link to a file outside the project shows only its name: hover it to see
@@ -311,7 +314,9 @@ Alt+P shows or hides it. Its tabs:
   file's path in your message.
   Images show right there, and so do PDFs in a desktop browser. In a PDF,
   Ctrl+click (⌘+click on a Mac) opens a link in another browser tab, as the line
-  below it says; its × hides that line on that device. If a file you're
+  below it says; its × hides that line on that device. Videos don't play in this
+  tab: **Open with the default app** opens them in your own player or editor, and
+  the ones the agent names play in the conversation. If a file you're
   reading changes on disk, the viewer tells you and shows the new version when
   you ask. You can [edit a text file](#editing-a-file) and save it. Right-click a
   file or a folder to copy its path or to **Open with the default app**, which
@@ -834,7 +839,8 @@ writes and asks, so you can follow it while you look at something else.
   the speaker dimmed, and a click brings it to them.
 - **It waits while the microphone is on**, so your dictation doesn't pick it up:
   when you finish dictating, it goes on where it stopped. What's said in a live
-  conversation with that tab isn't read again.
+  conversation with that tab isn't read again. It also waits while you play a
+  video from the conversation.
 - **Skip this message** shows next to the speaker while it speaks. The narrated
   tab has a small speaker on it; clicking it silences what it's saying without
   turning the narrator off.
@@ -1232,6 +1238,8 @@ when the app starts says whether it's configured.
 - It isn't available inside the Android app.
 - It reads only one tab, in one window: if another window shows the speaker
   dimmed, the narrator is there.
+- It waits while the microphone is on, and while a video plays in the
+  conversation: pause it or close it, and the narrator goes on.
 
 ### A separate branch can't be removed
 
@@ -1412,10 +1420,11 @@ it also supports Markdown artifacts and shows running subagents.
 | Antigravity CLI | From `~/.gemini/antigravity-cli/`: each conversation's transcripts, `history.jsonl`, the last conversation of each folder, the model and status line from `settings.json`, and a temporary copy of its conversation index; from `~/.gemini/config/projects/`, each project's folder | Its MCP configuration, its entry in the system keychain, the contents of `conversations/`, and `~/.gemini/antigravity/`, which is its IDE |
 | Pi | From `~/.pi/agent/` (or `PI_CODING_AGENT_DIR`): the sessions in `sessions/`, and `models-store.json`, its model catalog, for the context window size and the model picker. From the installed Pi package: its `package.json`, to know the version without running Pi, and its built-in model list | `auth.json`, `models.json`, `settings.json` or its MCP configuration |
 
-Outside your projects, the app reads only the images the agent names in the
-conversation, to show them as thumbnails, after checking from a few bytes that
-each one really is an image. Never a CLI's folder or a network path; a folder or
-another file outside your projects only opens in the file explorer.
+Outside your projects, the app reads only the images and MP4 videos the agent
+names in the conversation, to show them as thumbnails, after checking from a few
+bytes that each one really is an image or a video. Never a CLI's folder or a
+network path; a folder or another file outside your projects only opens in the
+file explorer.
 
 ### What it writes
 

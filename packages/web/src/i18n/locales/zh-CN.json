@@ -1366,6 +1366,7 @@
   "thread.turn.queued": "在智能体工作时发送",
   "thread.turn.queuedTitle": "你是在智能体工作时写下这条消息的：它进入了当时正在进行的那一轮",
   "thread.turn.you": "你",
+  "thread.video.openTitle": "点击播放视频",
   "thread.wake.exited": "此标签页的 CLI 已关闭。",
   "thread.wake.exitedWithCode": "此标签页的 CLI 已关闭（退出代码 {{code}}）。",
   "thread.wake.open": "打开 CLI",

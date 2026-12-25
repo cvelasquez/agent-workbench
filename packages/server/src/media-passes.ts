@@ -20,19 +20,31 @@
  *    permisos de la pagina, que tiene la credencial del servidor. Un HTML se ve
  *    formateado por otra ruta, encerrado (`html-view.ts`, §6.4.2), con pases de
  *    esta misma clase en otra lista: uno de aca no abre una pagina, ni al reves.
+ *  - **Un video, solo en el hilo** (§6.33.1, 25-12-2026): esta ruta sirve los MP4
+ *    que nombra el agente, y el visor de Archivos los deja como estaban.
  */
 
 import { randomBytes } from 'node:crypto';
 import { open, type FileHandle } from 'node:fs/promises';
 import { pipeline } from 'node:stream';
 import type { Request, Response } from 'express';
-import { FILE_MEDIA_TYPES, type FileMedia, type FileMediaKind } from '@agent-workbench/shared';
+import type { FileMedia, FileMediaKind } from '@agent-workbench/shared';
 import { detectImageFormat } from './image-signature.js';
 
-/** Hasta cuanto se muestra: mas grande, "No se muestra", como siempre. */
-export const MEDIA_MAX_BYTES: Readonly<Record<FileMediaKind, number>> = {
+/** Lo que sirve la ruta: lo del visor de Archivos, y los videos del hilo. */
+export interface ServedMedia {
+  kind: FileMediaKind | 'video';
+  mediaType: string;
+}
+
+/**
+ * Hasta cuanto se muestra: mas grande, "No se muestra", como siempre. Un video no
+ * tiene tope: el navegador lo pide por partes y no lo carga entero.
+ */
+export const MEDIA_MAX_BYTES: Readonly<Record<ServedMedia['kind'], number>> = {
   image: 20 * 1024 * 1024,
   pdf: 30 * 1024 * 1024,
+  video: Number.POSITIVE_INFINITY,
 };
 
 /** Cuantos bytes del principio hacen falta para reconocerlo. */
@@ -42,6 +54,12 @@ export const MEDIA_PASS_TTL_MS = 10 * 60_000;
 const MAX_PASSES = 256;
 const PASS_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 const PDF_MAGIC = Buffer.from('%PDF-', 'ascii');
+/**
+ * Un MP4 empieza con la caja `ftyp` y su marca. La misma caja llevan una foto
+ * HEIC o AVIF y un audio M4A: esos, por su marca, no son un video.
+ */
+const MP4_BOX = 'ftyp';
+const NOT_VIDEO_BRAND = /^(?:hei|hev|mif|msf|avi|M4[ABP])/;
 
 /** Una imagen o un PDF, por sus bytes: PNG, JPEG, GIF y WebP por su firma, y un PDF por su cabecera. */
 export function detectMedia(head: Buffer): FileMedia | null {
@@ -52,8 +70,18 @@ export function detectMedia(head: Buffer): FileMedia | null {
   return image === null ? null : { kind: 'image', mediaType: image.mediaType };
 }
 
+/**
+ * Todo lo que sirve la ruta, por sus bytes: lo de `detectMedia` y un video MP4.
+ * Aparte, para que el visor de Archivos no ofrezca un video (§6.33.1).
+ */
+export function detectServed(head: Buffer): ServedMedia | null {
+  const boxed = head.length >= 12 && head.toString('latin1', 4, 8) === MP4_BOX;
+  if (boxed && !NOT_VIDEO_BRAND.test(head.toString('latin1', 8, 12))) return { kind: 'video', mediaType: 'video/mp4' };
+  return detectMedia(head);
+}
+
 /** Si se muestra: tiene bytes y no pasa el tope de su tipo. */
-export function mediaFits(media: FileMedia, size: number): boolean {
+export function mediaFits(media: ServedMedia, size: number): boolean {
   return size > 0 && size <= MEDIA_MAX_BYTES[media.kind];
 }
 
@@ -150,11 +178,10 @@ export async function serveMedia(request: Request, response: Response, grant: Me
     const absolute = await grant.locate();
     handle = await open(absolute, 'r');
     const info = await handle.stat();
-    const kind = FILE_MEDIA_TYPES[grant.mediaType];
     const head = Buffer.alloc(MEDIA_SNIFF_BYTES);
     const { bytesRead } = info.isFile() ? await handle.read(head, 0, MEDIA_SNIFF_BYTES, 0) : { bytesRead: 0 };
-    const media = detectMedia(head.subarray(0, bytesRead));
-    if (!info.isFile() || kind === undefined || media === null || media.mediaType !== grant.mediaType || !mediaFits(media, info.size)) {
+    const media = detectServed(head.subarray(0, bytesRead));
+    if (!info.isFile() || media === null || media.mediaType !== grant.mediaType || !mediaFits(media, info.size)) {
       notFound();
       return;
     }
@@ -189,7 +216,8 @@ export async function serveMedia(request: Request, response: Response, grant: Me
     /*
       El flujo se queda con el archivo, y `pipeline` lo cierra al terminar y
       tambien si el navegador corta el pedido, antes o durante. Con `pipe`
-      quedaba abierto (25-12-2026).
+      quedaba abierto (25-12-2026), y un video corta los suyos a cada rato: al
+      tener el primer cuadro, al saltar y al cerrarse.
     */
     const stream = handle.createReadStream({ start, end, autoClose: true });
     handle = null;

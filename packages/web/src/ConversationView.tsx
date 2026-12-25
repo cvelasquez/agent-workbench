@@ -1977,7 +1977,7 @@ function MessageBlock({
   const mine = event.role === 'user';
   const cardRef = useRef<HTMLElement | null>(null);
   const fileLinks = useContext(FileLinksContext);
-  // Las imagenes que nombra (§6.33.1), con la primera parte de texto que las nombra.
+  // Las imagenes y los videos que nombra (§6.33.1), con la primera parte de texto que los nombra.
   const shownImages = mine ? NO_NAMED_IMAGES : (fileLinks?.imagesOf(event.eventId) ?? NO_NAMED_IMAGES);
   const namedImages = namedImagesByPart(card.parts, shownImages, fileLinks);
   // Lo que se cita al responder: lo que dijo, no las herramientas de su tarjeta (Antigravity y Pi las traen).
@@ -2377,7 +2377,7 @@ interface PartViewProps {
   failure: string | null;
   questionLock: QuestionCardLock;
   onAnswer: (toolUseId: string, selections: AnswerSelection[]) => void;
-  /** Las imagenes que nombra el agente y van con esta parte (§6.33.1). */
+  /** Las imagenes y los videos que nombra el agente y van con esta parte (§6.33.1). */
   namedImages: readonly NamedImage[];
 }
 

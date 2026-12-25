@@ -3194,6 +3194,38 @@ button.reply-quote-head:hover .reply-quote-text {
   margin: 2px 0 8px;
 }
 
+/*
+  Un video que nombra (25-12-2026): su primer cuadro, del tamano de una imagen,
+  con el boton de reproducir en el centro.
+*/
+.named-video {
+  position: relative;
+  max-width: 100%;
+  padding: 0;
+}
+
+.named-video > .conversation-image {
+  cursor: pointer;
+}
+
+.named-video-play {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.named-video:hover > .named-video-play {
+  background: rgba(0, 0, 0, 0.8);
+}
+
 .part-mine {
   white-space: pre-wrap;
 }
@@ -7439,6 +7471,11 @@ kbd {
   object-fit: contain;
   border-radius: 6px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* Un video que espera su direccion (§6.33.1). */
+.viewer-loading {
+  color: #d8dee9;
 }
 
 .viewer-bar {

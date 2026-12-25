@@ -291,7 +291,9 @@ export function App(): JSX.Element {
   // Hito 57 (§6.40): lee en voz alta los mensajes del agente de una pestana.
   const [microphone, setMicrophone] = useState<OpenMicrophone | null>(null);
   const microphones = useMemo(() => openMicrophones(microphone, voiceHangUps), [microphone, voiceHangUps]);
-  const narrator = useNarrator(connection, activity, notifyTabs.nameOf, microphones);
+  // Un video que nombro el agente, abierto y andando (§6.33.1).
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const narrator = useNarrator(connection, activity, notifyTabs.nameOf, microphones, videoPlaying);
   const threadFont = useThreadFont();
   const activeTerminal = terminals.find((t) => t.terminalId === activeTerminalId) ?? null;
 
@@ -1293,6 +1295,7 @@ export function App(): JSX.Element {
     onOpen: openFromThread,
     // Una carpeta, y lo de afuera, se abre en el explorador del sistema; desde un equipo remoto se abriria en el anfitrion.
     onOpenFolder: remoteClient ? null : revealPath,
+    onVideoPlaying: setVideoPlaying,
   });
 
   /**

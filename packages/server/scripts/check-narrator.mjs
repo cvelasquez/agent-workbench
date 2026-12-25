@@ -329,7 +329,7 @@ const text = (value) => ({ kind: 'text', text: value, truncated: false });
 
   const app = read('../../web/src/App.tsx');
   check('7.11 la app arma el narrador, el botón con los eventos del hilo, el parlante y el aviso',
-    /const narrator = useNarrator\(connection, activity, notifyTabs\.nameOf, microphones\);/.test(app) &&
+    /const narrator = useNarrator\(connection, activity, notifyTabs\.nameOf, microphones, videoPlaying\);/.test(app) &&
     /<NarratorButton\s+narrator=\{narrator\}\s+terminalId=\{activeTerminalId\}\s+events=\{conversation\.events\}/.test(app) &&
     /attention=\{sound\.attention\}\s+narrator=\{narrator\}/.test(app) &&
     /<NarratorVoiceDialog narrator=\{narrator\} \/>/.test(app));
@@ -350,13 +350,18 @@ const text = (value) => ({ kind: 'text', text: value, truncated: false });
   check('8.4 el del cuadro y los que faltan colgar, juntos; sin ninguno, nada',
     openMicrophones(dictating, new Map([['t2', 'stuck']])).length === 2 && openMicrophones(null, none).length === 0);
 
-  const hold = (narrated, ...microphones) => json(narratorHold(narrated, microphones));
+  const hold = (narrated, ...microphones) => json(narratorHold(narrated, microphones, false));
   check('8.5 sin micrófono abierto, habla', hold('t1') === json({ waits: false, told: false }));
   check('8.6 dictando espera, en la narrada o en otra, y después sigue con lo que faltaba',
     hold('t1', dictating) === json({ waits: true, told: false }) && hold('t9', dictating) === json({ waits: true, told: false }));
   check('8.7 en una charla con la narrada, lo que contesta el agente ya lo dijo la voz', hold('t1', talking) === json({ waits: true, told: true }));
   check('8.8 en una charla con otra pestaña sólo espera: nadie contó lo de la narrada', hold('t9', talking) === json({ waits: true, told: false }));
   check('8.9 con dos abiertos manda la charla con la narrada', hold('t2', dictating, { terminalId: 't2', mode: 'live' }) === json({ waits: true, told: true }));
+
+  // Un video que nombró el agente (§6.33.1): su voz y la del narrador se pisarían.
+  check('8.10b con un video andando espera, y lo que dice el agente no se pierde: lo lee después',
+    json(narratorHold('t1', [], true)) === json({ waits: true, told: false }) && json(narratorHold(null, [], true)) === json({ waits: true, told: false }));
+  check('8.10c con un video y una charla con la narrada, manda la charla', json(narratorHold('t1', [talking], true)) === json({ waits: true, told: true }));
 
   const hook = read('../../web/src/useNarrator.ts');
   check('8.10 con el micrófono abierto no arranca nada nuevo',
@@ -375,6 +380,9 @@ const text = (value) => ({ kind: 'text', text: value, truncated: false });
   const voice = read('../../web/src/useComposerVoice.ts');
   check('8.13 la app junta el micrófono del cuadro con las charlas sin colgar',
     /const microphones = useMemo\(\(\) => openMicrophones\(microphone, voiceHangUps\), \[microphone, voiceHangUps\]\);/.test(app) && /onMicrophone=\{setMicrophone\}/.test(app));
+  check('8.13b y sabe si hay un video andando en el hilo',
+    /const \[videoPlaying, setVideoPlaying\] = useState\(false\);/.test(app) && /onVideoPlaying: setVideoPlaying,/.test(app) &&
+    /narratorHold\(ownedTerminal, microphones, videoPlaying\);/.test(hook));
   check('8.14 el cuadro avisa al abrirlo, y al cerrarlo o irse de la pestaña',
     /onMicrophone\?\.\(\{ terminalId, mode: microphone \}\);\s*return \(\) => onMicrophone\?\.\(null\);\s*\}, \[microphone, onMicrophone, terminalId\]\);/.test(composer) && /microphone: microphoneMode\(shown\),/.test(voice));
 }

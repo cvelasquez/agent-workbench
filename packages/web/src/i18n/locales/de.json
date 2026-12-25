@@ -1414,6 +1414,7 @@
   "thread.turn.queued": "während der Arbeit gesendet",
   "thread.turn.queuedTitle": "Sie haben das geschrieben, während der Agent arbeitete: Es floss in die bereits laufende Runde ein",
   "thread.turn.you": "Sie",
+  "thread.video.openTitle": "Klicken, um das Video abzuspielen",
   "thread.wake.exited": "Die CLI dieses Tabs wurde beendet.",
   "thread.wake.exitedWithCode": "Die CLI dieses Tabs wurde beendet (Exit-Code {{code}}).",
   "thread.wake.open": "CLI öffnen",
