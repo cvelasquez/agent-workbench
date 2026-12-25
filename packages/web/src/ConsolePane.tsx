@@ -49,8 +49,8 @@ interface ConsolePaneProps {
   shells: TerminalDescriptor[];
   activeShellId: TerminalId | null;
   /**
-   * El pedido de foco (§5.0.1). Lo que se hace en este panel —abrir una, elegir
-   * otra, cerrar la que se ve— lo pide para la que quede a la vista. Que haya una
+   * El pedido de foco (§5.0.1). Lo que se hace en este panel (abrir una, elegir
+   * otra, cerrar la que se ve) lo pide para la que quede a la vista. Que haya una
    * abierta en la pestana a la que se llega, no.
    */
   focusAsked: MutableRefObject<boolean>;
