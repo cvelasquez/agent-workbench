@@ -44,8 +44,8 @@ gives you the names as you see them.
   Node since that version. With an older Node, everything else works.
 - **git**, for the Changes panel and separate branches. Everything else works
   without it.
-- **At least one CLI**, installed and signed in. None is required in
-  particular.
+- **At least one CLI**, installed and signed in, with your account or
+  [your own API key](#using-your-own-api-key). None is required in particular.
 
 | CLI | Command it looks for |
 |---|---|
@@ -126,6 +126,43 @@ takes part in signing in.
 asleep: you can read the whole conversation, and no CLI starts until you click
 **Open CLI**. A sleeping tab has no CLI running, and its message box stays off
 until you open it.
+
+### Using your own API key
+
+All five CLIs accept an API key, paid by use, instead of a subscription. You set
+it up in the CLI, not in the app: Agent Workbench has no field for a key, and
+never sees yours. Open a tab with that CLI and, in the **CLI** tab of the right
+panel:
+
+| CLI | Key from | What to do |
+|---|---|---|
+| OpenCode | Anthropic, OpenAI, OpenRouter and dozens more | Type `/connect` and choose the provider, then **API key** if it asks how. Paste the key, press Enter, and choose a model with `/models` |
+| Pi | Anthropic, OpenAI, OpenRouter and dozens more | Type `/login`, choose **Sign in with an API key** and then the provider. Paste the key, press Enter, and choose a model with `/model` |
+| Codex | OpenAI | On its sign-in screen, choose **Sign in another way** and then **Use an OpenAI API key**. Paste the key and press Enter. If you're signed in with ChatGPT, type `/logout` first: Codex closes, and **Open CLI** takes you to that screen |
+| Claude Code | Anthropic | Type `/login` and choose **Anthropic Console account**. You sign in from your browser, so there's no key to paste |
+| Antigravity CLI | Google (Gemini) | Not in its terminal. Add `"modelProvider": "gemini"` to `~/.gemini/antigravity-cli/settings.json`, put the key in the `GEMINI_API_KEY` environment variable, and start Agent Workbench again. Without the variable, the CLI closes and says so |
+
+- **To paste in the CLI tab**, press Ctrl+Shift+V (Cmd+V on macOS), or
+  right-click and choose **Paste**. Ctrl+V goes to the CLI, and may not paste
+  text.
+- **Never put a key in the message box.** What you write there is saved, and
+  what you send goes to the agent and stays in the conversation's history and in
+  your [backup](#backup).
+- **What you spend shows on the provider's site.** The app shows tokens, never
+  money.
+- **A key has no [plan usage limits](#the-context-meter-and-plan-usage) to
+  show**, and Claude Code's dictation doesn't work with one.
+- **The CLIs get the environment variables of the window where Agent Workbench
+  runs.** If `ANTHROPIC_API_KEY` is one of them, Claude Code asks once whether to
+  use it. If you say yes, you pay with that key and not with your subscription.
+
+These steps are from Claude Code 2.1.358, Codex 0.172, OpenCode 2.2, Antigravity
+CLI 1.6 and Pi 1.10. If yours shows something else, follow its own documentation:
+[Claude Code](https://code.claude.com/docs/en/authentication),
+[Codex](https://learn.chatgpt.com/docs/auth),
+[OpenCode](https://opencode.ai/docs/providers/),
+[Antigravity CLI](https://antigravity.google/docs/gemini-api/) or
+[Pi](https://docs.earendil.com/pi/latest/providers).
 
 ---
 
@@ -838,7 +875,8 @@ Availability depends on the CLI's version and setup.
 - **Claude Code's dictation has to be turned on once on each computer.** While
   it's off, the app says so and offers **Turn on**, which sends the command to
   the CLI (wait for the agent to finish first). The dictation's language is
-  set in the CLI.
+  set in the CLI. It needs a Claude subscription: it doesn't work with an
+  [API key](#using-your-own-api-key).
 - Resolve any open prompt in the CLI before dictating.
 - Voice controls work only on the computer running the app, not from a paired
   device.
