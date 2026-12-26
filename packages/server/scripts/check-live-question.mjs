@@ -26,7 +26,8 @@
  *    Reabierta, la CLI no vuelve a abrir su menu: la tarjeta no la acepta, el
  *    servidor no la da por pendiente y no esconde una igual de la CLI de ahora.
  *
- * Las pantallas son las medidas con la CLI 2.1.309 (`fixtures/question-screens.mjs`).
+ * Las pantallas son las medidas: con la CLI 2.1.309 (`fixtures/question-screens.mjs`)
+ * y, del menu nuevo, con la 2.1.358 (`fixtures/question-ask-screens.mjs`).
  * No lanza la CLI, no carga node-pty y no lee `~/.claude`: el home apunta a una
  * carpeta temporal antes de importar nada.
  */
@@ -43,6 +44,7 @@ process.env.LOCALAPPDATA = path.join(root, 'AppData', 'Local');
 
 const shared = await import('@agent-workbench/shared');
 const screens = await import('./fixtures/question-screens.mjs');
+const ask = await import('./fixtures/question-ask-screens.mjs');
 const { readQuestionScreen, createClaudeCodeScreenQuestions, QUESTION_WAITING_FOR } = await import(
   '../src/agents/claude-code/question-screen.ts'
 );
@@ -226,6 +228,144 @@ const itemOf = (scenario) => {
   adapter.dispose();
 }
 
+// --- N. El menu nuevo (26-12-2026) ------------------------------------------------
+//
+// Claude Code rehizo su menu entre la 2.1.335 y la 2.1.351, sin decirlo en sus
+// notas, y ninguna pregunta salia como tarjeta: el lector exigia el de antes.
+// Los dos se leen: otra PC puede seguir con el anterior.
+
+{
+  /** El menu en su lugar: abajo de lo que la CLI ya escribio. */
+  const onScreen = (menu, above = ['● Voy a hacerte una pregunta.', '']) => [...above, ...menu];
+  const read = (menu) => readQuestionScreen(onScreen(menu));
+  const askItem = (scenario) => {
+    const question = ask.INPUTS[scenario].questions[0];
+    return { ...question, options: question.options.map(({ label, description }) => ({ label, description })) };
+  };
+  const equals = (found, scenario) => {
+    const { question, header, multiSelect, options } = askItem(scenario);
+    return found !== null && same(found.item, { question: question.replace(/\n/g, ' '), header, multiSelect, options });
+  };
+
+  const basic = read(ask.BASIC_OPEN);
+  check('N1 la basica: igual que el input, y sin tocar', equals(basic, 'basica') && basic.untouched, json(basic));
+  check('N1 la misma pregunta da la misma lectura en los dos menus',
+    basic !== null && basic.key === readQuestionScreen(screens.BASIC_OPEN)?.key);
+  const moved = read(ask.BASIC_MOVED);
+  check('N2 la marca en otra opcion: la misma, y sin tocar (medido: flecha abajo y el 3 eligio la 3)',
+    moved !== null && moved.key === basic?.key && moved.untouched);
+
+  const long = read(ask.LONG_OPEN);
+  check('N3 la pregunta larga, con la barra: se quita y se juntan las lineas', equals(long, 'larga') && long.untouched, json(long?.item));
+  const own = read(ask.LONG_OWN);
+  check('N3 con la marca en la respuesta propia: la misma, pero tocada', own !== null && own.key === long?.key && !own.untouched);
+  check('N3 con texto escrito ahi: no se lee', read(ask.LONG_OWN_TYPED) === null && read(ask.FOUR_TYPED) === null);
+
+  const markdown = read(ask.MARKDOWN);
+  check('N4 markdown sin dibujar, y etiquetas que parecen numeros', equals(markdown, 'markdown'), json(markdown?.item));
+  const newline = read(ask.NEWLINE);
+  check('N5 un salto de linea se lee como espacio, y las opciones sin descripcion quedan sin ella', equals(newline, 'renglon'), json(newline?.item));
+
+  const multi = read(ask.MULTI_OPEN);
+  check('N6 opcion multiple: sin la casilla, y Submit no es una opcion', equals(multi, 'multiple') && multi.untouched, json(multi));
+  const touched = [ask.MULTI_CHECKED, ask.MULTI_ON_SUBMIT, ask.MULTI_OWN_CHECKED].map(read);
+  check('N6 con casillas marcadas, con la marca en Submit o con la propia marcada: la misma, pero tocada',
+    touched.every((each) => each !== null && each.key === multi?.key && !each.untouched), json(touched.map((each) => each?.untouched)));
+  check('N6 con la respuesta propia escrita: no se lee', read(ask.MULTI_OWN_TYPED_74) === null && read(ask.MULTI_OWN_ON_SUBMIT) === null);
+
+  const several = ['TWO_OPEN', 'TWO_SECOND', 'TWO_REVIEW', 'TWO_OWN', 'TWO_MULTI', 'TWO_45', 'TWO_45_MULTI', 'TWO_45_REVIEW'];
+  check('N7 varias preguntas: se ve una sola, no se lee ninguna de sus pantallas (en 45 columnas el pie es el de una)',
+    several.every((name) => read(ask[name]) === null), json(several.filter((name) => read(ask[name]) !== null)));
+
+  const long74 = read(ask.LONG_74);
+  check('N8 en 74 columnas (la web de escritorio): la misma lectura que en 120', long74 !== null && long74.key === long?.key && long74.untouched);
+  const own74 = read(ask.LONG_74_OWN);
+  check('N8 el pie de la respuesta propia, sin las flechas: tocada', own74 !== null && own74.key === long?.key && !own74.untouched);
+  check('N8 etiquetas largas enteras, y cuatro opciones en 74x24', equals(read(ask.LABELS_74), 'etiquetas') && equals(read(ask.FOUR_74), 'cuatro'));
+  const moved74 = read(ask.MULTI_MOVED_74);
+  check('N8 opcion multiple con la marca en la segunda: sin tocar (medido: 1, 3, Tab y Enter mandaron la 1 y la 3)',
+    moved74 !== null && moved74.key === multi?.key && moved74.untouched);
+
+  check('N9 en 45 columnas (el telefono): la misma lectura que en 120',
+    [[ask.BASIC_45, basic], [ask.MULTI_45, multi], [ask.MARKDOWN_45, markdown]]
+      .every(([menu, wide]) => wide !== null && read(menu)?.key === wide.key && read(menu).untouched));
+  check('N9 y con la marca en Submit, tocada', read(ask.MULTI_45_ON_SUBMIT)?.untouched === false);
+  for (const [name, scenario] of [['LABELS_45', 'etiquetas'], ['MULTI_LABELS_45', 'multiple-etiquetas']]) {
+    const cut = read(ask[name]);
+    const input = askItem(scenario);
+    check(`N9 ${name}: lo partido de la etiqueta pasa a la descripcion y no se pierde nada (limite conocido, §5.5.4)`,
+      cut !== null && cut.item.multiSelect === input.multiSelect && cut.item.options.length === input.options.length &&
+        cut.item.options.every((option, index) =>
+          `${option.label} ${option.description}` === `${input.options[index].label} ${input.options[index].description}`), json(cut?.item));
+    check(`N9 ${name}: y casa con la del historial`, cut !== null && shared.sameQuestionItem(cut.item, input));
+  }
+
+  const cuts = Object.keys(ask).filter((name) => name.startsWith('CUT_'));
+  check('N10 la que no entra en la terminal, recortada o corrida: no se lee', cuts.length === 7 && cuts.every((name) => readQuestionScreen(ask[name]) === null),
+    json(cuts.filter((name) => readQuestionScreen(ask[name]) !== null)));
+
+  check('N11 cada una casa con la del historial (sameQuestionItem)',
+    [[basic, 'basica'], [long, 'larga'], [markdown, 'markdown'], [newline, 'renglon'], [multi, 'multiple']]
+      .every(([found, scenario]) => found !== null && shared.sameQuestionItem(found.item, askItem(scenario))));
+
+  check('N12 con otro menu igual mas arriba, en lo ya escrito: se lee el de abajo',
+    basic !== null && readQuestionScreen(onScreen(ask.BASIC_OPEN, [...ask.MULTI_OPEN, '', ...screens.BASIC_OPEN, '']))?.key === basic.key);
+  check('N12 con filas vacias debajo tambien', basic !== null && readQuestionScreen([...onScreen(ask.BASIC_OPEN), '', '', ''])?.key === basic.key);
+
+  // Lo que no tiene la forma medida no es una pregunta.
+  const swap = (menu, ...changes) => {
+    let lines = menu;
+    for (const [from, to] of changes) {
+      if (!lines.includes(from)) throw new Error(`el fixture no tiene: ${from}`);
+      lines = lines.flatMap((line) => (line === from ? (to === null ? [] : [to].flat()) : [line]));
+    }
+    return lines;
+  };
+  const FOOT = '  ↑/↓ to navigate · enter to select · esc to cancel';
+  const FOOT_OWN = '  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Notepad · esc to cancel';
+  const FOOT_MULTI = '  ↑/↓ to navigate · space to toggle · esc to cancel';
+  const refused = {
+    'una opcion sin su numero de corrido': swap(ask.BASIC_OPEN, ['    3. DuckDB', '    5. DuckDB']),
+    'sin encabezado': swap(ask.BASIC_OPEN, ['  Ask · Base', '  Base']),
+    'con el encabezado de varias y el pie de una': swap(ask.BASIC_OPEN, ['  Ask · Base', '  Ask  Base   Submit']),
+    'con el encabezado de una y el pie de varias': swap(ask.BASIC_OPEN, [FOOT, '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel']),
+    'sin la pregunta': swap(ask.BASIC_OPEN, ['  ¿Qué base de datos usamos para el módulo de reportes?', null]),
+    'una linea que no es de una opcion': swap(ask.BASIC_OPEN, ['       Un archivo local, sin servidor.', '  Un archivo local, sin servidor.']),
+    'otro pie': swap(ask.BASIC_OPEN, [FOOT, '  enter to confirm · esc to exit']),
+    'un pie con algo que no se midio': swap(ask.BASIC_OPEN, [FOOT, '  ↑/↓ to navigate · enter to select · n to add notes · esc to cancel']),
+    'sin la respuesta propia al final': swap(ask.BASIC_OPEN, ['    4. Type something else', null]),
+    'una sola con casilla': swap(ask.BASIC_OPEN, ['    2. SQLite', '    2. [ ] SQLite']),
+    'casillas sin Submit': swap(ask.MULTI_OPEN, ['       Submit', null]),
+    'Submit sin casillas': swap(ask.BASIC_OPEN, ['    4. Type something else', ['    4. Type something else', '       Submit']]),
+    'Next en lugar de Submit': swap(ask.MULTI_OPEN, ['       Submit', '       Next']),
+    'una flecha de lista recortada en lugar de la marca': swap(ask.BASIC_OPEN, ['    3. DuckDB', '  ↓ 3. DuckDB']),
+    'la cuenta de lo recortado encima del pie': swap(ask.BASIC_OPEN, [FOOT, ['  +1 more option', FOOT]]),
+    'sin la raya de arriba': ask.BASIC_OPEN.slice(1),
+    'sin la fila vacia debajo del encabezado (se perderia el principio)': ask.LONG_OPEN.filter((_line, index) => index !== 2),
+    'la pregunta sin su sangria':
+      swap(ask.BASIC_OPEN, ['  ¿Qué base de datos usamos para el módulo de reportes?', '¿Qué base de datos usamos para el módulo de reportes?']),
+    'algo debajo de la respuesta propia':
+      swap(ask.BASIC_OPEN, ['    4. Type something else', ['    4. Type something else', '       Escribe lo tuyo.']]),
+  };
+  for (const [what, menu] of Object.entries(refused)) check(`N13 ${what}: no se lee`, read(menu) === null, json(read(menu)?.item));
+
+  // Cada senal de "tocada" sola: en la CLI vienen juntas, y una rota no se notaria.
+  const alone = {
+    'la marca en la respuesta propia, con el pie de una opcion':
+      swap(ask.BASIC_OPEN, ['  ❯ 1. PostgreSQL', '    1. PostgreSQL'], ['    4. Type something else', '  ❯ 4. Type something else']),
+    'el pie de la respuesta propia, con la marca en una opcion': swap(ask.BASIC_OPEN, [FOOT, FOOT_OWN]),
+    'y ese pie partido en dos lineas (45 columnas)':
+      swap(ask.BASIC_45, ['  enter to select · esc to cancel', ['  enter to submit · ctrl+g to edit in', '  Notepad · esc to cancel']]),
+    'una casilla marcada': swap(ask.MULTI_OPEN, ['    3. [ ] Android', '    3. [✔] Android']),
+    'la casilla de la respuesta propia': swap(ask.MULTI_OPEN, ['    4. [ ] Type something else', '    4. [✔] Type something else']),
+    'la marca en Submit, sin nada marcado y con el pie de las opciones':
+      swap(ask.MULTI_OPEN, ['  ❯ 1. [ ] Servidor', '    1. [ ] Servidor'], ['       Submit', '  ❯    Submit']),
+    'el pie de Submit, con la marca en una opcion': swap(ask.MULTI_OPEN, [FOOT_MULTI, '  ↑/↓ to navigate · enter to confirm · esc to cancel']),
+    'la marca en ningun lado': swap(ask.BASIC_OPEN, ['  ❯ 1. PostgreSQL', '    1. PostgreSQL']),
+  };
+  for (const [what, menu] of Object.entries(alone)) check(`N14 ${what}: tocada`, read(menu)?.untouched === false, json(read(menu)));
+}
+
 // --- B. Las teclas de una pregunta leida ---------------------------------------
 
 {
@@ -236,8 +376,10 @@ const itemOf = (scenario) => {
     same(buildAnswerKeys(shapeOf(readQuestionScreen(screens.LONG_OPEN)), [{ kind: 'free', text: 'otra' }]),
       ['5', '\x1b[200~otra\x1b[201~', '\r']));
   const multi = readQuestionScreen(screens.MULTI_OPEN);
-  check('B3 opcion multiple: marca, Tab y enviar (medido: "Servidor, Android")',
-    same(buildAnswerKeys(shapeOf(multi), [[0, 2]]), ['1', '3', '\t', '1']));
+  check('B3 una sola de opcion multiple: marca, Tab y Enter (medido en los dos menus: "Servidor, Android"; el nuevo no tiene resumen, y un 1 desmarcaba la primera)',
+    same(buildAnswerKeys(shapeOf(multi), [[0, 2]]), ['1', '3', '\t', '\r']), json(buildAnswerKeys(shapeOf(multi), [[0, 2]])));
+  check('B3 y es la misma con la leida del menu nuevo',
+    same(buildAnswerKeys(shapeOf(readQuestionScreen(ask.MULTI_OPEN) ?? multi), [[0, 2]]), buildAnswerKeys(shapeOf(multi), [[0, 2]])));
   const free = [{ kind: 'free', text: 'x' }];
   check('B4 opcion multiple con respuesta escrita: no hay teclas (medido: el texto se pierde)',
     buildAnswerKeys(shapeOf(multi), free) === null);
@@ -341,6 +483,23 @@ const reader = createClaudeCodeScreenQuestions();
   check('C6 la misma con una casilla marcada en la solapa CLI: tocada', (await watch.verify(watch.current().part.toolUseId)) === 'touched');
   fake.state.lines = screens.BASIC_ANSWERED;
   check('C6 sin menu: ya no esta', (await watch.verify(watch.current()?.part.toolUseId ?? '')) === 'gone');
+  watch.stop();
+}
+
+{
+  // El menu nuevo por el mismo circuito: se publica, se relee, y tocado no se contesta.
+  const fake = fakeScreen(ask.MULTI_OPEN);
+  const watch = new LiveQuestionWatch({ openScreen: () => fake.screen, reader, onChange: () => undefined, timing: FAST });
+  watch.start();
+  await waitFor(() => watch.current() !== null);
+  const shown = watch.current()?.part;
+  check('C11 el menu nuevo: se publica la pregunta', shown?.questions[0]?.header === 'Revisión' && shown.questions[0].options.length === 3, json(shown));
+  fake.state.lines = ask.MULTI_MOVED_74;
+  check('C11 releida con la marca en otra opcion: bien', (await watch.verify(shown?.toolUseId ?? '')) === 'ok');
+  fake.state.lines = ask.MULTI_CHECKED;
+  check('C11 con casillas marcadas en la solapa CLI: tocada', (await watch.verify(shown?.toolUseId ?? '')) === 'touched');
+  fake.state.lines = ask.TWO_MULTI;
+  check('C11 y con varias preguntas en pantalla, ya no esta', (await watch.verify(shown?.toolUseId ?? '')) === 'gone');
   watch.stop();
 }
 

@@ -193,7 +193,8 @@ const TAB = '\t';
 export const ANSWER_KEY_INTERVAL_MS = 120;
 
 /**
- * Enter. Confirma el texto de una respuesta libre dentro del menu.
+ * Enter. Confirma el texto de una respuesta libre dentro del menu, y envia una
+ * sola pregunta de opcion multiple.
  *
  * Es el mismo byte que `SUBMIT` y esta aparte a proposito: alla envia un
  * mensaje, aca cierra la edicion de una opcion. Que coincidan es del terminal,
@@ -234,7 +235,7 @@ function isFreeText(value: AnswerSelection): value is FreeTextAnswer {
  * | 1 pregunta simple | `2` | elige y **envia**, sin pantalla de resumen |
  * | 2 preguntas simples | `1` `2` | queda en `1. Submit answers`: **falta el `1`** |
  * | 3 preguntas simples | `1` `1` `2` `1` | las tres y envia |
- * | 1 pregunta multiSelect | `1` `3` Tab | queda en `1. Submit answers` |
+ * | 1 pregunta multiSelect | `1` `3` Tab | queda en `1. Submit answers`: falta el Enter |
  * | respuesta libre (1 pregunta) | `3` + texto + Enter | envia |
  * | respuesta libre (1ª de 2) | `3` + texto + Enter, `1`, `1` | las dos y envia |
  *
@@ -242,7 +243,15 @@ function isFreeText(value: AnswerSelection): value is FreeTextAnswer {
  * respuesta libre en una de opcion multiple. Ahi el numero de `Type something`
  * solo marca su casilla, sin abrir la edicion: el texto pegado se pierde y el
  * Enter marca la opcion que tenga el cursor. `1` + `4` + texto + Enter + Tab +
- * `1` envio "Servidor", la primera. No hay secuencia medida, y no se manda nada.
+ * `1` envio "Servidor", la primera. No hay secuencia que sirva, y no se manda nada.
+ *
+ * **Y con el menu nuevo** el 26-12-2026, de la 2.1.351 a la 2.1.358 (§5.5.4):
+ * todo igual, menos una sola pregunta de opcion multiple. Ya no tiene resumen:
+ * Tab lleva a `Submit`, y el `1` que se mandaba desmarcaba la primera opcion y
+ * dejaba el menu abierto. Con Enter se envia en los dos menus (en el de antes,
+ * medido con la 2.1.335). La respuesta libre en una de opcion multiple ahi si
+ * tiene secuencia, `4` + texto + Enter + Enter, pero en el de antes el texto se
+ * pierde: sigue sin mandarse.
  *
  * De ahi salen las cuatro reglas:
  *
@@ -250,9 +259,9 @@ function isFreeText(value: AnswerSelection): value is FreeTextAnswer {
  *     viaja al navegador.** La CLI numera en pantalla siguiendo ese orden.
  *  2. **Una pregunta de opcion unica avanza sola** al elegir; una de opcion
  *     multiple se queda marcando, y hay que sacarla con Tab.
- *  3. Al terminar la ultima pregunta el menu muestra `1. Submit answers`, y ese
- *     `1` es lo que envia. La excepcion es el caso mas comun —una sola pregunta
- *     de opcion unica—, donde el numero ya envio y esa pantalla no aparece.
+ *  3. Con dos preguntas o mas, al terminar la ultima el menu muestra `1. Submit
+ *     answers`, y ese `1` es lo que envia. Con una sola no: la de opcion unica
+ *     ya se envio con su numero, y la de opcion multiple se envia con Enter.
  *  4. **La respuesta libre es una opcion mas**, la que sigue a las reales:
  *     `Type something` esta en la posicion `optionCount + 1`. Teclear su numero
  *     abre la edicion en el sitio, el texto se pega, y el Enter la confirma
@@ -315,11 +324,11 @@ export function buildAnswerKeys(
     if (question.multiSelect) keys.push(TAB);
   }
 
-  // Regla 3: la pantalla de resumen aparece siempre menos en el caso de una
-  // sola pregunta de opcion unica, donde el numero —o el Enter que confirma el
-  // texto libre— ya envio.
-  const single = questions.length === 1 && questions[0]?.multiSelect === false;
-  if (!single) keys.push('1');
+  // Regla 3: el resumen con el `1` es de dos preguntas o mas. Con una sola, la
+  // de opcion unica ya se envio (con su numero, o con el Enter del texto libre),
+  // y en la de opcion multiple el Tab dejo la marca en lo que envia.
+  if (questions.length > 1) keys.push('1');
+  else if (questions[0]?.multiSelect === true) keys.push(CONFIRM);
 
   return keys;
 }

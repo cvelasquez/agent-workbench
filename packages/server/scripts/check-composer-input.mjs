@@ -387,10 +387,20 @@ check(
   JSON.stringify(buildAnswerKeys(dosPreguntas, [[1], [0]])),
 );
 
+// Desde el 26-12-2026, con Enter: el menu nuevo de Claude Code (2.1.351) no
+// tiene resumen con una sola pregunta, Tab lleva a "Submit" y un `1` desmarcaba
+// la primera opcion sin mandar nada. En el de antes, Enter elige "1. Submit
+// answers" (medido con la 2.1.335).
 check(
-  'opcion multiple: marca, Tab para salir de la pregunta, y submit',
-  buildAnswerKeys(variasOpciones, [[0, 2]])?.join('') === '13	1',
+  'una sola de opcion multiple: marca, Tab para salir de la pregunta, y Enter',
+  JSON.stringify(buildAnswerKeys(variasOpciones, [[0, 2]])) === JSON.stringify(['1', '3', '\t', '\r']),
   JSON.stringify(buildAnswerKeys(variasOpciones, [[0, 2]])),
+);
+
+check(
+  'con dos preguntas hay resumen en los dos menus: el envio sigue siendo el 1',
+  JSON.stringify(buildAnswerKeys([...unica, ...variasOpciones], [[1], [0, 2]])) === JSON.stringify(['2', '1', '3', '\t', '1']),
+  JSON.stringify(buildAnswerKeys([...unica, ...variasOpciones], [[1], [0, 2]])),
 );
 
 check(

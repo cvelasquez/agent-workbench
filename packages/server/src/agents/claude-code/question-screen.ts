@@ -4,9 +4,40 @@
  *
  * La CLI no escribe en el historial la linea de `AskUserQuestion` hasta que se
  * contesta (medido con la 2.1.309: tres de tres), y mientras tanto solo publica
- * `waiting` con `input needed`. Lo que si hay es el menu en la pantalla. Medido
- * con la 2.1.309 en una pty como la de la app, leida con el mismo emulador
- * (`docs/herramientas/claude-preguntas/`):
+ * `waiting` con `input needed`. Lo que si hay es el menu en la pantalla, leido
+ * con el mismo emulador que la terminal (`docs/herramientas/claude-preguntas/`).
+ *
+ * **Hay dos menus, y se leen los dos.** La CLI lo rehizo entre la 2.1.335 y la
+ * 2.1.351, sin decirlo en sus notas: el lector, que exigia el de antes, dejo de
+ * reconocer todas las preguntas (26-12-2026). El nuevo, medido con la 2.1.351 y
+ * la 2.1.358 a 120, 74 y 45 columnas:
+ *
+ * ```
+ * ────────────────────────────────────────────────
+ *   Ask · Base
+ *
+ *   ¿Qué base de datos usamos para el módulo de reportes?
+ *   ❯ 1. PostgreSQL
+ *        La que ya usa el resto del sistema.
+ *     2. SQLite
+ *        Un archivo local, sin servidor.
+ *     3. Type something else
+ *
+ *   ↑/↓ to navigate · enter to select · esc to cancel
+ * ```
+ *
+ *  - **Una pregunta de mas de una linea** lleva `│ ` delante de cada una. Se quita.
+ *  - **Terminal angosta**: el pie pierde `↑/↓ to navigate` y, con la marca en la
+ *    respuesta propia, se parte en dos lineas.
+ *  - **Opcion multiple**: cada opcion lleva `[ ]` o `[✔]`, la propia tambien, y
+ *    debajo hay un `Submit` sin numero. Se lee.
+ *  - **Varias preguntas**: el encabezado las nombra a todas (`Ask  Lenguaje ✔
+ *    Pruebas   Submit`). El pie no alcanza para saberlo: en 45 columnas, o con la
+ *    marca en la respuesta propia, es el de una. Solo se ve una: no se lee.
+ *  - **Terminal baja**: la lista se recorta con `↑`/`↓` y un `+1 more option`, o
+ *    el menu se corre y falta el principio (`↑ 4 more lines`). No se lee.
+ *
+ * El de antes, medido con la 2.1.309:
  *
  * ```
  * ────────────────────────────────────────────────
@@ -25,23 +56,17 @@
  * Enter to select · ↑/↓ to navigate · Esc to cancel
  * ```
  *
- * Variantes medidas, y lo que se hace con cada una:
- *
- *  - **Una pregunta larga** se dibuja con `│ ` delante de cada linea. Se quita.
- *  - **Terminal angosta**: todo se parte en lineas, el pie tambien. Se juntan.
  *  - **Opcion multiple**: arriba va una barra de solapas (`←  ☐ Revisión  ✔
- *    Submit  →`), cada opcion lleva `[ ]` o `[✔]`, la descripcion va mas
- *    adentro y debajo de "Type something" (sin punto) hay un "Submit". Se lee.
+ *    Submit  →`), la descripcion va mas adentro y debajo de "Type something" (sin
+ *    punto) hay un "Submit". Se lee.
  *  - **Varias preguntas**: la barra tiene una solapa por pregunta y el pie dice
- *    `Tab/Arrow keys`. Solo se ve una: no se lee.
+ *    `Tab/Arrow keys`. No se lee.
  *  - **Opciones con vista previa**: otro dibujo, sin "Type something", y el
- *    numero no contesta (hace falta Enter). No se lee.
- *  - **Terminal baja**: la lista se recorta con `↑`/`↓` en lugar de la marca y
- *    la pregunta queda fuera de la pantalla. No se lee.
+ *    numero no contesta (hace falta Enter). No se lee. La 2.1.358 ya no las acepta.
  *
- * Lo que dice si el menu esta tocado: la marca `❯` sobre "Type something" (ahi
- * un numero se escribe como texto, y el pie suma `ctrl+g to edit`), sobre "Chat
- * about this", o una casilla marcada en una de opcion multiple.
+ * Lo que dice si el menu esta tocado: la marca `❯` fuera de las opciones (sobre
+ * la respuesta propia un numero se escribe como texto, y el pie suma `ctrl+g to
+ * edit`), o una casilla marcada en una de opcion multiple.
  *
  * Estricto a proposito: si una sola linea no tiene la forma medida, no hay
  * pregunta. Lo peor que pasa es lo de antes, la barra de "esperando".
@@ -53,6 +78,22 @@ import type { ScreenQuestion, ScreenQuestionReader } from '../adapter.js';
 /** La etiqueta de `waitingFor` con la que la CLI espera la respuesta a una pregunta (ver `cli-status.ts`). */
 export const QUESTION_WAITING_FOR = 'input needed';
 
+/** El menu nuevo: la raya de arriba, su encabezado y lo demas con dos espacios de sangria. */
+const ASK_RULE = /^─{8,}$/;
+const ASK_HEADER = /^ {2}Ask · (.+)$/;
+const ASK_QUESTION = /^ {2}\S/;
+const ASK_QUOTE = /^ {2}│ ?/;
+const ASK_OPTION = /^ {2}([❯↑↓ ]) (\d+)\. (.*)$/;
+const ASK_CONTINUATION = /^ {7,}\S/;
+const ASK_OWN_ANSWER = /^(?:\[[ ✔]\] )?Type something else$/;
+const ASK_SUBMIT = /^ {2}[❯ ] {4}Submit$/;
+const ASK_CANCEL = 'esc to cancel';
+/** Lo que dice el pie con la marca en una opcion. */
+const ASK_CHOOSING = new Set(['↑/↓ to navigate', 'enter to select', 'space to toggle', ASK_CANCEL]);
+/** Y con la marca en la respuesta propia o en Submit. */
+const ASK_ELSEWHERE = /^(?:enter to submit|enter to confirm|ctrl\+g to edit in .+)$/;
+
+/** El menu de antes. */
 const SEPARATOR = /^─{8,}$/;
 const FOOTER_START = 'Enter to select';
 /** El numero y el texto de una opcion. Delante, la marca, una flecha de lista recortada, o un espacio. */
@@ -107,10 +148,96 @@ interface OptionLines {
   rest: string[];
 }
 
+/**
+ * Las opciones, cada una con las lineas que la siguen. null si hay una linea que
+ * no es de ninguna, si no van numeradas de corrido o si la lista esta recortada
+ * por una terminal baja: no estan todas.
+ */
+function readOptions(rows: readonly string[], option: RegExp, continuation: RegExp): OptionLines[] | null {
+  const options: OptionLines[] = [];
+  for (const row of rows) {
+    if (row.trim().length === 0) continue;
+    const found = option.exec(row);
+    if (found !== null) {
+      options.push({ marker: found[1] ?? ' ', number: Number(found[2]), first: (found[3] ?? '').trim(), rest: [] });
+      continue;
+    }
+    const current = options.at(-1);
+    if (current === undefined || !continuation.test(row)) return null;
+    current.rest.push(row);
+  }
+  if (options.length < 2 || options.some((each, index) => each.number !== index + 1)) return null;
+  if (options.some((each) => each.marker === '↑' || each.marker === '↓')) return null;
+  return options;
+}
+
+/** La pregunta leida, sin la respuesta propia. null si una opcion quedo sin etiqueta. */
+function screenQuestion(
+  header: string,
+  question: string,
+  multiSelect: boolean,
+  options: readonly OptionLines[],
+  untouched: boolean,
+): ScreenQuestion | null {
+  const parsed: ConversationQuestionOption[] = options.map((option) => ({
+    label: (multiSelect ? (CHECKBOX.exec(option.first)?.[2] ?? '') : option.first).trim(),
+    description: joined(option.rest),
+  }));
+  if (question.length === 0 || parsed.some((option) => option.label.length === 0)) return null;
+  return {
+    item: { question, header, multiSelect, options: parsed },
+    key: JSON.stringify([header, question, multiSelect, parsed.map((option) => [option.label, option.description])]),
+    untouched,
+  };
+}
+
 /** Lee la pantalla de la CLI. null si no hay una pregunta que se pueda contestar desde el hilo. */
 export function readQuestionScreen(lines: readonly string[]): ScreenQuestion | null {
   const rows = lines.map((line) => line.replace(/\s+$/, ''));
+  return readAskMenu(rows) ?? readTwoRuleMenu(rows);
+}
 
+/** El menu nuevo, el de `Ask · <encabezado>`. */
+function readAskMenu(rows: readonly string[]): ScreenQuestion | null {
+  // 1. El pie: lo ultimo escrito, separado del menu por una fila vacia. Lo que
+  // avisa de un recorte va pegado encima, y queda adentro como algo desconocido.
+  let end = rows.length;
+  while (end > 0 && rows[end - 1] === '') end -= 1;
+  let footer = end;
+  while (footer > 0 && rows[footer - 1] !== '') footer -= 1;
+  const hints = joined(rows.slice(footer, end)).split(' · ');
+  if (hints.at(-1) !== ASK_CANCEL) return null;
+  const choosing = hints.every((hint) => ASK_CHOOSING.has(hint));
+  if (!choosing && !hints.every((hint) => ASK_CHOOSING.has(hint) || ASK_ELSEWHERE.test(hint))) return null;
+
+  // 2. La raya de arriba, y debajo el encabezado de una sola pregunta.
+  let rule = footer - 1;
+  while (rule >= 0 && !ASK_RULE.test(rows[rule] ?? '')) rule -= 1;
+  const header = rule === -1 ? null : ASK_HEADER.exec(rows[rule + 1] ?? '');
+  if (header === null || rows[rule + 2] !== '') return null;
+
+  // 3. La pregunta, hasta la primera opcion.
+  const body = rows.slice(rule + 3, footer).filter((row) => row.length > 0);
+  const first = body.findIndex((row) => ASK_OPTION.test(row));
+  const questionRows = body.slice(0, Math.max(0, first));
+  if (questionRows.some((row) => !ASK_QUESTION.test(row))) return null;
+  const question = joined(questionRows.map((row) => row.replace(ASK_QUOTE, '')));
+
+  // 4. Las opciones, la respuesta propia al final y, en las de opcion multiple, Submit.
+  const multiSelect = ASK_SUBMIT.test(body.at(-1) ?? '');
+  const options = readOptions(body.slice(questionRows.length, multiSelect ? -1 : undefined), ASK_OPTION, ASK_CONTINUATION);
+  const own = options?.at(-1);
+  if (options === null || own === undefined || !ASK_OWN_ANSWER.test(own.first) || own.rest.length > 0) return null;
+  const boxes = options.map((option) => CHECKBOX.exec(option.first));
+  if (boxes.some((box) => (box !== null) !== multiSelect)) return null;
+
+  const real = options.slice(0, -1);
+  const untouched = choosing && real.some((option) => option.marker === '❯') && !boxes.some((box) => box?.[1] === '✔');
+  return screenQuestion((header[1] ?? '').trim(), question, multiSelect, real, untouched);
+}
+
+/** El menu de antes, el de las dos rayas y "Chat about this". */
+function readTwoRuleMenu(rows: readonly string[]): ScreenQuestion | null {
   // 1. El pie, el ultimo. En una terminal angosta sigue en las lineas de abajo.
   let footer = -1;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -156,29 +283,12 @@ export function readQuestionScreen(lines: readonly string[]): ScreenQuestion | n
     at += 1;
   }
   const question = joined(questionLines);
-  if (question.length === 0) return null;
 
-  const options: OptionLines[] = [];
-  for (; at < body.length; at += 1) {
-    const line = body[at] ?? '';
-    if (line.trim().length === 0) continue;
-    const option = OPTION.exec(line);
-    if (option !== null) {
-      options.push({ marker: option[1] ?? ' ', number: Number(option[2]), first: (option[3] ?? '').trim(), rest: [] });
-      continue;
-    }
-    const current = options.at(-1);
-    if (current === undefined || !CONTINUATION.test(line)) return null;
-    current.rest.push(line);
-  }
-
-  // 5. Numeradas de corrido, "Type something" al final y "Chat about this" despues.
-  if (options.length < 2 || options.some((option, index) => option.number !== index + 1)) return null;
-  const typeSomething = options.at(-1);
-  if (typeSomething === undefined || !TYPE_SOMETHING.test(typeSomething.first)) return null;
+  // 5. Las opciones, "Type something" al final y "Chat about this" despues.
+  const options = readOptions(body.slice(at), OPTION, CONTINUATION);
+  const typeSomething = options?.at(-1);
+  if (options === null || typeSomething === undefined || !TYPE_SOMETHING.test(typeSomething.first)) return null;
   if (chatNumber !== typeSomething.number + 1) return null;
-  // La lista recortada por una terminal baja: no estan todas.
-  if (options.some((option) => option.marker === '↑' || option.marker === '↓')) return null;
 
   const real = options.slice(0, -1);
   const checkboxes = real.map((option) => CHECKBOX.exec(option.first));
@@ -190,21 +300,10 @@ export function readQuestionScreen(lines: readonly string[]): ScreenQuestion | n
   const typeRest = joined(typeSomething.rest);
   if (multiSelect ? typeRest !== 'Submit' : typeRest.length > 0) return null;
 
-  const parsed: ConversationQuestionOption[] = real.map((option, index) => ({
-    label: (multiSelect ? (checkboxes[index]?.[2] ?? '') : option.first).trim(),
-    description: joined(option.rest),
-  }));
-  if (parsed.some((option) => option.label.length === 0)) return null;
-
   const markerOnReal = real.some((option) => option.marker === '❯');
   const checked = checkboxes.some((found) => found?.[1] === '✔');
   const untouched = markerOnReal && !markerOnChat && !editing && !checked && !header.marked;
-
-  return {
-    item: { question, header: header.text, multiSelect, options: parsed },
-    key: JSON.stringify([header.text, question, multiSelect, parsed.map((option) => [option.label, option.description])]),
-    untouched,
-  };
+  return screenQuestion(header.text, question, multiSelect, real, untouched);
 }
 
 export function createClaudeCodeScreenQuestions(): ScreenQuestionReader {
