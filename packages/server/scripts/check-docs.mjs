@@ -29,7 +29,7 @@ const DOCS = join(ROOT, 'docs');
 
 // La guia interna no se versiona: en un clon del repositorio, o en el CI, no
 // esta, y no hay nada que comprobar.
-if (!existsSync(join(ROOT, 'CLAUDE.md')) || !existsSync(join(ROOT, 'CHECKLIST.md')) || !existsSync(DOCS)) {
+if (!existsSync(join(ROOT, 'CLAUDE.md')) || !existsSync(DOCS)) {
   console.log('SKIP check-docs: the internal guide is not part of this checkout');
   process.exit(0);
 }
@@ -154,12 +154,17 @@ check(
   `${size.toLocaleString('es')} (~${Math.round(size / 3000)}k tokens). Si crecio, el detalle nuevo va a su docs/ref-*.md`,
 );
 
-// El CHECKLIST es lo vivo: pendientes y deuda. La cronica va a docs/bitacora.md.
-const checklist = readFileSync(join(ROOT, 'CHECKLIST.md'), 'utf8');
+// Lo pendiente de cada zona cierra su archivo, y con tope: una lista asi crece
+// sola. La que hubo aparte llego dos veces a 60.000 caracteres sin que nadie la
+// leyera, y se borro (26-12-2026).
+const PENDING = '\n## Pendiente en esta zona';
+const MAX_PENDING = 12_000;
+const pendientes = refFiles.map((n) => [n, ...docs.get(`docs/${n}`).split(PENDING).slice(1)]).filter((parts) => parts.length > 1);
+const malPuestos = pendientes.filter(([, list, ...more]) => more.length > 0 || list.length > MAX_PENDING || /^#{2,4} /m.test(list));
 check(
-  'E2 CHECKLIST.md es la lista de pendientes, no la cronica',
-  checklist.length <= 60_000,
-  `${checklist.length.toLocaleString('es')} caracteres; la cronica va a docs/bitacora.md`,
+  `E2 lo pendiente de cada zona cierra su archivo, por debajo de ${MAX_PENDING.toLocaleString('es')} caracteres`,
+  malPuestos.length === 0,
+  malPuestos.map(([n, list]) => `${n}: ${list.length.toLocaleString('es')}`).join(', '),
 );
 check('E3 docs/bitacora.md existe', statSync(join(DOCS, 'bitacora.md')).isFile());
 

@@ -33,7 +33,7 @@ const check = (label, ok, extra = '') => {
   8.3 del usuario (`C:\Users\RUNNER~1\...`) y git escribe la larga
   (`runneradmin`): las dos formas no casan y fallaban 17 casos que no prueban eso
   (23-10-2026). Un proyecto elegido en la app llega con la larga; el caso de uno
-  abierto con la corta quedó como deuda en CHECKLIST.md.
+  abierto con la corta quedó como deuda, al final de docs/ref-interfaz.md.
 */
 const root = await mkdtemp(path.join(realpathSync.native(os.tmpdir()), 'aw-worktrees-'));
 // git aislado: sin configuración global ni de sistema, y sin subir a buscar un repo de afuera.
