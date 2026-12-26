@@ -30,6 +30,7 @@ import {
 import { CODEX_MENU_SCREENS } from './fixtures/codex-menu-screens.mjs';
 import * as codexCalls from './fixtures/codex-voice-screens.mjs';
 import { CODEX_DIALOG_SCREENS, CODEX_FOOTER_SCREENS } from './fixtures/codex-footer-screens.mjs';
+import * as focusedBox from './fixtures/focused-box-screens.mjs';
 import * as calls from './fixtures/voice-call-screens.mjs';
 import * as live from './fixtures/voice-live-screens.mjs';
 import * as offScreens from './fixtures/voice-off-screens.mjs';
@@ -1562,6 +1563,22 @@ const TOGGLE = [...screens.CLAUDE_EMPTY.slice(0, 4), '  ⏸ plan mode on (shift+
   const gone = createPtyScreen(40, 5, 'x');
   gone.dispose();
   assert.deepEqual(await gone.snapshot(), { clean: [], faint: [], cursor: null }, 'soltada: ni lineas ni cursor');
+}
+
+{
+  // Con el foco en la pestana, la 2.1.358 dibuja su cursor encima de la primera letra de la ayuda de su caja
+  // vacia (26-12-2026, §5.3.1): para el dictado esa caja tambien esta vacia, y no tiene una letra que conservar.
+  const boxOf = async (rows) => {
+    const screen = createPtyScreen(focusedBox.COLS, rows.length, rows.join('\r\n'));
+    const { clean } = await screen.snapshot();
+    screen.dispose();
+    return boxText(claudeBox, clean);
+  };
+  for (const name of ['EMPTY', 'AFTER_ERROR', 'NEW_CONVERSATION', 'QUEUED', 'SUGGESTION']) {
+    assert.equal(await boxOf(focusedBox[name]), '', `${name}: nada escrito en la caja`);
+  }
+  assert.equal(await boxOf(focusedBox.CURSOR_ON_FIRST_LETTER), 'hola mundo', 'lo escrito, con el cursor encima, se lee entero');
+  assert.equal(await boxOf(focusedBox.CURSOR_ON_ONLY_LETTER), 'x');
 }
 
 {

@@ -14,7 +14,8 @@
  *  - Aparece segundos despues de terminar el turno y dura hasta el siguiente.
  *    Teclear o pegar la tapa; al vaciar la caja vuelve. Tab la pasa a la caja.
  *  - La caja vacia de una sesion nueva muestra otra cosa atenuada, la ayuda
- *    `Try "…"`: no es una sugerencia.
+ *    `Try "…"`: no es una sugerencia. Despues de un error de la API (sin
+ *    Internet) la 2.1.358 pone otra, y su Tab tampoco hace nada con ella.
  *
  * Puro: lo prueba `check-composer-input.mjs` con las pantallas medidas.
  */
@@ -22,8 +23,11 @@
 import type { PromptSuggestionReader } from '../adapter.js';
 import { QUEUE_HINT, locateClaudeCodeBox, readClaudeCodeDraftBox } from './draft-stash.js';
 
-/** La ayuda de la caja vacia de una sesion nueva: `Try "how do I log an error?"`. */
-const PLACEHOLDER = /^Try "/;
+/**
+ * La ayuda de la caja vacia: la de una sesion nueva (`Try "how do I log an error?"`) y
+ * la de despues de un error de la API (2.1.358, 26-12-2026).
+ */
+const PLACEHOLDER = /^(?:Try "|Send a message to try again$)/;
 /** Un texto asi de largo en gris no es una sugerencia. */
 const MAX_SUGGESTION_CHARS = 2_000;
 

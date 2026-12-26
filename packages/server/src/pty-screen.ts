@@ -25,7 +25,8 @@ export interface PtyScreen {
   lines(): Promise<string[]>;
   /**
    * Las mismas, con el texto atenuado (SGR 2) en blanco: lo que la CLI dibuja en
-   * gris en su caja es ayuda o una sugerencia, no algo escrito (§5.3.1).
+   * gris en su caja es ayuda o una sugerencia, no algo escrito (§5.3.1). La letra
+   * que queda debajo del cursor que se dibuja la CLI es de ese texto tambien.
    */
   linesWithoutFaint(): Promise<string[]>;
   /**
@@ -95,21 +96,41 @@ type BufferCell = ReturnType<HeadlessTerminal['buffer']['active']['getNullCell']
 
 type SplitLine = [clean: string, faint: string];
 
-/** Una linea partida en lo que no esta atenuado y lo que si, sin los espacios del final. */
+/**
+ * Una linea partida en lo que no esta atenuado y lo que si, sin los espacios del final.
+ *
+ * Una CLI que se dibuja su propio cursor lo pone encima de la primera letra de la ayuda
+ * de su caja vacia, y esa celda va en inverso y sin atenuar: `[S]end a message…`
+ * (Claude Code 2.1.358, con el foco en su pestana). Es una letra de la ayuda, no algo
+ * escrito (§5.3.1). Se la reconoce por estar sola en inverso y pegada a algo atenuado: lo
+ * que sigue al cursor en un texto escrito no va atenuado, y una etiqueta en inverso
+ * (` PLAN `) tiene mas de una celda.
+ */
 function splitLine(line: BufferLine, cols: number, cell: BufferCell): SplitLine {
   let clean = '';
   let faint = '';
+  let afterInverse = false;
   for (let x = 0; x < cols; x += 1) {
     const current = line.getCell(x, cell);
     if (current === undefined) break;
     // La segunda mitad de un caracter ancho: ya va con la primera.
     if (current.getWidth() === 0) continue;
     const chars = current.getChars() === '' ? ' ' : current.getChars();
-    const dim = current.isDim() !== 0;
+    const inverse = current.isInverse() !== 0;
+    const cursor = inverse && !afterInverse && faintAt(line, x + current.getWidth(), cols);
+    const dim = cursor || current.isDim() !== 0;
     clean += dim ? ' ' : chars;
     faint += dim ? chars : ' ';
+    afterInverse = inverse;
   }
   return [clean.trimEnd(), faint.trimEnd()];
+}
+
+/** Si en esa columna, de las que se ven, hay algo atenuado y sin inverso. */
+function faintAt(line: BufferLine, x: number, cols: number): boolean {
+  // Sin la celda que se reusa: quien pregunta todavia esta leyendo la suya.
+  const cell = x < cols ? line.getCell(x) : undefined;
+  return cell !== undefined && cell.isDim() !== 0 && cell.isInverse() === 0;
 }
 
 /** Una linea y lo que tiene en inverso, cada caracter en su columna, sin los espacios del final. */

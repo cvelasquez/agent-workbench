@@ -1913,6 +1913,103 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
       CLAUDE_CODE_INPUT.draftStash === CLAUDE_CODE_DRAFT_STASH && PI_INPUT.draftStash === undefined &&
       codexInputWindows.draftStash?.key === undefined);
   }
+
+  // Con el foco en la pestana (el de siempre: la que se mira), la 2.1.358 dibuja
+  // su cursor encima de la primera letra de la ayuda de su caja vacia. Esa celda va
+  // en inverso y sin atenuar: se leia como una letra escrita, la tecla no la
+  // apartaba, y despues de un corte de Internet nada salia desde el cuadro
+  // (26-12-2026). Pantallas medidas, por el emulador de verdad.
+  {
+    const focused = await import('./fixtures/focused-box-screens.mjs');
+    const readScreen = async (rows, cols = focused.COLS) => {
+      const screen = createPtyScreen(cols, rows.length, rows.join('\r\n'));
+      const plain = await screen.lines();
+      const { clean, faint } = await screen.splitByFaint();
+      screen.dispose();
+      return { plain, clean, faint };
+    };
+    const seen = {};
+    for (const [name, rows] of Object.entries(focused)) if (Array.isArray(rows)) seen[name] = await readScreen(rows);
+    const boxes = (names) => JSON.stringify(Object.fromEntries(names.map((name) => [name, box(seen[name].clean)])));
+    const all = (names, expected) => names.every((name) => same(box(seen[name].clean), expected));
+
+    const HELP = ['AFTER_ERROR', 'NEW_CONVERSATION', 'QUEUED', 'SUGGESTION'];
+    check('S54 control: en lo medido, la primera letra va en inverso y sin atenuar, y el resto atenuado',
+      HELP.every((name) => focused[name].some((row) => /^❯.\u001b\[7m\S\u001b\[27m\u001b\[2m\S/.test(row))));
+    check('S54 control: la ayuda esta en la pantalla, entera',
+      seen.AFTER_ERROR.plain.some((row) => /^❯.Send a message to try again$/.test(row)) &&
+        seen.QUEUED.plain.some((row) => /^❯.Press up to edit queued messages$/.test(row)));
+    for (const name of HELP) {
+      check(`S54 con el cursor encima de su primera letra, la ayuda no es algo escrito: ${name}`,
+        same(box(seen[name].clean), { text: false, saved: false }), boxes([name]));
+    }
+    const EMPTY = ['EMPTY', 'AFTER_ERROR_UNFOCUSED', 'SUGGESTION_UNFOCUSED'];
+    check('S54 sin el foco, o sin ayuda, tampoco', all(EMPTY, { text: false, saved: false }), boxes(EMPTY));
+    const WRITTEN = ['TYPED_OVER_HELP', 'SUGGESTION_TAKEN', 'CURSOR_ON_FIRST_LETTER', 'CURSOR_ON_ONLY_LETTER', 'RESTORED'];
+    check('S54 lo escrito de verdad se sigue viendo, tambien con el cursor encima de su primera letra o de la unica',
+      all(WRITTEN, { text: true, saved: false }), boxes(WRITTEN));
+
+    // La regla, sin ninguna CLI: el cursor encima de algo atenuado es de lo atenuado.
+    const row = async (text, cols = 40) => {
+      const { clean, faint } = await readScreen([text], cols);
+      return [clean[0], faint[0]];
+    };
+    const CURSOR = (letter) => `\u001b[7m${letter}\u001b[27m`;
+    const FAINT = (text) => `\u001b[2m${text}\u001b[22m`;
+    const rows = {
+      letter: await row(`> ${CURSOR('h')}${FAINT('ola')}`),
+      oneLetterWord: await row(`> ${CURSOR('Y')}${FAINT(' ahora')}`),
+      wide: await row(`> ${CURSOR('日')}${FAINT('本')}`),
+      afterText: await row(`> /mod${CURSOR('e')}${FAINT('l')}`),
+      label: await row(`${CURSOR(' PLAN')}${FAINT('ayuda')}`),
+      apart: await row(`${CURSOR('A')} ${FAINT('ayuda')}`),
+      real: await row(`> ${CURSOR('h')}ola`),
+      alone: await row(`> ${CURSOR('x')}`),
+      selected: await row(`> ${CURSOR('h')}\u001b[2;7mola\u001b[22;27m`),
+    };
+    check('S54 el cursor encima de la primera letra de algo atenuado va con lo atenuado, en su columna',
+      same(rows.letter, ['>', '  hola']) && same(rows.oneLetterWord, ['>', '  Y ahora']) && same(rows.wide, ['>', '  日本']) &&
+        same(rows.afterText, ['> /mod', '      el']), JSON.stringify(rows));
+    check('S54 una etiqueta en inverso de mas de una letra, o separada de lo atenuado, se queda donde estaba',
+      same(rows.label, [' PLAN', '     ayuda']) && same(rows.apart, ['A', '  ayuda']), JSON.stringify(rows));
+    check('S54 y el cursor encima de algo escrito tambien',
+      same(rows.real, ['> hola', '']) && same(rows.alone, ['> x', '']) && same(rows.selected, ['> h', '   ola']), JSON.stringify(rows));
+    {
+      // Al achicar el ancho en la pantalla alternativa (la de una CLI a pantalla completa), el emulador guarda el
+      // resto de la linea: lo que quedo fuera no decide nada. En la normal lo parte, y no probaria nada.
+      const screen = createPtyScreen(20, 1, `\u001b[?1049h> ab${CURSOR('x')}${FAINT('yyy')}`);
+      const wide = await screen.linesWithoutFaint();
+      screen.resize(5, 1);
+      const narrow = await screen.linesWithoutFaint();
+      screen.resize(20, 1);
+      const back = await screen.linesWithoutFaint();
+      screen.dispose();
+      check('S54 control: lo que quedo fuera del ancho sigue en la linea del emulador', same(back, wide), JSON.stringify({ wide, back }));
+      check('S54 lo atenuado que quedo fuera del ancho de ahora no cuenta', wide[0] === '> ab' && narrow[0] === '> abx', JSON.stringify({ wide, narrow }));
+    }
+
+    // El aviso de lo apartado cambio de "› stashed" a "draft stashed": sin reconocerlo, la tecla pisaba lo apartado.
+    const NOTICE = ['STASHED', 'TEXT_AND_STASHED', 'TEXT_AND_STASHED_AFTER_TURN'];
+    check('S54 control: la 2.1.358 ya no dice "› stashed"',
+      NOTICE.every((name) => seen[name].plain.some((line) => /draft stashed$/.test(line)) && !seen[name].plain.some((line) => line.includes('›'))));
+    check('S54 "draft stashed" con la caja vacia: hay algo apartado', all(['STASHED'], { text: false, saved: true }), boxes(['STASHED']));
+    check('S54 "draft stashed" con texto en la caja, tambien al lado de "draft restored"',
+      all(['TEXT_AND_STASHED', 'TEXT_AND_STASHED_AFTER_TURN'], { text: true, saved: true }), boxes(NOTICE));
+
+    // El paso comun y el envio entero, con esas pantallas.
+    for (const name of HELP) {
+      const help = world(seen[name].clean);
+      const result = await setCliDraftAside(CLAUDE_CODE_DRAFT_STASH, help.deps);
+      check(`S54 con la ayuda a la vista no se aprieta ninguna tecla: ${name}`, result.kind === 'clear' && help.presses.length === 0, JSON.stringify({ result, presses: help.presses }));
+    }
+    const twice = world(seen.TEXT_AND_STASHED.clean, seen.STASHED.clean);
+    check('S54 texto y otro ya apartado, con el aviso nuevo: no se aprieta la tecla, que pisaria el primero',
+      (await setCliDraftAside(CLAUDE_CODE_DRAFT_STASH, twice.deps)).kind === 'kept' && twice.presses.length === 0, JSON.stringify(twice.presses));
+    const back = tab(CLAUDE_CODE_INPUT, seen.AFTER_ERROR.clean, seen.AFTER_ERROR.clean);
+    const backRun = await back.run('continúa');
+    check('S54 volvio Internet despues de un error: lo del cuadro sale, byte por byte lo de siempre',
+      backRun.result.kind === 'written' && same(backRun.written, buildSubmissionWrites('continúa', [], CLAUDE_CODE_INPUT)), JSON.stringify(backRun));
+  }
 }
 
 // S55. La sugerencia de la CLI en el cuadro (hito 53, §5.3.2). Claude Code la
@@ -1966,6 +2063,28 @@ check('y arrancan en chica: sin tocar el boton se ven como siempre', DEFAULT_NOT
       split.clean[1] === '❯' && split.faint[1] === '  hola mundo' && split.clean[0] === rule.slice(0, 60) && split.faint[0] === '',
       JSON.stringify(split));
     check('S55 y el lector sobre esa lectura', readClaudeCodeSuggestion(split.clean, split.faint) === 'hola mundo');
+  }
+
+  // Con el foco en la pestana, la 2.1.358 dibuja su cursor encima de la primera
+  // letra de la sugerencia: la caja parecia tener algo escrito y al cuadro no le
+  // llegaba nunca (26-12-2026, §5.3.1).
+  {
+    const focused = await import('./fixtures/focused-box-screens.mjs');
+    const offered = {};
+    for (const [name, rows] of Object.entries(focused)) {
+      if (!Array.isArray(rows)) continue;
+      const screen = createPtyScreen(focused.COLS, rows.length, rows.join('\r\n'));
+      const split = await screen.splitByFaint();
+      screen.dispose();
+      offered[name] = readClaudeCodeSuggestion(split.clean, split.faint);
+    }
+    const MEASURED = 'En dos frases, que lleva la seccion de uso de un README?';
+    check('S55 con el cursor encima de su primera letra, la sugerencia se lee entera', offered.SUGGESTION === MEASURED, JSON.stringify(offered.SUGGESTION));
+    check('S55 y es la misma sin el foco', offered.SUGGESTION_UNFOCUSED === MEASURED, JSON.stringify(offered.SUGGESTION_UNFOCUSED));
+    const others = Object.entries(offered).filter(([name, text]) => !name.startsWith('SUGGESTION') && text !== null);
+    check('S55 la ayuda de despues de un error, la de una conversacion nueva, la de la cola y lo escrito no son sugerencias',
+      Object.keys(offered).length === 15 && others.length === 0, JSON.stringify(others));
+    check('S55 y tomada con Tab ya es texto escrito', offered.SUGGESTION_TAKEN === null, JSON.stringify(offered.SUGGESTION_TAKEN));
   }
 
   // El ciclo de vida, con una pantalla y un reloj de mentira.

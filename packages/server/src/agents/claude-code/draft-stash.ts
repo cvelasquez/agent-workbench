@@ -19,6 +19,10 @@
  *  - Aparta uno solo: con texto y algo ya apartado, lo pisa.
  *  - La caja vacia muestra una ayuda atenuada (`Try "…"`); lo escrito no lo es.
  *
+ * La 2.1.358 (26-12-2026, `medir-corte.mjs`) dice `draft stashed` y `draft restored`,
+ * tambien juntos en la misma linea, y con el foco en la pestana dibuja su cursor encima
+ * de la primera letra de la ayuda: de eso se ocupa `PtyScreen.linesWithoutFaint`.
+ *
  * Puro: lo prueba `check-composer-input.mjs` con las pantallas medidas.
  */
 
@@ -27,7 +31,8 @@ import type { DraftBox, DraftStash } from '../adapter.js';
 const CTRL_S = '\x13';
 const MARKER = '❯';
 const RULE = /^─{8,}/;
-const SAVED = /›\s*stashed\b/;
+/** Lo que anuncia algo apartado: `› stashed` hasta la 2.1.312 medida, `draft stashed` en la 2.1.358. */
+const SAVED = /(?:›|\bdraft)\s*stashed\b/;
 /** Con algo en cola, la caja vacia lo dice (§6.35.1). No es algo escrito, atenuado o no. */
 export const QUEUE_HINT = 'Press up to edit queued messages';
 
