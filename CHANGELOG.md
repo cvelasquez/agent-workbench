@@ -3,6 +3,87 @@
 All notable changes to Agent Workbench. Versions follow
 [semantic versioning](https://semver.org).
 
+## 1.4.1 - 2026-12-26
+
+### Changed
+
+- **HTML files in Files open formatted**, like Markdown, with **Formatted** and
+  **Source** at the top. The page runs in a closed view, with no internet and
+  without the app's credential. If it uses something from the internet, a line
+  says what's missing and where it comes from, and a button opens the page with
+  the default app. In Chrome and Edge 159 or newer, on a computer; anywhere else
+  you see the source.
+- **MP4 videos the agent names play in the conversation**, from the project or
+  outside it: the first frame shows under the paragraph that names it, and a
+  click plays it large, with sound. The narrator waits while it plays. In Files,
+  a video still opens with your default app.
+- **Antigravity CLI's model picker lists the models of your account**, one line
+  per model. The app asks the CLI for them (`agy models`) a few seconds after
+  you open a tab, at most every six hours. Changing the model keeps the effort
+  level, or the closest one the new model has, and the effort picker offers only
+  the levels of the model in use.
+- **Antigravity CLI's plan limits are those of the model in use.** Gemini models
+  have one quota, and Claude and GPT models another; the meter used to show the
+  most used one, whichever it was. Hover over it to see them all.
+- **The guide behind the help project explains how to use your own API key**
+  with each of the five CLIs. You set it up in the CLI: the app has no field for
+  a key, and never sees yours.
+
+### Fixed
+
+- **Security: ending a live voice conversation with Antigravity CLI could
+  approve the command it was asking about**, and the microphone stayed on with
+  the button off. Switching to another tab or window, or reloading the page,
+  also ends the conversation, so it could happen without touching the button.
+  The app now looks at the CLI's screen first, and never presses a key that a
+  request could take. The CLI can't end the conversation while a request is
+  open: the button stays red, the app says the microphone is still on, and it
+  ends by itself once you answer. Ending a dictation had the same risk when its
+  recording had already stopped.
+- **Security: a message to Codex could answer one of its dialogs.** Codex draws
+  some of them over the conversation, such as "Enable full access?", and a "1"
+  in your message could accept it. Nothing is sent while one is open, or while
+  you're going back in the conversation from its terminal: the app says so, and
+  your message stays in the message box.
+- **Messages reach Claude Code while its box shows a hint.** With a recent
+  update of the CLI (seen in 2.1.358), the app took the first letter of the hint
+  for something you had typed and didn't send your message. It happened after a
+  connection error ("Send a message to try again"), with the first message of a
+  conversation, with a second one in the queue, and with a suggestion on screen,
+  which no longer reached the message box either. With one draft stashed in the
+  CLI and another typed in its box, sending could also lose the stashed one: now
+  nothing is sent, the app says so, and both stay.
+- **Claude Code's questions show as cards again.** A recent update of the CLI
+  (seen from 2.1.351 on) redrew its question menu, and the conversation only
+  said that it was waiting for you. The app reads both menus. With the new one,
+  the answer to a question with several choices is sent too: it stayed in the
+  CLI.
+- **Antigravity CLI's permission and question cards show in long conversations
+  too.** Once the conversation filled its terminal, the app didn't recognize
+  them and there was no card to answer. Checked end to end with version 1.6.4.
+- **Messages reach Codex from a phone.** They could stay typed in its box
+  without being sent. The same happened on a computer with a long folder path,
+  your own `/statusline`, a message of 22 to 32 lines, a first message starting
+  with "1.", or a busy computer. The permissions picker had the same problem.
+- **Ending a Codex voice chat never opens another one**, which happened if the
+  chat had already dropped by itself. The app now says when a chat ends on its
+  own, and takes over one you started in the CLI instead of closing it.
+- **A live voice conversation with Antigravity CLI reads well**: what you said
+  and the whole answer. It used to show the CLI's own instructions as your
+  message, the audio as a broken image, and an answer that started halfway.
+- **The narrator waits while the microphone is on.** What it read ended up in
+  your dictation. Now it goes quiet, and picks up where it stopped.
+- **Shift+Tab keeps switching tabs when one of them has the console open.**
+  Arriving at that tab gave the keyboard to the console: the next Shift+Tab, and
+  whatever you typed, went to it instead of the message box. A console now gets
+  the keyboard only when you open it, choose it or click it.
+- An image or a PDF closed while it loads no longer leaves its file open on the
+  server.
+- The live voice button offers holding Space only where Space starts it: with
+  Antigravity CLI, Space dictates.
+- The comment that shared memory leaves in the project's `.gitignore` is in
+  English, whatever the app's language.
+
 ## 1.4.0 - 2026-12-23
 
 ### Added

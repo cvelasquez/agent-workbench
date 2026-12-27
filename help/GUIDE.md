@@ -1,6 +1,6 @@
 # Agent Workbench guide
 
-This guide describes Agent Workbench 1.4.0.
+This guide describes Agent Workbench 1.4.1.
 
 Agent Workbench is a visual workbench for the coding-agent CLIs you already
 use: Claude Code, Codex, OpenCode, Antigravity CLI and Pi. It runs on your

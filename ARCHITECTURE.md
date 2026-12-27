@@ -217,6 +217,7 @@ packages/
       scheduled-messages/     messages scheduled for a day and time, and which instance sends each one
       project-locations.ts    where a project whose folder moved is now, on this PC
       native-voice.ts         a CLI's own voice, started from the message box
+      voice-command.ts        ending it by watching the screen, never with a key a request could take
       narrator-state.ts       the one tab read aloud, and the window that reads it
       help-project.ts         the help project: a folder with this version's documentation
       handoff/                continue a conversation with another CLI
@@ -531,7 +532,9 @@ time in each state of the tab, against a fake clock and fake tabs, two
 instances that never send one twice, and, for the CLIs that don't say when
 they're ready, their measured ready screens and the check that the message
 showed up in the conversation), relocating a project, the CLIs' own voice
-(against measured screens), the narrator, the notes in the backup (a tampered
+(against measured screens, and never a key a request could take), what Codex
+draws below its box and the dialogs it draws over it, the account's models
+asked to a CLI (a fake one), the narrator, the notes in the backup (a tampered
 copy, a file that hasn't arrived yet, a note both PCs changed, which is merged
 or kept as two without losing a line, also over random sequences), each PC's
 list of separate branches (a tampered one, a folder that isn't a worktree, two
@@ -539,19 +542,19 @@ PCs end to end), the effort a CLI is launched with (no level that isn't its own
 reaches the command line), which tab or console you go back to when you close
 one, the images and PDFs of the Files tab (recognized by their bytes, their
 pass and its route, which closes the file even when the browser drops the
-request) and whether a document changed on disk, a web page shown
-formatted (nothing from outside the project gets in, the headers that lock it,
-the browsers it's offered in, and that it never opens a file by itself), what
-the agent names outside the project (an image or a video replaced after the message, a
-CLI's folder, a network path) and opening it without a shell, replying to a message (the
-format of the quote, and what comes back when it's stopped or edited), the
-symbols sent as keys on Windows, changing a CLI's mode while watching its
-screen, going back with Codex (the new file it continues the conversation in,
-against measured screens), a note sent to a new conversation of a CLI that
-doesn't say when it's ready, the help project (rewritten only when it changes,
-without following a link or deleting what the app didn't write, and read-only
-with every CLI), and the nine locale files. The Android app has its own tests,
-on the JVM (section 7).
+request) and whether a document changed on disk, a web page shown formatted
+(nothing from outside the project gets in, the headers that lock it, the
+browsers it's offered in, and that it never opens a file by itself), what the
+agent names outside the project (an image or a video replaced after the
+message, a CLI's folder, a network path) and opening it without a shell,
+replying to a message (the format of the quote, and what comes back when it's
+stopped or edited), the symbols sent as keys on Windows, changing a CLI's mode
+while watching its screen, going back with Codex (the new file it continues the
+conversation in, against measured screens), a note sent to a new conversation
+of a CLI that doesn't say when it's ready, the help project (rewritten only
+when it changes, without following a link or deleting what the app didn't
+write, and read-only with every CLI), and the nine locale files. The Android
+app has its own tests, on the JVM (section 7).
 
 Two rules for writing one:
 
