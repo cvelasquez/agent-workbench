@@ -552,12 +552,13 @@ app keeps on the phone and the permissions it asks for are in
 - **Git: the app never commits, pushes or rewrites history.** It runs four git
   commands that write, each after a confirmation that shows it:
   `git worktree add` to open a branch in its own folder, `git worktree remove`
-  (never with `--force`), `git branch -d` (only for a branch the app created
-  and that is already merged) and `git merge --ff-only` to merge a branch into
-  main without creating a commit. When you remove a branch, the app deletes
-  files itself in two cases only: the new files the dialog listed, if you
-  choose to lose them, and what git leaves of the branch's folder when it can't
-  finish deleting it. The agents make the commits, in their terminal.
+  (never with `--force`), `git branch -d`, or `-D` where git would compare the
+  branch with something other than its base (only for a branch the app created,
+  once its base has all of its commits), and `git merge --ff-only` to merge a
+  branch into main without creating a commit. When you remove a branch, the app
+  deletes files itself in two cases only: the new files the dialog listed, if
+  you choose to lose them, and what git leaves of the branch's folder when it
+  can't finish deleting it. The agents make the commits, in their terminal.
 
 | CLI | What it reads | What it never opens |
 |---|---|---|

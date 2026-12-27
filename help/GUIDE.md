@@ -680,7 +680,12 @@ button, and closes by itself when everything went as planned.
   OpenCode); the others close, and can still be reopened from the sidebar. They
   come checked when the branch is merged, except a review's.
 - **The branch itself** is deleted if it's merged or has no commits of its own;
-  otherwise it stays saved in Changes, to merge it or open it again.
+  otherwise it stays saved in Changes, to merge it or open it again. If it was
+  going to be deleted and stayed, the window says why.
+- **Its copy on GitHub** (or on any other remote), if it was ever pushed, stays
+  there: the app never connects to it. **Ask the agent to delete its copy on
+  GitHub too**, unchecked by default, leaves that request in the box of the tab
+  you're looking at, or of one in the main folder, for you to review and send.
 - Scheduled messages in its tabs are cancelled, and the dialog says so.
 
 A conversation of a removed branch stays in the sidebar, crossed out and
@@ -692,8 +697,15 @@ and OpenCode).
 The app never commits, pushes or rewrites history: the agents make the
 commits, in their terminal. The only git commands that write are the ones
 these dialogs show: `git worktree add`, `git worktree remove` (never with
-`--force`), `git branch -d` (only for a branch the app created and that is
-already merged) and `git merge --ff-only`.
+`--force`), `git branch -d` or `-D` (only for a branch the app created, once
+its base has all of its commits) and `git merge --ff-only`.
+
+`-D` isn't there to force anything. `git branch -d` doesn't compare the branch
+with its base, but with its copy on the remote, or with the branch open in the
+main folder. If you pushed the branch and it caught up with main afterwards,
+that copy is old, and git refuses with "not fully merged" even though main has
+everything. In that case the window shows `-D`, and the app checks again, right
+before running it, that the base has every commit.
 
 ### Questions about branches
 
@@ -770,6 +782,14 @@ removed**). The app never pushes, and never deletes anything on the remote.
 Remove a branch the app created with **Remove**, and a **folder removed** one
 with **Delete branch**, if it's merged. The others, with git in a terminal, or
 ask an agent.
+
+**I removed a branch, and it's still on GitHub.** The app deletes the branch on
+this computer only. To delete the copy too, check **Ask the agent to delete its
+copy on GitHub too** in the same window: the agent first checks that nothing is
+lost there. If the window says **On GitHub, main doesn't have this work yet**,
+push main first: until then, that copy is the only place on GitHub with that
+work. If you already removed the branch, ask any agent of the project to delete
+its copy with `git push origin --delete` and the branch's name.
 
 **The agent on a branch can't find `.env` or other files git ignores.** They
 stay in the main folder: only the ignored instructions and memory are copied,

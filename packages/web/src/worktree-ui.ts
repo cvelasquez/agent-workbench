@@ -24,6 +24,7 @@ import {
   type BranchNameProblem,
   type ProjectSummary,
   type ReadOnlyGuard,
+  type ServerText,
   type ServerTextKey,
   type TerminalDescriptor,
   type TerminalId,
@@ -631,6 +632,15 @@ export function removedAsPlanned(plan: WorktreeRemovePlan, outcome: WorktreeRemo
     outcome.conversations === sentReturns &&
     outcome.returned >= plan.returning.length
   );
+}
+
+/**
+ * Por qué se quedó la rama, si el plan a la vista decía que se borraba
+ * (26-12-2026): entró un commit con el diálogo abierto, o git se negó. Si ya
+ * decía que se quedaba, no hay nada que explicar.
+ */
+export function keptBranchReason(plan: WorktreeRemovePlan | null, outcome: WorktreeRemoveOutcome): ServerText | null {
+  return plan !== null && !plan.deletesBranch ? null : outcome.branchKept;
 }
 
 // ---------------------------------------------------------------------------

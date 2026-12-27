@@ -570,13 +570,14 @@ Lo que la app guarda en el teléfono y los permisos que pide están en
 - **Git: la app nunca hace commit ni push, ni reescribe la historia.** Corre
   cuatro comandos de git que escriben, cada uno después de una confirmación que
   lo muestra: `git worktree add` para abrir una rama en su propia carpeta,
-  `git worktree remove` (nunca con `--force`), `git branch -d` (solo con una
-  rama que creó la app y que ya está integrada) y `git merge --ff-only` para
-  integrar una rama en main sin crear ningún commit. Al quitar una rama, la app
-  borra archivos por su cuenta solo en dos casos: los archivos nuevos que listó
-  el diálogo, si eliges perderlos, y lo que git deja de la carpeta de la rama
-  cuando no termina de borrarla. Los commits los hacen los agentes, en su
-  terminal.
+  `git worktree remove` (nunca con `--force`), `git branch -d`, o `-D` cuando
+  git compararía la rama con otra cosa que su base (solo con una rama que creó
+  la app y cuando su base ya tiene todos sus commits), y `git merge --ff-only`
+  para integrar una rama en main sin crear ningún commit. Al quitar una rama,
+  la app borra archivos por su cuenta solo en dos casos: los archivos nuevos
+  que listó el diálogo, si eliges perderlos, y lo que git deja de la carpeta de
+  la rama cuando no termina de borrarla. Los commits los hacen los agentes, en
+  su terminal.
 
 | CLI | Qué lee | Qué nunca abre |
 |---|---|---|

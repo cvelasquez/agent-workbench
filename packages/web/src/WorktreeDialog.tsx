@@ -249,7 +249,7 @@ export function WorktreeDialog({
                     <input type="checkbox" checked={askChanges} onChange={(event) => setAskChanges(event.target.checked)} disabled={busy} />
                     <span>
                       {t('worktree.move.askChanges')}
-                      <span className="modal-hint"> {t('worktree.move.askChangesHint')}</span>
+                      <span className="modal-hint"> {t('worktree.askHint')}</span>
                     </span>
                   </label>
                 </>

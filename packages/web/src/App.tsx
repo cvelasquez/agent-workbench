@@ -792,7 +792,7 @@ export function App(): JSX.Element {
   */
   const gitShown = narrow ? narrowView === 'git' : panelOpen && shownPanelTab === 'git';
   const worktreeRows = useWorktreeRows(connection, gitShown ? activeTerminalId : null, git.status.updatedAt);
-  const worktreeDialogs = useWorktreeDialogs(connection, expectTab, setActiveTerminal);
+  const worktreeDialogs = useWorktreeDialogs(connection, expectTab, setActiveTerminal, activeTerminalId);
   // Hito 49: ver cambios, revisar, ponerse al dia e integrar. Integrada, la misma ventana sigue con quitarla (05-12-2026).
   const { openRemove } = worktreeDialogs;
   const worktreeTeam = useWorktreeTeam(connection, expectTab, setActiveTerminal, (worktreeId, branch, outcome) =>
@@ -2327,6 +2327,7 @@ export function App(): JSX.Element {
           dialog={worktreeDialogs.remove}
           onConfirm={worktreeDialogs.confirmRemove}
           onSetReturn={worktreeDialogs.setReturn}
+          onAskRemoteCopy={worktreeDialogs.setAskRemoteCopy}
           // Hito 62: la misma regla que "Rama": el agente trabajando, o algo esperandolo en el hilo.
           returnBlockOf={(terminalId) =>
             worktreeMoveBlock(activity.get(terminalId) ?? null, terminalId === activeTerminalId && conversation.queue.length > 0)
@@ -2375,6 +2376,7 @@ export function App(): JSX.Element {
       {worktreeDialogs.deleteBranch !== null && (
         <WorktreeDeleteBranchDialog
           dialog={worktreeDialogs.deleteBranch}
+          onAskRemoteCopy={worktreeDialogs.setAskRemoteCopy}
           onConfirm={worktreeDialogs.confirmDeleteBranch}
           onClose={worktreeDialogs.closeDeleteBranch}
         />

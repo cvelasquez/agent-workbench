@@ -601,14 +601,15 @@ speichert und welche Berechtigungen sie anfordert, steht in
 - **Git: Die App committet nie, pusht nie und schreibt keine Historie um.** Sie
   führt vier git-Befehle aus, die schreiben, jeden erst nach einer Bestätigung,
   die ihn zeigt: `git worktree add`, um einen Branch in einem eigenen Ordner zu
-  öffnen, `git worktree remove` (nie mit `--force`), `git branch -d` (nur für
-  einen Branch, den die App erstellt hat und der schon integriert ist) und
-  `git merge --ff-only`, um einen Branch ohne neuen Commit in main zu
-  integrieren. Beim Entfernen eines Branches löscht die App nur in zwei Fällen
-  selbst Dateien: die neuen Dateien, die der Dialog aufgelistet hat, wenn Sie
-  sich entscheiden, sie zu verlieren, und was git vom Ordner des Branches übrig
-  lässt, wenn es ihn nicht ganz löschen kann. Die Commits machen die Agenten,
-  in ihrem Terminal.
+  öffnen, `git worktree remove` (nie mit `--force`), `git branch -d` oder `-D`,
+  wenn git den Branch mit etwas anderem als seiner Basis vergleichen würde (nur
+  für einen Branch, den die App erstellt hat und dessen Basis schon alle seine
+  Commits hat), und `git merge --ff-only`, um einen Branch ohne neuen Commit in
+  main zu integrieren. Beim Entfernen eines Branches löscht die App nur in zwei
+  Fällen selbst Dateien: die neuen Dateien, die der Dialog aufgelistet hat,
+  wenn Sie sich entscheiden, sie zu verlieren, und was git vom Ordner des
+  Branches übrig lässt, wenn es ihn nicht ganz löschen kann. Die Commits machen
+  die Agenten, in ihrem Terminal.
 
 | CLI | Was die App liest | Was sie nie öffnet |
 |---|---|---|

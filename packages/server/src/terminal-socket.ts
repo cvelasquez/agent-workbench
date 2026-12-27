@@ -4552,6 +4552,19 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           break;
         }
 
+        // La copia de una rama en el servidor (26-12-2026): la borra el agente, y el pedido lo manda el usuario.
+        case 'worktree.askRemoteCopy': {
+          const { requestId, worktreeId } = message;
+          void worktrees.remoteCopyRequest(worktreeId, message.terminalId ?? null).then(
+            ({ terminal, opened, text }) => {
+              if (opened) send(socket, { type: 'terminal.opened', requestId, terminal });
+              send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId });
+            },
+            (error: unknown) => sendWorktreeError(socket, error, requestId),
+          );
+          break;
+        }
+
         /*
           Programar lo escrito en el cuadro (hito 51, §6.39). La pestana dice de
           que conversacion es; el servidor revisa todo antes de guardar. Si no lo

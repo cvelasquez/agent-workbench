@@ -490,9 +490,13 @@ touch credentials.
   with an atomic write; one that changed on both sides is merged against the
   copy kept when it was copied, the way git merges code, and only the lines
   both sides changed wait for the user. Merging a branch whose base is the main folder
-  brings its notes back the same way. `git branch -d` (never `-D`) deletes a
-  branch only if the app created it and it's already merged. Merging a branch
-  into its base is
+  brings its notes back the same way. `git branch -d` deletes a branch only if
+  the app created it and it's already merged. git doesn't compare the branch
+  with its base there, but with its copy on the remote or with the branch open
+  in the main folder; where that makes `-d` refuse a merged branch, the app runs
+  `-D`, after checking once more that the base has every commit. The copy on the
+  remote stays: the dialogs offer to leave the agent a request to delete it,
+  written in its box and not sent. Merging a branch into its base is
   `git merge --ff-only`, run in the folder where the base is checked out: it
   creates no commit, git refuses if the base moved on, and it refuses again if
   that folder has uncommitted changes in a file the branch touches (the plan

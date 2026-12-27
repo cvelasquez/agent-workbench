@@ -3,12 +3,13 @@
  *
  * **Es el único lugar de la app con comandos de git que escriben**, y son
  * cuatro: `worktree add`, `worktree remove` (nunca con `--force`), `branch -d`
- * (nunca `-D`) y, desde el hito 49, `merge --ff-only`, que no crea commits:
- * adelanta la base hasta la punta de la rama. Cada uno corre después de una
- * confirmación que lo muestra (§6.1). La app sigue sin crear commits, sin
- * reescribir historia (ni rebase ni merge con commit) y sin tocar la
- * configuración de git: con `extensions.worktreeConfig` el agente de
- * Antigravity se cuelga, y no hay nada que configurar para lo que se hace acá.
+ * (o `-D`, sólo si la base ya tiene la rama entera: `deleteBranch`) y, desde el
+ * hito 49, `merge --ff-only`, que no crea commits: adelanta la base hasta la
+ * punta de la rama. Cada uno corre después de una confirmación que lo muestra
+ * (§6.1). La app sigue sin crear commits, sin reescribir historia (ni rebase ni
+ * merge con commit) y sin tocar la configuración de git: con
+ * `extensions.worktreeConfig` el agente de Antigravity se cuelga, y no hay nada
+ * que configurar para lo que se hace acá.
  * `check-worktrees.mjs` busca comandos que escriben en el resto del servidor.
  *
  * Todo corre con `-c core.longpaths=true`, que vale sólo para ese proceso: sin
@@ -364,12 +365,15 @@ export interface RefTips {
  * nadie. Sólo cuenta una de `refs/remotes/` que existe; una rama que sigue otra
  * local, o cuya remota todavía no se trajo, no tiene.
  */
-export async function refTips(cwd: string): Promise<{ heads: Map<string, string>; upstreams: Map<string, UpstreamTip> }> {
+export async function refTips(
+  cwd: string,
+): Promise<{ heads: Map<string, string>; upstreams: Map<string, UpstreamTip>; remotes: Map<string, string> }> {
   const result = await read(cwd, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(upstream)', 'refs/heads', 'refs/remotes']);
   const heads = new Map<string, string>();
   const upstreams = new Map<string, UpstreamTip>();
-  if (result.code !== 0) return { heads, upstreams };
+  /** Las ramas de las remotas que esta PC conoce, por su ref completa. */
   const remotes = new Map<string, string>();
+  if (result.code !== 0) return { heads, upstreams, remotes };
   const follows = new Map<string, string>();
   for (const line of result.stdout.split(/\r?\n/)) {
     const [ref, sha, upstream] = line.split('\0');
@@ -387,7 +391,56 @@ export async function refTips(cwd: string): Promise<{ heads: Map<string, string>
     const commit = remotes.get(upstream);
     if (commit !== undefined) upstreams.set(branch, { name: upstream.slice(REMOTES_PREFIX.length), commit });
   }
-  return { heads, upstreams };
+  return { heads, upstreams, remotes };
+}
+
+/** La copia de una rama en un servidor (26-12-2026). */
+export interface RemoteCopy {
+  /** Para mostrar: `origin/feat/x`. */
+  name: string;
+  /** La remota: `origin`. */
+  remote: string;
+  /** El sitio, si se reconoce (`GitHub`); si no, el nombre de la remota. */
+  host: string;
+  /** Dónde está la base en esa misma remota, o null si esta PC no la vio ahí. */
+  baseCommit: string | null;
+}
+
+/**
+ * El sitio de una remota, por el servidor de su dirección, o null si no es
+ * ninguno de los conocidos. La dirección puede traer un usuario y una clave:
+ * de acá sólo sale el nombre del sitio, y nadie más la lee. Pura.
+ */
+export function remoteHost(url: string): string | null {
+  // `https://persona:clave@servidor/...`, o la forma corta de ssh, `git@servidor:...`. Una carpeta no tiene servidor.
+  const host = (/^[a-z][a-z0-9+.-]*:\/\/(?:[^/]*@)?([^/:]+)/i.exec(url) ?? /^(?:[^/\\:@]+@)?([^/\\:@]{2,}):/.exec(url))?.[1]?.toLowerCase() ?? '';
+  if (host.includes('github')) return 'GitHub';
+  if (host.includes('gitlab')) return 'GitLab';
+  if (host.includes('bitbucket')) return 'Bitbucket';
+  return host.endsWith('dev.azure.com') || host.endsWith('visualstudio.com') ? 'Azure DevOps' : null;
+}
+
+/**
+ * La copia de una rama en un servidor (`origin/feat/x`), según lo último que
+ * esta PC subió o trajo: no se conecta a nadie. Se busca por el nombre y no por
+ * la rama que sigue, que puede ser `origin/main`: ésa no es una copia suya, y de
+ * esto sale un pedido de borrarla. Con la copia en varias remotas, la primera
+ * que nombra git. También sirve con la rama ya borrada. null si no hay.
+ */
+export async function remoteCopyOf(cwd: string, branch: string, base: string): Promise<RemoteCopy | null> {
+  const [listed, { remotes }] = await Promise.all([read(cwd, ['remote', '-v']), refTips(cwd)]);
+  if (listed.code !== 0) return null;
+  for (const line of listed.stdout.split(/\r?\n/)) {
+    const [remote, address] = line.split('\t');
+    if (remote === undefined || address === undefined || !remotes.has(`${REMOTES_PREFIX}${remote}/${branch}`)) continue;
+    return {
+      name: `${remote}/${branch}`,
+      remote,
+      host: remoteHost(address) ?? remote,
+      baseCommit: remotes.get(`${REMOTES_PREFIX}${remote}/${base}`) ?? null,
+    };
+  }
+  return null;
 }
 
 /**
@@ -715,8 +768,27 @@ export function removeWorktreeArgs(folder: string): string[] {
   return ['worktree', 'remove', folder];
 }
 
-export function deleteBranchArgs(branch: string): string[] {
-  return ['branch', '-d', branch];
+/**
+ * El comando de borrar una rama **que la base ya tiene entera**, tal como se
+ * muestra y como se corre.
+ *
+ * `-d` no mira la base: compara la rama con la que sigue (su copia,
+ * `origin/feat/x`) y, si no sigue a ninguna o ésa ya no está, con lo que haya
+ * sacado en la carpeta donde corre. Con la copia vieja, porque la rama se puso
+ * al día con un rebase después de subirla, o con otra rama en la principal, se
+ * niega aunque la base la tenga entera (26-12-2026). Ahí, y sólo ahí, va `-D`:
+ * que no se pierda nada lo comprueba `deleteBranch`.
+ */
+export async function deleteBranchArgs(mainRoot: string, branch: string): Promise<string[]> {
+  const followed = await read(mainRoot, ['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`]);
+  for (const reference of [followed.stdout.trim(), 'HEAD']) {
+    if (reference.length === 0) continue;
+    const contained = await read(mainRoot, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, reference]);
+    if (contained.code === 0) return ['branch', '-d', branch];
+    if (contained.code === 1) break;
+    // Otro código: esa referencia ya no está, y git pasa a la siguiente.
+  }
+  return ['branch', '-D', branch];
 }
 
 /**
@@ -740,9 +812,20 @@ export function removeWorktree(mainRoot: string, folder: string): Promise<GitRun
   return run(mainRoot, removeWorktreeArgs(folder), { write: true });
 }
 
-/** Borra una rama ya integrada. **`-d`, nunca `-D`**: si git dice que no está integrada, se queda. */
-export function deleteBranch(mainRoot: string, branch: string): Promise<GitRun> {
-  return run(mainRoot, deleteBranchArgs(branch), { write: true });
+/** Qué pasó al borrar una rama. Sin borrar, lo que dijo git, o null si la base no la tiene entera y no se corrió nada. */
+export type BranchDeletion = { deleted: true } | { deleted: false; detail: string | null };
+
+/**
+ * Borra una rama que su base ya tiene entera. **Se comprueba acá, justo antes**,
+ * y no sólo en el plan: con `-D` git no mira nada, y un commit que entró en el
+ * medio se perdería. Una rama sacada en alguna carpeta no la borra ni con `-D`
+ * (medido con git 2.56).
+ */
+export async function deleteBranch(mainRoot: string, branch: string, base: string): Promise<BranchDeletion> {
+  const args = await deleteBranchArgs(mainRoot, branch);
+  if ((await isIntegrated(mainRoot, branch, base)) !== true) return { deleted: false, detail: null };
+  const result = await run(mainRoot, args, { write: true });
+  return result.code === 0 ? { deleted: true } : { deleted: false, detail: gitFailureText(result) };
 }
 
 /**

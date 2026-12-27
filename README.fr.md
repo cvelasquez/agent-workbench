@@ -604,13 +604,14 @@ décrits dans [`PRIVACY.md`](PRIVACY.md).
   l'historique.** Elle exécute quatre commandes git qui écrivent, chacune après
   une confirmation qui l'affiche : `git worktree add` pour ouvrir une branche
   dans son propre dossier, `git worktree remove` (jamais avec `--force`),
-  `git branch -d` (seulement pour une branche créée par l'application et déjà
-  intégrée) et `git merge --ff-only` pour intégrer une branche dans main sans
-  créer de commit. Quand vous retirez une branche, l'application ne supprime
-  elle-même des fichiers que dans deux cas : les nouveaux fichiers que la boîte
-  de dialogue a listés, si vous choisissez de les perdre, et ce que git laisse
-  du dossier de la branche quand il n'arrive pas à finir de le supprimer. Les
-  commits, ce sont les agents qui les font, dans leur terminal.
+  `git branch -d`, ou `-D` quand git comparerait la branche à autre chose que
+  sa base (seulement pour une branche créée par l'application et dont la base a
+  déjà tous les commits), et `git merge --ff-only` pour intégrer une branche
+  dans main sans créer de commit. Quand vous retirez une branche, l'application
+  ne supprime elle-même des fichiers que dans deux cas : les nouveaux fichiers
+  que la boîte de dialogue a listés, si vous choisissez de les perdre, et ce
+  que git laisse du dossier de la branche quand il n'arrive pas à finir de le
+  supprimer. Les commits, ce sont les agents qui les font, dans leur terminal.
 
 | CLI | Ce qui est lu | Ce qui n'est jamais ouvert |
 |---|---|---|

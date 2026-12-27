@@ -28,9 +28,10 @@
  *  6. `git worktree remove`; lo que quede (los enlaces de pnpm, que git no
  *     borra, o lo que no pudo borrar después de soltar la rama, 23-10-2026)
  *     se borra sin seguir enlaces y sólo dentro de esa carpeta;
- *  7. la rama, con `branch -d`, sólo si la creó la app y ya está integrada. El
- *     registro anota en qué commit quedó: volver a abrir una conversación de
- *     ahí la crea otra vez en ese commit (20-10-2026).
+ *  7. la rama, sólo si la creó la app y su base ya la tiene entera, que se
+ *     vuelve a mirar justo antes (`deleteBranch`, 26-12-2026). El registro
+ *     anota en qué commit quedó: volver a abrir una conversación de ahí la crea
+ *     otra vez en ese commit (20-10-2026).
  *
  * Desde el hito 62, las conversaciones de la rama pueden seguir en la carpeta
  * de su base en vez de cerrarse en el paso 4: pasan antes del paso 4, con todo
@@ -58,6 +59,7 @@ import {
   serverText,
   type AgentId,
   type GitDiff,
+  type ServerText,
   type SessionSummary,
   type TerminalActivity,
   type TerminalDescriptor,
@@ -76,6 +78,7 @@ import {
   type WorktreeMoveBlock,
   type WorktreeNotesPreview,
   type WorktreeOpenTab,
+  type WorktreeRemoteCopy,
   type WorktreeRemoveOutcome,
   type WorktreeRemovePlan,
   type WorktreeRepoFolders,
@@ -117,6 +120,7 @@ import {
   readWorktreeList,
   refFormatAccepts,
   refTips,
+  remoteCopyOf,
   removeWorktree,
   removeWorktreeArgs,
   repoLayout,
@@ -137,6 +141,7 @@ import {
   branchFolderPrompt,
   catchUpPrompt,
   commitPrompt,
+  deleteRemoteCopyPrompt,
   lastReplyText,
   movedPrompt,
   readVerdict,
@@ -306,6 +311,11 @@ function returnBlockError(block: WorktreeMoveBlock, label: string): WorktreeErro
     case 'pending':
       return new WorktreeError(serverText('worktreeReturnPending', { label }));
   }
+}
+
+/** Por qué no se borró una rama (`BranchDeletion`): lo que dijo git, o que su base no la tiene entera. */
+function branchKeptText(branch: string, detail: string | null): ServerText {
+  return detail === null ? serverText('worktreeBranchNotIntegrated', { branch }) : serverText('worktreeGitFailed', { detail });
 }
 
 /**
@@ -848,7 +858,7 @@ export class WorktreeService extends EventEmitter {
   /**
    * true si una rama sin nada adelante no le trajo nada a su base: sigue en el
    * commit del que salió, o sólo se puso al día (17-12-2026). Para git es igual
-   * que una integrada (`branch -d` la borra), pero llamarla así se lee como que
+   * que una integrada (se borra al quitarla), pero llamarla así se lee como que
    * lo hecho en ella ya entró, y puede estar todo sin commit. También de una que
    * no creó la app: dónde nació lo dice el registro de git. Si git no lo puede
    * decir, no se sabe, y cuenta como integrada. Se recuerda por los dos commits
@@ -1124,9 +1134,14 @@ export class WorktreeService extends EventEmitter {
     const tabs = this.tabsIn(record.path);
     // Sólo la que creó la app: una que ya existía no se borra nunca.
     const deletesBranch = record.createdBranch && integrated === true;
-    // Se borra igual (no tiene nada que perder), pero el diálogo no la llama integrada.
-    const branchUnused =
-      deletesBranch && (await this.broughtNothing(record.mainRoot, record, record.base, record.branch, await refTips(record.mainRoot)));
+    const [branchUnused, deleteArgs, remoteCopy] = deletesBranch
+      ? await Promise.all([
+          // Se borra igual (no tiene nada que perder), pero el diálogo no la llama integrada.
+          refTips(record.mainRoot).then((tips) => this.broughtNothing(record.mainRoot, record, record.base, record.branch, tips)),
+          deleteBranchArgs(record.mainRoot, record.branch),
+          this.remoteCopyFor(record),
+        ])
+      : [false, null, null];
     // Con pestañas de la app adentro, la prueba daría "en uso" por ellas mismas: se mira al confirmar.
     let inUse = !onDisk ? false : tabs.length > 0 ? null : await folderInUse(record.path);
     const holders = inUse === true ? await this.holdersOf(record.path) : [];
@@ -1138,7 +1153,7 @@ export class WorktreeService extends EventEmitter {
       path: record.path,
       commands: [
         ...(present ? [displayCommand(removeWorktreeArgs(record.path))] : []),
-        ...(deletesBranch ? [displayCommand(deleteBranchArgs(record.branch))] : []),
+        ...(deleteArgs !== null ? [displayCommand(deleteArgs)] : []),
       ],
       uncommitted: uncommitted.slice(0, WORKTREE_PLAN_PATHS_MAX),
       uncommittedCount: uncommitted.length,
@@ -1156,10 +1171,28 @@ export class WorktreeService extends EventEmitter {
       holders,
       deletesBranch,
       branchUnused,
+      remoteCopy,
       createdBranch: record.createdBranch,
       returnTo: returnTo?.folder ?? null,
       integrated: integrated === true,
     };
+  }
+
+  /**
+   * La copia de la rama en un servidor (26-12-2026), para los dos planes que
+   * borran una: la app no la toca, y ofrece dejarle al agente el pedido de
+   * borrarla (`remoteCopyRequest`). `basePushed`: si la base de ese servidor ya
+   * tiene los commits de la rama, según lo último que esta PC subió o trajo; sin
+   * eso, la copia es lo único que hay allá. null si no hay copia.
+   */
+  private async remoteCopyFor(record: WorktreeRecord): Promise<WorktreeRemoteCopy | null> {
+    const [copy, tip] = await Promise.all([
+      remoteCopyOf(record.mainRoot, record.branch, record.base),
+      branchCommit(record.mainRoot, record.branch),
+    ]);
+    if (copy === null) return null;
+    const basePushed = copy.baseCommit === null ? false : tip === null ? null : await commitContains(record.mainRoot, copy.baseCommit, tip);
+    return { name: copy.name, host: copy.host, base: record.base, basePushed };
   }
 
   /** El plan de quitar una rama aparte. No cambia nada. */
@@ -1370,7 +1403,8 @@ export class WorktreeService extends EventEmitter {
 
     // Dónde quedó, antes de borrarla: volver a abrir sus conversaciones la crea ahí (20-10-2026).
     const endCommit = await branchCommit(record.mainRoot, record.branch);
-    const branchDeleted = plan.deletesBranch && (await deleteBranch(record.mainRoot, record.branch)).code === 0;
+    const deletion = plan.deletesBranch ? await deleteBranch(record.mainRoot, record.branch, record.base) : null;
+    const branchDeleted = deletion?.deleted === true;
     await this.deps.store.update(id, {
       removedAt: this.now(),
       endCommit: endCommit ?? record.endCommit,
@@ -1380,7 +1414,15 @@ export class WorktreeService extends EventEmitter {
     // Sus copias de origen ya no hacen falta: volver a abrirla copia las notas otra vez.
     await this.pruneNoteBases();
     this.changed();
-    return { branchDeleted, returned, discarded: discardConflicts ? plan.conflicts.length : 0, discardedFiles, conversations: 0 };
+    return {
+      branchDeleted,
+      // Por qué se queda una que creó la app (26-12-2026). Que el plan a la vista dijera otra cosa lo sabe el diálogo.
+      branchKept: branchDeleted || !record.createdBranch ? null : branchKeptText(record.branch, deletion?.deleted === false ? deletion.detail : null),
+      returned,
+      discarded: discardConflicts ? plan.conflicts.length : 0,
+      discardedFiles,
+      conversations: 0,
+    };
   }
 
   /** Los programas que tienen la carpeta, para el diálogo. Sin saberlo, ninguno: el diálogo dice lo de antes. */
@@ -1564,9 +1606,9 @@ export class WorktreeService extends EventEmitter {
   }
 
   /**
-   * El plan de borrar una rama guardada. No cambia nada. Sólo `branch -d`: con
-   * commits que la base no tiene, o sin base contra la cual mirarlo, no se
-   * borra desde la app (se perderían), y tampoco una que está sacada.
+   * El plan de borrar una rama guardada. No cambia nada. Con commits que la base
+   * no tiene, o sin base contra la cual mirarlo, no se borra desde la app (se
+   * perderían), y tampoco una que está sacada.
    */
   async planDeleteBranch(id: string): Promise<WorktreeDeleteBranchPlan> {
     const record = this.keptRecordOrThrow(id);
@@ -1574,19 +1616,26 @@ export class WorktreeService extends EventEmitter {
     if (!tips.has(record.branch)) throw new WorktreeError(serverText('worktreeBranchMissing', { branch: record.branch }));
     const ahead = tips.has(record.base) ? ((await aheadBehind(record.mainRoot, record.base, record.branch))?.ahead ?? null) : null;
     const checkedOut = entries.some((entry) => entry.branch === record.branch);
+    const blocker = checkedOut ? 'checked-out' : ahead !== 0 ? 'not-integrated' : null;
+    // Con algo que lo impide no se borra nada: el comando es el de siempre, y de su copia no hay nada que decir.
+    const [args, remoteCopy] =
+      blocker === null
+        ? await Promise.all([deleteBranchArgs(record.mainRoot, record.branch), this.remoteCopyFor(record)])
+        : [['branch', '-d', record.branch], null];
     return {
       id: record.id,
       branch: record.branch,
       base: record.base,
       folder: record.mainRoot,
-      command: displayCommand(deleteBranchArgs(record.branch)),
+      command: displayCommand(args),
       ahead,
-      blocker: checkedOut ? 'checked-out' : ahead !== 0 ? 'not-integrated' : null,
+      blocker,
+      remoteCopy,
     };
   }
 
   /**
-   * Borra una rama guardada: rehace el plan y corre `git branch -d`, nada más.
+   * Borra una rama guardada: rehace el plan y corre ese comando, nada más.
    * Anota dónde quedaba, como al quitar: sus conversaciones se siguen pudiendo
    * volver a abrir.
    */
@@ -1595,11 +1644,49 @@ export class WorktreeService extends EventEmitter {
     if (plan.blocker === 'checked-out') throw new WorktreeError(serverText('worktreeBranchInUse', { branch: plan.branch }));
     if (plan.blocker === 'not-integrated') throw new WorktreeError(serverText('worktreeBranchNotIntegrated', { branch: plan.branch }));
     const endCommit = await branchCommit(plan.folder, plan.branch);
-    const result = await deleteBranch(plan.folder, plan.branch);
-    if (result.code !== 0) throw new WorktreeError(serverText('worktreeGitFailed', { detail: gitFailureText(result) }));
+    const deletion = await deleteBranch(plan.folder, plan.branch, plan.base);
+    if (!deletion.deleted) throw new WorktreeError(branchKeptText(plan.branch, deletion.detail));
     if (endCommit !== null) await this.deps.store.update(id, { endCommit });
     this.changed();
     return { branch: plan.branch };
+  }
+
+  /**
+   * El pedido de borrar la copia de una rama que ya se borró en esta PC
+   * (26-12-2026). La app no se conecta a ningún servidor (§2.4): lo hace el
+   * agente, después de comprobar que allá no se pierde nada. El texto queda en
+   * el cuadro, sin mandar. `viewed` es la pestaña que mira el usuario.
+   */
+  async remoteCopyRequest(
+    id: string,
+    viewed: TerminalId | null,
+  ): Promise<{ terminal: TerminalDescriptor; opened: boolean; text: string }> {
+    const record = this.keptRecordOrThrow(id);
+    const { mainRoot, branch, base } = record;
+    const [copy, tip] = await Promise.all([remoteCopyOf(mainRoot, branch, base), branchCommit(mainRoot, branch)]);
+    if (tip !== null) throw new WorktreeError(serverText('worktreeBranchExists', { branch }));
+    if (copy === null || record.endCommit === null) throw new WorktreeError(serverText('worktreeBranchMissing', { branch }));
+    const text = deleteRemoteCopyPrompt(branch, base, copy, record.endCommit);
+    return { ...(await this.projectTarget(mainRoot, viewed)), text };
+  }
+
+  /**
+   * La pestaña que recibe un pedido que no es de ninguna rama abierta: la que
+   * mira el usuario, si es de un agente de este repo; si no, la más nueva de la
+   * carpeta principal; y si no hay, una que se abre ahí. Nunca la de un revisor.
+   */
+  private async projectTarget(mainRoot: string, viewed: TerminalId | null): Promise<{ terminal: TerminalDescriptor; opened: boolean }> {
+    const entries = await listWorktrees(mainRoot);
+    const isAgent = (tab: TerminalDescriptor): boolean => tab.kind === 'agent' && tab.agent !== null && !tab.review;
+    const shown = viewed === null ? null : this.deps.registry.get(viewed);
+    if (shown !== null && isAgent(shown) && entries.some((entry) => isInside(entry.path, shown.cwd))) return { terminal: shown, opened: false };
+    const inMain = new Set(this.tabsInWorktree(mainRoot, entries).map((tab) => tab.terminalId));
+    const newest = this.deps.registry
+      .list()
+      .filter((tab) => inMain.has(tab.terminalId) && isAgent(tab))
+      .sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (newest !== undefined) return { terminal: newest, opened: false };
+    return { terminal: await this.deps.registry.open({ cwd: mainRoot }), opened: true };
   }
 
   private removedRecordAbove(cwd: string): WorktreeRecord | null {

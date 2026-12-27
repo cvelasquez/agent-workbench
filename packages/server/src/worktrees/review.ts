@@ -134,6 +134,35 @@ export function returnedPrompt(
 }
 
 /**
+ * El pedido de borrar la copia de una rama en un servidor (26-12-2026), cuando
+ * ya se borró en esta PC porque su base la tiene entera. **Esa base es la de
+ * acá**: puede no estar subida, y entonces la copia es lo único que hay allá de
+ * ese trabajo. La app no se conecta y no lo sabe con seguridad, así que se lo
+ * hace mirar al agente antes de borrar, y subir la base lo decide el usuario.
+ * La copia puede tener además lo que subió otra persona, y los mismos cambios
+ * con otros hashes si la rama se puso al día con un rebase. `endCommit`: el
+ * último commit de la rama.
+ */
+export function deleteRemoteCopyPrompt(
+  branch: string,
+  base: string,
+  copy: { name: string; remote: string; host: string },
+  endCommit: string,
+): string {
+  const remoteBase = `${copy.remote}/${base}`;
+  return (
+    `Branch \`${branch}\` is already merged into \`${base}\` and was deleted on this computer. ` +
+    `Delete its copy on ${copy.host} (\`${copy.name}\`) too, but only if nothing is lost there:\n` +
+    `1. Run \`git fetch ${copy.remote}\`.\n` +
+    `2. Check that \`${remoteBase}\` contains commit \`${endCommit.slice(0, 10)}\`, the branch's last one. ` +
+    `If it doesn't, don't delete anything and tell me: \`${base}\` has to be pushed first, and that's my call.\n` +
+    `3. Check that \`${copy.name}\` has no work that \`${remoteBase}\` lacks. A rebase changes the commit hashes, ` +
+    "so compare the changes, not the hashes. If something is missing, don't delete it and tell me what.\n" +
+    `4. Run \`git push ${copy.remote} --delete ${branch}\`.`
+  );
+}
+
+/**
  * "Pedirle al agente que se lleve los suyos" (Hito 54): lo que quedó sin commit
  * en la carpeta de donde salió no viaja solo. La app no sabe qué cambió cada
  * sesión; el agente sí, porque lo tiene en su conversación. Para deshacer algo

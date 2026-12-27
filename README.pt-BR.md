@@ -566,13 +566,14 @@ no celular e as permissões que ele pede estão em [`PRIVACY.md`](PRIVACY.md).
 - **Git: o app nunca faz commit nem push, nem reescreve o histórico.** Ele roda
   quatro comandos git que gravam, cada um depois de uma confirmação que o
   mostra: `git worktree add` para abrir um branch na sua própria pasta,
-  `git worktree remove` (nunca com `--force`), `git branch -d` (só para um
-  branch que o app criou e que já está integrado) e `git merge --ff-only` para
-  integrar um branch no main sem criar nenhum commit. Ao remover um branch, o
-  app apaga arquivos por conta própria só em dois casos: os arquivos novos que
-  o diálogo listou, se você escolher perdê-los, e o que o git deixa da pasta do
-  branch quando não consegue terminar de apagá-la. Os commits, quem faz são os
-  agentes, no terminal deles.
+  `git worktree remove` (nunca com `--force`), `git branch -d`, ou `-D` quando
+  o git compararia o branch com outra coisa que não a sua base (só para um
+  branch que o app criou e cuja base já tem todos os commits dele), e
+  `git merge --ff-only` para integrar um branch no main sem criar nenhum
+  commit. Ao remover um branch, o app apaga arquivos por conta própria só em
+  dois casos: os arquivos novos que o diálogo listou, se você escolher
+  perdê-los, e o que o git deixa da pasta do branch quando não consegue
+  terminar de apagá-la. Os commits, quem faz são os agentes, no terminal deles.
 
 | CLI | O que ele lê | O que ele nunca abre |
 |---|---|---|

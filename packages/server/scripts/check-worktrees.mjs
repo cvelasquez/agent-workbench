@@ -1720,6 +1720,307 @@ let reviewSession = '';
 }
 
 // ---------------------------------------------------------------------------
+// CR. Una rama con copia en el servidor (26-12-2026). `git branch -d` no mira
+//     la base: compara la rama con la que sigue (su copia, `origin/feat/x`), o
+//     con lo que esté sacado en la principal. Con la copia vieja (se puso al
+//     día con un rebase después de subirla) se niega aunque la base ya tenga
+//     todo: al quitarla, la rama se quedaba sin decir por qué, y "Borrar la
+//     rama" daba el error de git
+// ---------------------------------------------------------------------------
+
+{
+  const remote = path.join(root, 'copia.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', remote);
+  const copia = await makeRepo('copia');
+  git(copia, 'remote', 'add', 'origin', remote);
+  git(copia, 'push', '-q', '-u', 'origin', 'main');
+  const crStore = new WorktreeStore(path.join(root, 'appdata', 'worktrees-copia.json'));
+  await crStore.load();
+  const crRegistry = fakeTeamRegistry();
+  const crService = new WorktreeService({
+    store: crStore,
+    registry: crRegistry,
+    projectCwd: (key) => (key === 'copia' ? copia : null),
+    findSession: () => null,
+    now: () => clock,
+  });
+  const crTab = await crRegistry.open({ cwd: copia });
+  const closeCr = (terminalId) => void crRegistry.tabs.splice(crRegistry.tabs.findIndex((tab) => tab.terminalId === terminalId), 1);
+  const commitFile = (cwd, file) => {
+    writeFileSync(path.join(cwd, file), `${file}\n`);
+    git(cwd, 'add', file);
+    git(cwd, 'commit', '-q', '-m', file);
+  };
+  const branchOf = async (branch) => {
+    const tab = await crService.create({ source: { kind: 'project', projectKey: 'copia' }, branch, base: 'main', mode: 'new', copyNotes: false });
+    return { tab, cwd: tab.cwd, id: crStore.byPath(tab.cwd).id };
+  };
+  /** Como la rama del usuario: subida, después puesta al día con un rebase, y con un commit más sin subir. */
+  const staleBranch = async (branch) => {
+    const made = await branchOf(branch);
+    const slug = branch.replace('/', '-');
+    commitFile(made.cwd, `${slug}-1.txt`);
+    git(made.cwd, 'push', '-q', '-u', 'origin', branch);
+    commitFile(copia, `${slug}-main.txt`);
+    git(made.cwd, 'rebase', '-q', 'main');
+    commitFile(made.cwd, `${slug}-2.txt`);
+    return made;
+  };
+  const integrate = (branch) => git(copia, 'merge', '-q', '--ff-only', branch);
+  const local = (branch) => git(copia, 'branch', '--list', branch).trim().length > 0;
+  const onServer = (branch) => git(remote, 'branch', '--list', branch).trim().length > 0;
+  /** El control de cada caso: qué hace git con `-d` en ese estado. Negarse no cambia nada. */
+  const gitRefuses = (branch) => {
+    try {
+      execFileSync('git', ['branch', '-d', branch], { cwd: copia, encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+      return false;
+    } catch {
+      return local(branch);
+    }
+  };
+
+  // Al quitarla: el caso del usuario.
+  const vieja = await staleBranch('feat/vieja');
+  integrate('feat/vieja');
+  const viejaTip = tip(copia, 'feat/vieja');
+  const viejaPlan = await crService.planRemove(vieja.id);
+  check('CR1 con la copia vieja, git se niega con -d aunque main la tenga entera; el plan muestra el comando que sí la borra',
+    gitRefuses('feat/vieja') && viejaPlan.deletesBranch === true && viejaPlan.commands.at(-1) === 'git branch -D feat/vieja',
+    viejaPlan.commands.join(' | '));
+  const viejaOut = await crService.remove(vieja.id, false, closeCr);
+  check('CR2 al quitarla se borra, su copia no se toca, y queda anotado dónde estaba',
+    viejaOut.branchDeleted === true && viejaOut.branchKept === null && !local('feat/vieja') && onServer('feat/vieja') &&
+      crStore.get(vieja.id)?.endCommit === viejaTip,
+    JSON.stringify(viejaOut));
+
+  // Quitada sin integrar, se queda guardada; integrada después, "Borrar la rama".
+  const guardada = await staleBranch('feat/guardada');
+  const guardadaOut = await crService.remove(guardada.id, false, closeCr);
+  integrate('feat/guardada');
+  const guardadaPlan = await crService.planDeleteBranch(guardada.id);
+  check('CR3 una guardada con la copia vieja: sin nada que lo frene, y con el comando que sí la borra',
+    guardadaOut.branchDeleted === false && gitRefuses('feat/guardada') &&
+      guardadaPlan.blocker === null && guardadaPlan.command === 'git branch -D feat/guardada',
+    JSON.stringify(guardadaPlan));
+  const guardadaDone = await crService.deleteKeptBranch(guardada.id).catch((error) => error);
+  check('CR3 y se borra, sin tocar su copia', guardadaDone.branch === 'feat/guardada' && !local('feat/guardada') && onServer('feat/guardada'), String(guardadaDone));
+
+  // Donde git ya la borraba, el comando es el de siempre: su control es una red más.
+  const alDia = await branchOf('feat/al-dia');
+  commitFile(alDia.cwd, 'al-dia.txt');
+  git(alDia.cwd, 'push', '-q', '-u', 'origin', 'feat/al-dia');
+  integrate('feat/al-dia');
+  const alDiaPlan = await crService.planRemove(alDia.id);
+  const alDiaOut = await crService.remove(alDia.id, false, closeCr);
+  check('CR4 con la copia al día, `git branch -d` como siempre',
+    alDiaPlan.commands.at(-1) === 'git branch -d feat/al-dia' && alDiaOut.branchDeleted === true && !local('feat/al-dia'), alDiaPlan.commands.join(' | '));
+
+  // Sin copia, git compara con lo que esté sacado en la principal, que puede no ser la base.
+  const fuera = await branchOf('feat/fuera');
+  commitFile(fuera.cwd, 'fuera.txt');
+  git(copia, 'checkout', '-q', '-b', 'trabajo');
+  git(copia, 'branch', '-q', '-f', 'main', 'feat/fuera');
+  const fueraPlan = await crService.planRemove(fuera.id);
+  const fueraRefused = gitRefuses('feat/fuera');
+  const fueraOut = await crService.remove(fuera.id, false, closeCr);
+  check('CR5 con otra rama sacada en la principal, git también se niega con -d, y también se borra',
+    fueraRefused && fueraPlan.commands.at(-1) === 'git branch -D feat/fuera' && fueraOut.branchDeleted === true && !local('feat/fuera'),
+    fueraPlan.commands.join(' | '));
+  git(copia, 'checkout', '-q', 'main');
+  git(copia, 'branch', '-q', '-D', 'trabajo');
+
+  // La copia que ya no está (se borró en el servidor, y esta PC lo sabe): git vuelve a comparar con la principal.
+  const podada = await staleBranch('feat/podada');
+  integrate('feat/podada');
+  git(copia, 'push', '-q', 'origin', '--delete', 'feat/podada');
+  const podadaPlan = await crService.planRemove(podada.id);
+  check('CR6 sin la copia, aunque la rama la siga: `-d`, y no se habla de ninguna copia',
+    git(copia, 'config', '--get', 'branch.feat/podada.merge').trim() === 'refs/heads/feat/podada' &&
+      podadaPlan.commands.at(-1) === 'git branch -d feat/podada' && podadaPlan.remoteCopy === null,
+    JSON.stringify(podadaPlan));
+  await crService.remove(podada.id, false, closeCr);
+
+  // Lo que `-D` podría perder: el agente commiteó con el plan ya confirmado.
+  const carrera = await staleBranch('feat/carrera');
+  integrate('feat/carrera');
+  const carreraOut = await crService.remove(carrera.id, false, (terminalId) => {
+    commitFile(carrera.cwd, 'tarde.txt');
+    closeCr(terminalId);
+  });
+  check('CR7 un commit que entró después del plan no se pierde: la rama se queda, y el resultado dice por qué',
+    !existsSync(carrera.cwd) && carreraOut.branchDeleted === false && carreraOut.branchKept?.key === 'worktreeBranchNotIntegrated' &&
+      git(copia, 'log', '-1', '--format=%s', 'feat/carrera').trim() === 'tarde.txt',
+    JSON.stringify(carreraOut));
+  // Lo mismo antes de confirmar: el plan que rehace el servidor ya dice que se queda, y el que vio el usuario no.
+  const antes = await staleBranch('feat/antes');
+  integrate('feat/antes');
+  const antesPlan = await crService.planRemove(antes.id);
+  commitFile(antes.cwd, 'antes-tarde.txt');
+  const antesOut = await crService.remove(antes.id, false, closeCr);
+  check('CR7b uno que entró con el diálogo abierto tampoco se pierde, y el diálogo también dice por qué se quedó',
+    antesPlan.deletesBranch === true && antesOut.branchDeleted === false && local('feat/antes') &&
+      ui.removedAsPlanned(antesPlan, antesOut, 0) === false && ui.keptBranchReason(antesPlan, antesOut)?.key === 'worktreeBranchNotIntegrated',
+    JSON.stringify(antesOut));
+  check('CR7b si el plan ya decía que se quedaba, no hay nada que explicar',
+    ui.keptBranchReason({ ...antesPlan, deletesBranch: false }, antesOut) === null && ui.keptBranchReason(viejaPlan, viejaOut) === null);
+  check('CR7 y sigue en Cambios, entre las guardadas, con lo que falta integrar',
+    (await crService.keptBranches(crTab.terminalId)).some((kept) => kept.branch === 'feat/carrera' && kept.ahead === 1));
+  const forced = await wtGit.deleteBranch(copia, 'feat/carrera', 'main');
+  const noBase = await wtGit.deleteBranch(copia, 'feat/carrera', 'no-existe');
+  check('CR8 borrar mira la base ahí mismo: con commits que no tiene, o sin base que mirar, no se corre nada',
+    forced.deleted === false && forced.detail === null && noBase.deleted === false && noBase.detail === null && local('feat/carrera'),
+    JSON.stringify([forced, noBase]));
+
+  // Otra cosa que no deja borrarla: lo que dice git llega al diálogo.
+  const sacada = await branchOf('feat/sacada');
+  commitFile(sacada.cwd, 'sacada.txt');
+  integrate('feat/sacada');
+  const elsewhere = path.join(root, 'copia-otra-carpeta');
+  const sacadaOut = await crService.remove(sacada.id, false, (terminalId) => {
+    git(copia, 'worktree', 'add', '-q', '-f', elsewhere, 'feat/sacada');
+    closeCr(terminalId);
+  });
+  check('CR9 si git se niega por otra cosa (sacada en otra carpeta), el resultado trae lo que dijo git',
+    sacadaOut.branchDeleted === false && local('feat/sacada') && sacadaOut.branchKept?.key === 'worktreeGitFailed' &&
+      String(sacadaOut.branchKept.params?.detail).includes('feat/sacada'),
+    JSON.stringify(sacadaOut));
+  git(copia, 'worktree', 'remove', elsewhere);
+
+  // La copia: por el nombre, y nunca por lo que la rama sigue.
+  check('CR10 el plan dice que tiene una copia, y que main todavía no se subió',
+    JSON.stringify(viejaPlan.remoteCopy) === JSON.stringify({ name: 'origin/feat/vieja', host: 'origin', base: 'main', basePushed: false }) &&
+      JSON.stringify(guardadaPlan.remoteCopy) === JSON.stringify({ name: 'origin/feat/guardada', host: 'origin', base: 'main', basePushed: false }),
+    JSON.stringify([viejaPlan.remoteCopy, guardadaPlan.remoteCopy]));
+  const sigue = await branchOf('feat/sigue');
+  commitFile(sigue.cwd, 'sigue.txt');
+  git(copia, 'branch', '-q', '--set-upstream-to=origin/main', 'feat/sigue');
+  integrate('feat/sigue');
+  // La copia de otra rama cuyo nombre termina igual.
+  git(copia, 'push', '-q', 'origin', 'main:refs/heads/otra/feat/sigue');
+  const siguePlan = await crService.planRemove(sigue.id);
+  check('CR11 una rama que sigue a origin/main no tiene a origin/main por copia, y la de otra con el mismo final tampoco cuenta',
+    git(copia, 'for-each-ref', '--format=%(refname)', 'refs/remotes').includes('refs/remotes/origin/otra/feat/sigue') &&
+      siguePlan.deletesBranch === true && siguePlan.remoteCopy === null,
+    JSON.stringify(siguePlan.remoteCopy));
+  await crService.remove(sigue.id, false, closeCr);
+  const sinUnir = await staleBranch('feat/sin-unir');
+  check('CR11 una que se queda (sin integrar) tampoco habla de su copia', (await crService.planRemove(sinUnir.id)).remoteCopy === null);
+
+  // Subida sin `-u`: la rama no sigue a nadie, y su copia está igual.
+  const subida = await branchOf('feat/subida');
+  commitFile(subida.cwd, 'subida.txt');
+  git(subida.cwd, 'push', '-q', 'origin', 'feat/subida');
+  integrate('feat/subida');
+  git(copia, 'push', '-q', 'origin', 'main');
+  const secret = 'ghp_secreto';
+  git(copia, 'remote', 'set-url', 'origin', `https://persona:${secret}@github.com/alguien/algo.git`);
+  const subidaPlan = await crService.planRemove(subida.id);
+  check('CR12 subida sin -u también cuenta; con main ya subido lo dice, y del servidor sólo viaja el nombre, nunca su dirección ni la clave que trae',
+    JSON.stringify(subidaPlan.remoteCopy) === JSON.stringify({ name: 'origin/feat/subida', host: 'GitHub', base: 'main', basePushed: true }) &&
+      !JSON.stringify(subidaPlan).includes(secret) && !JSON.stringify(subidaPlan).includes('github.com'),
+    JSON.stringify(subidaPlan.remoteCopy));
+  const hosts = [
+    ['https://github.com/a/b.git', 'GitHub'],
+    ['git@github.com:a/b.git', 'GitHub'],
+    ['git@github.com-trabajo:a/b.git', 'GitHub'],
+    ['ssh://git@ssh.github.com:443/a/b.git', 'GitHub'],
+    ['https://token:x-oauth@gitlab.empresa.com/a/b.git', 'GitLab'],
+    ['git@bitbucket.org:a/b.git', 'Bitbucket'],
+    ['https://empresa@dev.azure.com/empresa/p/_git/r', 'Azure DevOps'],
+    ['https://empresa.visualstudio.com/p/_git/r', 'Azure DevOps'],
+    ['https://git.empresa.com/github/b.git', null],
+    ['https://persona:github@git.empresa.com/a/b.git', null],
+    ['D:\\github\\repo.git', null],
+    ['D:/github/repo.git', null],
+    ['/srv/github/repo.git', null],
+    ['', null],
+  ];
+  const wrongHosts = hosts.filter(([url, expected]) => wtGit.remoteHost(url) !== expected);
+  check('CR13 el sitio se reconoce por el servidor de la dirección, no por la ruta, el usuario ni la clave', wrongHosts.length === 0, JSON.stringify(wrongHosts));
+
+  // El pedido para el agente: qué dice y en qué pestaña queda.
+  await crService.remove(subida.id, false, closeCr);
+  const subidaTip = crStore.get(subida.id)?.endCommit ?? '?';
+  const asked = await crService.remoteCopyRequest(subida.id, crTab.terminalId);
+  check('CR14 el pedido nombra la rama, su copia y el sitio, y antes de borrarla manda a mirar que la base subida tenga su último commit',
+    asked.text.includes('`git push origin --delete feat/subida`') && asked.text.includes('on GitHub (`origin/feat/subida`)') &&
+      asked.text.includes('`git fetch origin`') && asked.text.includes('`origin/main`') && asked.text.includes(subidaTip.slice(0, 10)) &&
+      asked.text.indexOf('git fetch origin') < asked.text.indexOf('--delete') && asked.text.includes("If it doesn't, don't delete anything and tell me") &&
+      asked.text.includes("If something is missing, don't delete it and tell me") && !asked.text.includes(secret),
+    asked.text);
+  check('CR15 queda en la pestaña que se mira, sin abrir otra', asked.terminal.terminalId === crTab.terminalId && asked.opened === false);
+  const inBranch = sinUnir.tab.terminalId;
+  check('CR15 también si es la de otra rama del mismo proyecto', (await crService.remoteCopyRequest(subida.id, inBranch)).terminal.terminalId === inBranch);
+  const newer = await crRegistry.open({ cwd: copia });
+  const reviewer = await crRegistry.open({ cwd: copia, review: true });
+  const consola = await crRegistry.open({ cwd: copia, kind: 'shell' });
+  const foreign = await crRegistry.open({ cwd: team });
+  const fallbacks = [];
+  for (const viewed of [reviewer.terminalId, consola.terminalId, foreign.terminalId, 'ya-cerrada', null]) {
+    fallbacks.push((await crService.remoteCopyRequest(subida.id, viewed)).terminal.terminalId);
+  }
+  check('CR16 si la que se mira es de una revisión, una consola, de otro proyecto o ya no está: la más nueva de la carpeta principal',
+    fallbacks.every((terminalId) => terminalId === newer.terminalId), fallbacks.join(' '));
+  for (const tab of [newer, reviewer, consola, crTab]) closeCr(tab.terminalId);
+  const openedBefore = crRegistry.opened.length;
+  const freshTarget = await crService.remoteCopyRequest(subida.id, null);
+  check('CR16 y sin ninguna ahí, se abre una en la carpeta principal',
+    freshTarget.opened === true && crRegistry.opened.length === openedBefore + 1 && freshTarget.terminal.cwd === copia, JSON.stringify(freshTarget.terminal));
+
+  // Lo que ya no corresponde pedir.
+  git(copia, 'branch', '-q', 'feat/subida', 'main');
+  const stillHere = await errorKey(() => crService.remoteCopyRequest(subida.id, null));
+  git(copia, 'branch', '-q', '-D', 'feat/subida');
+  git(copia, 'update-ref', '-d', 'refs/remotes/origin/feat/subida');
+  check('CR17 con la rama otra vez en esta PC, o sin copia que borrar, no se pide nada',
+    stillHere === 'worktreeBranchExists' && (await errorKey(() => crService.remoteCopyRequest(subida.id, null))) === 'worktreeBranchMissing' &&
+      (await errorKey(() => crService.remoteCopyRequest(sinUnir.id, null))) === 'worktreeUnknown',
+    stillHere);
+
+  // Lo que viaja, y lo que dicen los diálogos.
+  const travelled = shared.parseWorktreeRemovePlan(JSON.parse(JSON.stringify(viejaPlan)));
+  const badCopy = (remoteCopy) => shared.parseWorktreeRemovePlan({ ...viejaPlan, remoteCopy })?.remoteCopy;
+  check('CR18 la copia viaja en los dos planes; de un servidor anterior o mal formada, ninguna, y el plan vale igual',
+    travelled?.remoteCopy?.name === 'origin/feat/vieja' && travelled.remoteCopy.basePushed === false &&
+      shared.parseWorktreeDeleteBranchPlan(JSON.parse(JSON.stringify(guardadaPlan)))?.remoteCopy?.name === 'origin/feat/guardada' &&
+      badCopy(undefined) === null && badCopy({ name: '', host: 'GitHub', base: 'main' }) === null && badCopy({ name: 'origin/x', host: 'GitHub' }) === null &&
+      badCopy({ name: 'origin/x', host: 'GitHub', base: 'main', basePushed: 'sí' })?.basePushed === null &&
+      shared.parseWorktreeDeleteBranchPlan({ ...guardadaPlan, remoteCopy: undefined })?.remoteCopy === null,
+    JSON.stringify(travelled?.remoteCopy));
+  check('CR18 por qué se quedó la rama viaja; de un servidor anterior, nada',
+    shared.parseWorktreeRemoveOutcome(JSON.parse(JSON.stringify(carreraOut)))?.branchKept?.key === 'worktreeBranchNotIntegrated' &&
+      shared.parseWorktreeRemoveOutcome({ branchDeleted: false, returned: 0, discarded: 0 })?.branchKept === null);
+  check('CR19 el pedido se nombra por el id y la pestaña que se mira, que puede faltar; sin ruta ni nombre de rama',
+    JSON.stringify(shared.parseClientMessage(JSON.stringify({ type: 'worktree.askRemoteCopy', requestId: 'r', worktreeId: 'w', terminalId: 't', branch: 'main' }))) ===
+      JSON.stringify({ type: 'worktree.askRemoteCopy', requestId: 'r', worktreeId: 'w', terminalId: 't' }) &&
+      JSON.stringify(shared.parseClientMessage(JSON.stringify({ type: 'worktree.askRemoteCopy', requestId: 'r', worktreeId: 'w' }))) ===
+        JSON.stringify({ type: 'worktree.askRemoteCopy', requestId: 'r', worktreeId: 'w' }) &&
+      shared.parseClientMessage(JSON.stringify({ type: 'worktree.askRemoteCopy', requestId: 'r' })) === null);
+  const sources = await Promise.all(
+    ['../../web/src/useWorktrees.ts', '../../web/src/WorktreeRemoveDialog.tsx', '../../web/src/WorktreeDeleteBranchDialog.tsx', '../src/terminal-socket.ts'].map((file) =>
+      readFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), file), 'utf8'),
+    ),
+  );
+  const [hookSource, removeDialog, deleteDialog, socketSource] = sources;
+  const removedCase = hookSource.match(/case 'worktree\.removed':[\s\S]*?\r?\n {12}break;/g)?.join('\n') ?? '';
+  const deletedCase = hookSource.match(/case 'worktree\.branchDeleted':[\s\S]*?\r?\n {12}break;/g)?.join('\n') ?? '';
+  check('CR20 el pedido sale con la casilla marcada y sólo si la rama se borró; sin marcar, no sale ninguno',
+    /if \(wanted && message\.outcome\.branchDeleted\) askRemoteCopy\(message\.worktreeId\);/.test(removedCase) &&
+      /if \(wanted\) askRemoteCopy\(message\.worktreeId\);/.test(deletedCase) &&
+      (hookSource.match(/type: 'worktree\.askRemoteCopy'/g) ?? []).length === 1 && (hookSource.match(/askRemoteCopy: false/g) ?? []).length === 2,
+    `${removedCase.length} ${deletedCase.length}`);
+  check('CR20 la casilla está en los dos diálogos, y si la rama se quedó, el de quitar dice por qué',
+    removeDialog.includes('<WorktreeRemoteCopyCheck') && deleteDialog.includes('<WorktreeRemoteCopyCheck') &&
+      removeDialog.includes('serverTextMessage(state.outcome.branchKept)') &&
+      hookSource.includes("state: { phase: 'done', outcome: { ...message.outcome, branchKept: keptBranchReason(plan, message.outcome) } }"));
+  const askCase = socketSource.match(/case 'worktree\.askRemoteCopy': \{[\s\S]*?\r?\n {8}\}\r?\n/)?.[0] ?? '';
+  check('CR21 el socket: el pedido queda en el cuadro, sin mandarse',
+    askCase.includes('worktrees.remoteCopyRequest(worktreeId, message.terminalId ?? null)') && askCase.includes("type: 'composer.prefill'") &&
+      askCase.includes("reason: 'requested'") && !/write\(|submit|deliver/i.test(askCase),
+    `${askCase.length} caracteres`);
+}
+
+// ---------------------------------------------------------------------------
 // La fila de una rama integrada lo dice en verde y nombrando la base
 // (12-12-2026): "integrada" en gris, con Quitar como único botón, no decía si
 // el trabajo ya estaba a salvo.
@@ -3997,11 +4298,17 @@ let reviewSession = '';
 
   const own = sources.get('worktrees/git.ts');
   const ownWrites = [...own.matchAll(WRITES)].map((match) => match[1]).sort();
-  check('G3 worktrees/git.ts escribe sólo worktree add, worktree remove, branch -d y merge --ff-only',
-    JSON.stringify(ownWrites) === JSON.stringify(['add', 'add', 'merge', 'remove']) && /\['branch', '-d', branch\]/.test(own) &&
-      /\['merge', '--ff-only', target\]/.test(own),
+  check('G3 worktrees/git.ts escribe sólo worktree add, worktree remove, branch -d (o -D) y merge --ff-only',
+    JSON.stringify(ownWrites) === JSON.stringify(['-D', 'add', 'add', 'merge', 'remove']) && /\['branch', '-d', branch\]/.test(own) &&
+      /\['branch', '-D', branch\]/.test(own) && /\['merge', '--ff-only', target\]/.test(own),
     ownWrites.join(' '));
-  check('G4 nunca --force, -D, -f, --no-ff ni --squash', !/'--force'|'-D'|'-f'|'--no-ff'|'--squash'/.test(own));
+  check('G4 nunca --force, -f, --no-ff ni --squash', !/'--force'|'-f'|'--no-ff'|'--squash'/.test(own));
+  // Con -D git no mira nada (26-12-2026): lo que separa a la app de perder commits es esta comprobación, y va justo antes.
+  const deletion = own.match(/export async function deleteBranch\([\s\S]*?\r?\n\}\r?\n/)?.[0] ?? '';
+  check('G4b -D sale de un solo lugar, y lo corre sólo quien acaba de mirar que la base tiene la rama entera',
+    (own.match(/'-D'/g) ?? []).length === 1 && (own.match(/deleteBranchArgs\(/g) ?? []).length === 2 &&
+      /if \(\(await isIntegrated\(mainRoot, branch, base\)\) !== true\) return [^\n]*\n\s*const result = await run\(mainRoot, args, \{ write: true \}\);/.test(deletion),
+    `${deletion.length} caracteres`);
   check('G5 los cuatro corren por el camino que escribe, y nada más', (own.match(/write: true/g) ?? []).length === 4);
   const callers = [...sources].filter(([name, text]) => name !== 'worktrees/git.ts' && /\b(addWorktree|removeWorktree|deleteBranch|fastForward)\(/.test(text)).map(([name]) => name);
   check('G6 sólo el servicio los llama', JSON.stringify(callers) === JSON.stringify(['worktrees/service.ts']), callers.join(' '));

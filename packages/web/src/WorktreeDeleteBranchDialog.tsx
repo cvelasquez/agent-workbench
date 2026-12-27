@@ -3,25 +3,31 @@
  * app, cuya carpeta se quitó y que sigue en el repo, porque se quitó sin
  * integrar.
  *
- * Primero el plan, que arma el servidor sin tocar nada: el comando
- * (`git branch -d`) y en qué carpeta corre, y si algo lo impide. Una rama con
- * commits que la base no tiene no se borra desde acá: se perderían. Después la
- * confirmación, y el servidor lo rehace antes de correr el comando. Borrada,
- * sus conversaciones se siguen pudiendo volver a abrir.
+ * Primero el plan, que arma el servidor sin tocar nada: el comando y en qué
+ * carpeta corre, y si algo lo impide. Una rama con commits que la base no tiene
+ * no se borra desde acá: se perderían. Después la confirmación, y el servidor
+ * lo rehace antes de correr el comando. Borrada, sus conversaciones se siguen
+ * pudiendo volver a abrir.
+ *
+ * Es la rama de esta PC. Si tiene una copia en un servidor, lo dice y ofrece
+ * pedirle al agente que la borre (26-12-2026).
  */
 
 import { useEffect } from 'react';
 import { t } from './i18n/index.js';
 import type { DeleteBranchDialog } from './useWorktrees.js';
+import { WorktreeRemoteCopyCheck } from './WorktreeRemoteCopyCheck.js';
 import { deleteBranchBlockerText } from './worktree-ui.js';
 
 interface WorktreeDeleteBranchDialogProps {
   dialog: DeleteBranchDialog;
+  /** Marca o desmarca pedirle al agente que borre también la copia del servidor. */
+  onAskRemoteCopy: (checked: boolean) => void;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-export function WorktreeDeleteBranchDialog({ dialog, onConfirm, onClose }: WorktreeDeleteBranchDialogProps): JSX.Element {
+export function WorktreeDeleteBranchDialog({ dialog, onAskRemoteCopy, onConfirm, onClose }: WorktreeDeleteBranchDialogProps): JSX.Element {
   const { state } = dialog;
 
   useEffect(() => {
@@ -70,6 +76,9 @@ export function WorktreeDeleteBranchDialog({ dialog, onConfirm, onClose }: Workt
                 <p className="worktree-problem">{blocker}</p>
               ) : (
                 <p className="modal-hint">{t('worktree.deleteBranch.intro', { base: plan.base })}</p>
+              )}
+              {plan.remoteCopy !== null && (
+                <WorktreeRemoteCopyCheck copy={plan.remoteCopy} checked={dialog.askRemoteCopy} onChange={onAskRemoteCopy} disabled={busy} />
               )}
 
               <h3 className="modal-section">{t('worktree.integrate.folder')}</h3>

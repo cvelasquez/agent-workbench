@@ -18,6 +18,7 @@
 
 import { AGENT_IDS, type AgentId, type ReadOnlyGuard } from './agents.js';
 import { GIT_CHANGE_KINDS, type GitChangeKind } from './git.js';
+import { parseServerText, type ServerText } from './server-text.js';
 // Sólo tipos: `models.ts` importa los parsers de acá, y un import de valores en
 // las dos direcciones es un ciclo.
 import type { TerminalActivity, TerminalId, TerminalKind } from './models.js';
@@ -321,6 +322,25 @@ export const WORKTREE_HOLDERS_MAX = 8;
 /** Cuántos programas de un intérprete de comandos se nombran. */
 export const WORKTREE_HOLDER_RUNS_MAX = 3;
 
+/**
+ * La copia de una rama en un servidor (26-12-2026): lo que alguien subió, según
+ * lo último que esta PC subió o trajo. Borrar la rama no la toca, porque la app
+ * no se conecta a nadie: los diálogos lo dicen y ofrecen pedírselo al agente.
+ */
+export interface WorktreeRemoteCopy {
+  /** Para mostrar: `origin/feat/x`. */
+  name: string;
+  /** El sitio, si se reconoce (`GitHub`); si no, el nombre de la remota (`origin`). Nunca su dirección. */
+  host: string;
+  /** La rama base, para decir si allá ya tiene los commits. */
+  base: string;
+  /**
+   * true si allá la base ya tiene los commits de la rama; false si no, y
+   * entonces la copia es lo único que hay de ese trabajo; null si no se supo.
+   */
+  basePushed: boolean | null;
+}
+
 /** El plan de quitar una rama aparte: se muestra, se confirma y el servidor lo rehace. */
 export interface WorktreeRemovePlan {
   id: string;
@@ -362,7 +382,7 @@ export interface WorktreeRemovePlan {
    * (23-10-2026, sólo en Windows). Vacío si no, y con un servidor anterior.
    */
   holders: WorktreeHolder[];
-  /** true si la rama ya está integrada en su base: también se borra, con `branch -d`. */
+  /** true si la rama ya está integrada en su base: también se borra. */
   deletesBranch: boolean;
   /**
    * true si se borra porque no tiene commits propios (sigue en el commit del que
@@ -371,6 +391,11 @@ export interface WorktreeRemovePlan {
    * manda: false.
    */
   branchUnused: boolean;
+  /**
+   * Con `deletesBranch`, la copia de la rama en un servidor, que no se toca
+   * (26-12-2026). null si no tiene, y con un servidor anterior.
+   */
+  remoteCopy: WorktreeRemoteCopy | null;
   /**
    * false si la rama ya existía y la app sólo la sacó en una carpeta: esa rama
    * no se borra nunca. Del 21-10-2026; un servidor anterior no lo manda: true.
@@ -439,6 +464,12 @@ export interface WorktreeUntracked {
 
 export interface WorktreeRemoveOutcome {
   branchDeleted: boolean;
+  /**
+   * Por qué se quedó una rama que creó la app (26-12-2026): su base no tiene
+   * todos sus commits, o git se negó. null si se borró, si ya existía y con un
+   * servidor anterior.
+   */
+  branchKept: ServerText | null;
   /** Notas que volvieron a la carpeta principal. */
   returned: number;
   /** Notas que se perdieron con "quitar igual". */
@@ -648,8 +679,8 @@ export const WORKTREE_DELETE_BRANCH_BLOCKERS: readonly WorktreeDeleteBranchBlock
 
 /**
  * El plan de borrar una rama guardada: se muestra, se confirma y el servidor lo
- * rehace. Sólo `git branch -d`: una rama con commits que la base no tiene no se
- * borra desde la app, para no perderlos.
+ * rehace. Una rama con commits que la base no tiene no se borra desde la app,
+ * para no perderlos.
  */
 export interface WorktreeDeleteBranchPlan {
   id: string;
@@ -657,10 +688,15 @@ export interface WorktreeDeleteBranchPlan {
   base: string;
   /** La carpeta principal del repo: ahí corre el comando. */
   folder: string;
-  /** `git branch -d <rama>`, para mostrar. */
+  /**
+   * El comando, para mostrar: `git branch -d <rama>`, o con `-D` si git la
+   * compara con otra cosa que la base y se negaría (26-12-2026).
+   */
   command: string;
   ahead: number | null;
   blocker: WorktreeDeleteBranchBlocker | null;
+  /** Su copia en un servidor, que no se toca (26-12-2026). null si no tiene, si algo lo impide y con un servidor anterior. */
+  remoteCopy: WorktreeRemoteCopy | null;
 }
 
 /**
@@ -1032,7 +1068,17 @@ export function parseWorktreeDeleteBranchPlan(value: unknown): WorktreeDeleteBra
   if (id === null || branch === null || base === null || folder === null || command === null || (rawBlocker !== null && blocker === null)) {
     return null;
   }
-  return { id, branch, base, folder, command, ahead: asFiniteNumber(record['ahead']), blocker };
+  return { id, branch, base, folder, command, ahead: asFiniteNumber(record['ahead']), blocker, remoteCopy: parseRemoteCopy(record['remoteCopy']) };
+}
+
+/** La copia de una rama en un servidor. Ausente (un servidor anterior) o mal formada: ninguna, y el plan vale igual. */
+function parseRemoteCopy(value: unknown): WorktreeRemoteCopy | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const name = asNonEmptyString(record['name']);
+  const host = asNonEmptyString(record['host']);
+  const base = asNonEmptyString(record['base']);
+  return name === null || host === null || base === null ? null : { name, host, base, basePushed: asBoolean(record['basePushed']) };
 }
 
 const OPEN_TAB_KINDS: readonly TerminalKind[] = ['agent', 'shell'];
@@ -1117,6 +1163,7 @@ export function parseWorktreeRemovePlan(value: unknown): WorktreeRemovePlan | nu
     holders: inUse === true ? (asArrayFiltered(record['holders'], parseWorktreeHolder) ?? []).slice(0, WORKTREE_HOLDERS_MAX) : [],
     deletesBranch,
     branchUnused: deletesBranch && record['branchUnused'] === true,
+    remoteCopy: deletesBranch ? parseRemoteCopy(record['remoteCopy']) : null,
     createdBranch: record['createdBranch'] !== false,
     // Ausentes en un servidor anterior: ninguna conversación vuelve.
     returnTo: asNonEmptyString(record['returnTo']),
@@ -1133,6 +1180,7 @@ export function parseWorktreeRemoveOutcome(value: unknown): WorktreeRemoveOutcom
   if (branchDeleted === null || returned === null || discarded === null) return null;
   return {
     branchDeleted,
+    branchKept: branchDeleted ? null : parseServerText(record['branchKept']),
     returned,
     discarded,
     discardedFiles: asFiniteNumber(record['discardedFiles']) ?? 0,

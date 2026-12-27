@@ -24,7 +24,8 @@
  *
  * Una rama integrada se borra con la carpeta, y sus conversaciones se pueden
  * volver a abrir igual: el servidor la crea otra vez en el commit donde quedó
- * (20-10-2026).
+ * (20-10-2026). Si tiene una copia en un servidor, esa se queda, y el diálogo
+ * ofrece pedirle al agente que la borre (26-12-2026).
  *
  * Hito 62: cada conversación de la rama que puede seguir en la carpeta
  * principal trae su casilla, marcada si la rama está integrada. Lo que se
@@ -43,8 +44,10 @@ import { useEffect } from 'react';
 import type { TerminalId, WorktreeIntegrateOutcome, WorktreeMoveBlock } from '@agent-workbench/shared';
 import { formatList } from './i18n/format.js';
 import { t } from './i18n/index.js';
+import { serverTextMessage } from './i18n/server-text.js';
 import type { RemoveDialog } from './useWorktrees.js';
 import { WorktreeNotesLine } from './WorktreeNotesLine.js';
+import { WorktreeRemoteCopyCheck } from './WorktreeRemoteCopyCheck.js';
 import {
   closingTabs,
   filesAccepted,
@@ -64,6 +67,8 @@ interface WorktreeRemoveDialogProps {
   onConfirm: (discardConflicts: boolean) => void;
   /** Hito 62. Marca o desmarca "Seguir en la carpeta principal" de una pestaña. */
   onSetReturn: (terminalId: TerminalId, checked: boolean) => void;
+  /** Marca o desmarca pedirle al agente que borre también la copia del servidor. */
+  onAskRemoteCopy: (checked: boolean) => void;
   /**
    * Hito 62. Por qué la conversación de una pestaña no puede pasar ahora: el
    * agente trabaja, espera una respuesta o tiene algo en cola. Ausente: nada.
@@ -85,6 +90,7 @@ export function WorktreeRemoveDialog({
   dialog,
   onConfirm,
   onSetReturn,
+  onAskRemoteCopy,
   returnBlockOf,
   onDiscardFiles,
   onAskNotes,
@@ -172,6 +178,7 @@ export function WorktreeRemoveDialog({
                 <p className="modal-hint">{t('worktree.remove.doneDiscardedFiles', { count: state.outcome.discardedFiles })}</p>
               )}
               {state.outcome.branchDeleted && <p className="modal-hint">{t('worktree.remove.doneBranch')}</p>}
+              {state.outcome.branchKept !== null && <p className="worktree-problem">{serverTextMessage(state.outcome.branchKept)}</p>}
               {state.outcome.conversations > 0 && (
                 <p className="modal-hint">{t('worktree.remove.doneConversations', { count: state.outcome.conversations })}</p>
               )}
@@ -197,6 +204,9 @@ export function WorktreeRemoveDialog({
               )}
 
               <p className="modal-hint">{removeFateText(plan, merged !== null)}</p>
+              {plan.remoteCopy !== null && (
+                <WorktreeRemoteCopyCheck copy={plan.remoteCopy} checked={dialog.askRemoteCopy} onChange={onAskRemoteCopy} disabled={busy} />
+              )}
               <WorktreeNotesLine returning={plan.returning} merging={plan.merging} resolved={plan.resolved} />
 
               {returnable.length > 0 && plan.returnTo !== null && (

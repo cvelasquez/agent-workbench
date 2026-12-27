@@ -1633,6 +1633,12 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
   check('H10 un texto que deja donde seguir escribiendo lo conserva con el cuadro vacio, y con algo escrito no suma lineas en blanco',
     ui.mergePrefill('', 'Dónde estás.\n\n') === 'Dónde estás.\n\n' && ui.mergePrefill('lo mio', 'Dónde estás.\n\n') === 'Dónde estás.\n\nlo mio',
     JSON.stringify(ui.mergePrefill('lo mio', 'Dónde estás.\n\n')));
+  // 26-12-2026: al quitar una rama llegan dos, el aviso de que volvió a la carpeta principal y el pedido de borrar su copia.
+  check('H10 lo que llega a un cuadro que espera que se siga debajo va debajo: dos seguidos quedan en el orden en que llegaron',
+    ui.mergePrefill('Dónde estás.\n\n', 'Haz esto.') === 'Dónde estás.\n\nHaz esto.' &&
+      ui.mergePrefill('Pasaste a la rama.\n\n', 'Volviste.\n\n') === 'Pasaste a la rama.\n\nVolviste.\n\n' &&
+      ui.mergePrefill('lo mio\n', 'Haz esto.') === 'Haz esto.\n\nlo mio\n',
+    JSON.stringify([ui.mergePrefill('Dónde estás.\n\n', 'Haz esto.'), ui.mergePrefill('lo mio\n', 'Haz esto.')]));
   check('H10 el medidor apaga el boton mientras la sesion se descubre o si no hay sesion',
     ui.continueBlockedReason('abc', true, true) !== null && ui.continueBlockedReason('', false, true) !== null && ui.continueBlockedReason('abc', false, true) === null);
   // R29-5: Claude Code tiene id desde el lanzamiento, pero sin mensajes no hay nada en el historial que continuar.

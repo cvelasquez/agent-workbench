@@ -33,7 +33,7 @@ import type {
 import type { AgentConnection } from './connection.js';
 import { LastStateCache } from './git-last-state.js';
 import { serverTextMessage } from './i18n/server-text.js';
-import { filesAccepted, removeAction, removedAsPlanned, returnTabIds } from './worktree-ui.js';
+import { filesAccepted, keptBranchReason, removeAction, removedAsPlanned, returnTabIds } from './worktree-ui.js';
 
 /** Los pedidos de los diálogos: su error lo explica el diálogo. Como los del panel de memoria. */
 const dialogRequests = new Set<string>();
@@ -193,6 +193,8 @@ export interface RemoveDialog {
    * integrar: su título, lo integrado arriba y "Quitar la rama aparte".
    */
   merged: WorktreeIntegrateOutcome | null;
+  /** Pedirle después al agente que borre la copia de la rama en el servidor (26-12-2026). Sobrevive a "Volver a intentar". */
+  askRemoteCopy: boolean;
 }
 
 export type DeleteBranchDialogState =
@@ -207,6 +209,8 @@ export interface DeleteBranchDialog {
   worktreeId: string;
   branch: string;
   state: DeleteBranchDialogState;
+  /** Como en el diálogo de quitar. */
+  askRemoteCopy: boolean;
 }
 
 export interface WorktreeCreateChoice {
@@ -254,12 +258,16 @@ export interface WorktreeDialogs {
   openDeleteBranch: (worktreeId: string, branch: string) => void;
   confirmDeleteBranch: () => void;
   closeDeleteBranch: () => void;
+  /** Marca o desmarca la casilla de la copia en el diálogo abierto: el de quitar o el de borrar. */
+  setAskRemoteCopy: (checked: boolean) => void;
 }
 
 export function useWorktreeDialogs(
   connection: AgentConnection,
   expectTab: ExpectTab,
   activate: (terminalId: TerminalId) => void,
+  /** La pestaña que se mira: ahí queda el pedido de borrar la copia de una rama. */
+  viewed: TerminalId | null,
 ): WorktreeDialogs {
   const [create, setCreate] = useState<CreateDialog | null>(null);
   const [remove, setRemove] = useState<RemoveDialog | null>(null);
@@ -272,6 +280,22 @@ export function useWorktreeDialogs(
   /** El pedido para el agente de la rama que salió del diálogo de quitar: juntar las notas o commitear. */
   const agentRequest = useRef<string | null>(null);
   const deleteBranchRequest = useRef<string | null>(null);
+  /** El pedido de quitar o de borrar que salió con la casilla de la copia marcada. */
+  const remoteCopyAfter = useRef<string | null>(null);
+  const viewedRef = useRef(viewed);
+  viewedRef.current = viewed;
+
+  /** Con la rama ya borrada: el pedido de borrar su copia, al cuadro de la pestaña que se mira o de una de la principal. */
+  const askRemoteCopy = useCallback(
+    (worktreeId: string) => {
+      const requestId = crypto.randomUUID();
+      agentRequest.current = requestId;
+      expectTab(requestId, null);
+      const terminalId = viewedRef.current;
+      connection.send({ type: 'worktree.askRemoteCopy', requestId, worktreeId, ...(terminalId !== null ? { terminalId } : {}) });
+    },
+    [connection, expectTab],
+  );
 
   useEffect(
     () =>
@@ -302,7 +326,10 @@ export function useWorktreeDialogs(
             if (message.requestId !== removeRequest.current) break;
             setRemove((current) => (current === null ? null : { ...current, state: { phase: 'ready', plan: message.plan } }));
             break;
-          case 'worktree.removed':
+          case 'worktree.removed': {
+            // Antes de mirar si el diálogo sigue abierto: cerrarlo no deshace lo que se pidió con él.
+            const wanted = remoteCopyAfter.current === message.requestId;
+            if (wanted && message.outcome.branchDeleted) askRemoteCopy(message.worktreeId);
             if (message.requestId !== removeRequest.current) break;
             removeRequest.current = null;
             setRemove((current) => {
@@ -310,18 +337,23 @@ export function useWorktreeDialogs(
               // Si salió como decía el plan, se cierra solo (05-12-2026); si no, queda con el detalle.
               const plan = current.state.phase === 'removing' ? current.state.plan : null;
               if (plan !== null && removedAsPlanned(plan, message.outcome, returnTabIds(plan, current.returnChoices).length)) return null;
-              return { ...current, state: { phase: 'done', outcome: message.outcome } };
+              return { ...current, state: { phase: 'done', outcome: { ...message.outcome, branchKept: keptBranchReason(plan, message.outcome) } } };
             });
             break;
+          }
           case 'worktree.deleteBranchPlan':
             if (message.requestId !== deleteBranchRequest.current) break;
             setDeleteBranch((current) => (current === null ? null : { ...current, state: { phase: 'ready', plan: message.plan } }));
             break;
-          case 'worktree.branchDeleted':
+          case 'worktree.branchDeleted': {
+            const wanted = remoteCopyAfter.current === message.requestId;
+            if (wanted) askRemoteCopy(message.worktreeId);
             if (message.requestId !== deleteBranchRequest.current) break;
             deleteBranchRequest.current = null;
-            setDeleteBranch((current) => (current === null ? null : { ...current, state: { phase: 'done' } }));
+            // Con el pedido en camino se cierra: lo que sigue está en el cuadro de esa pestaña.
+            setDeleteBranch((current) => (current === null || wanted ? null : { ...current, state: { phase: 'done' } }));
             break;
+          }
           case 'composer.prefill':
             // El pedido quedó en el cuadro de esa pestaña: se la muestra.
             if (answersRequest(message, agentRequest.current)) {
@@ -363,7 +395,7 @@ export function useWorktreeDialogs(
             break;
         }
       }),
-    [connection, activate],
+    [connection, activate, askRemoteCopy],
   );
 
   const openCreate = useCallback(
@@ -446,7 +478,15 @@ export function useWorktreeDialogs(
 
   const openRemove = useCallback(
     (worktreeId: string, branch: string, merged?: WorktreeIntegrateOutcome) => {
-      setRemove({ worktreeId, branch, state: { phase: 'loading' }, acceptedFiles: null, returnChoices: new Map(), merged: merged ?? null });
+      setRemove({
+        worktreeId,
+        branch,
+        state: { phase: 'loading' },
+        acceptedFiles: null,
+        returnChoices: new Map(),
+        merged: merged ?? null,
+        askRemoteCopy: false,
+      });
       planRemove(worktreeId);
     },
     [planRemove],
@@ -457,6 +497,7 @@ export function useWorktreeDialogs(
     (dialog: RemoveDialog, plan: WorktreeRemovePlan, discardConflicts: boolean, accepted: string | null) => {
       const requestId = claim();
       removeRequest.current = requestId;
+      remoteCopyAfter.current = dialog.askRemoteCopy && plan.remoteCopy !== null ? requestId : null;
       setRemove({ ...dialog, acceptedFiles: accepted, state: { phase: 'removing', plan } });
       const discardUntracked = filesAccepted(plan, accepted) ? accepted : null;
       // Hito 62: sin ninguna marcada no va nada, y el servidor cierra todo como siempre.
@@ -541,7 +582,7 @@ export function useWorktreeDialogs(
     (worktreeId: string, branch: string) => {
       const requestId = claim();
       deleteBranchRequest.current = requestId;
-      setDeleteBranch({ worktreeId, branch, state: { phase: 'loading' } });
+      setDeleteBranch({ worktreeId, branch, state: { phase: 'loading' }, askRemoteCopy: false });
       connection.send({ type: 'worktree.planDeleteBranch', requestId, worktreeId });
     },
     [connection],
@@ -549,15 +590,22 @@ export function useWorktreeDialogs(
 
   const confirmDeleteBranch = useCallback(() => {
     if (deleteBranch === null || deleteBranch.state.phase !== 'ready' || deleteBranch.state.plan.blocker !== null) return;
+    const { plan } = deleteBranch.state;
     const requestId = claim();
     deleteBranchRequest.current = requestId;
-    setDeleteBranch({ ...deleteBranch, state: { phase: 'deleting', plan: deleteBranch.state.plan } });
+    remoteCopyAfter.current = deleteBranch.askRemoteCopy && plan.remoteCopy !== null ? requestId : null;
+    setDeleteBranch({ ...deleteBranch, state: { phase: 'deleting', plan } });
     connection.send({ type: 'worktree.deleteBranch', requestId, worktreeId: deleteBranch.worktreeId });
   }, [connection, deleteBranch]);
 
   const closeDeleteBranch = useCallback(() => {
     deleteBranchRequest.current = null;
     setDeleteBranch(null);
+  }, []);
+
+  const setAskRemoteCopy = useCallback((checked: boolean) => {
+    setRemove((current) => (current === null ? null : { ...current, askRemoteCopy: checked }));
+    setDeleteBranch((current) => (current === null ? null : { ...current, askRemoteCopy: checked }));
   }, []);
 
   return {
@@ -580,6 +628,7 @@ export function useWorktreeDialogs(
     openDeleteBranch,
     confirmDeleteBranch,
     closeDeleteBranch,
+    setAskRemoteCopy,
   };
 }
 

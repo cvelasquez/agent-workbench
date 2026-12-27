@@ -1327,10 +1327,14 @@ export function handoffPrefillText(reason: 'no-delivery' | 'not-ready' | 'send-f
  * Como queda el borrador de una pestana cuando llega un texto prellenado: el
  * texto solo si estaba vacio; si no, antes de lo escrito y separado por una
  * linea en blanco. Nunca se pisa lo que el usuario escribio. Un texto que
- * termina en una linea en blanco la conserva: es para seguir escribiendo debajo.
+ * termina en una linea en blanco la conserva: es para seguir escribiendo debajo,
+ * y lo que llega despues va ahi (26-12-2026): el aviso de que la conversacion
+ * volvio a la carpeta principal y despues un pedido, y no al reves.
  */
 export function mergePrefill(draft: string, prefill: string): string {
-  return draft.trim().length === 0 ? prefill : `${prefill.trimEnd()}\n\n${draft}`;
+  if (draft.trim().length === 0) return prefill;
+  if (/\n[ \t]*\n[ \t]*$/.test(draft)) return `${draft.trimEnd()}\n\n${prefill}`;
+  return `${prefill.trimEnd()}\n\n${draft}`;
 }
 
 /**

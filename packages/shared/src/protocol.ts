@@ -1733,11 +1733,24 @@ export interface ClientWorktreePlanDeleteBranchMessage {
   worktreeId: string;
 }
 
-/** Borra esa rama: rehace el plan y corre `git branch -d`, nada mas. Contesta `worktree.branchDeleted`. */
+/** Borra esa rama: rehace el plan y corre su comando, nada mas. Contesta `worktree.branchDeleted`. */
 export interface ClientWorktreeDeleteBranchMessage {
   type: 'worktree.deleteBranch';
   requestId: string;
   worktreeId: string;
+}
+
+/**
+ * Deja en un cuadro, sin mandarlo, el pedido de que el agente borre la copia de
+ * una rama en el servidor (26-12-2026): la rama ya se borro en esta PC, y la app
+ * no se conecta a nadie. Contesta como `worktree.askCommit`.
+ */
+export interface ClientWorktreeAskRemoteCopyMessage {
+  type: 'worktree.askRemoteCopy';
+  requestId: string;
+  worktreeId: string;
+  /** La pestana que mira el usuario: si es de un agente de ese repo, va ahi. Si no, a una de la carpeta principal. */
+  terminalId?: TerminalId;
 }
 
 export type ClientMessage =
@@ -1856,7 +1869,8 @@ export type ClientMessage =
   | ClientWorktreePlanIntegrateMessage
   | ClientWorktreeIntegrateMessage
   | ClientWorktreePlanDeleteBranchMessage
-  | ClientWorktreeDeleteBranchMessage;
+  | ClientWorktreeDeleteBranchMessage
+  | ClientWorktreeAskRemoteCopyMessage;
 
 export type ClientMessageType = ClientMessage['type'];
 
@@ -4114,6 +4128,11 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return worktreeIdMessage(record, 'worktree.planDeleteBranch');
     case 'worktree.deleteBranch':
       return worktreeIdMessage(record, 'worktree.deleteBranch');
+    case 'worktree.askRemoteCopy': {
+      const message = worktreeIdMessage(record, 'worktree.askRemoteCopy');
+      const terminalId = asNonEmptyString(record['terminalId']);
+      return message === null || terminalId === null ? message : { ...message, terminalId };
+    }
     case 'worktree.integrate': {
       const message = worktreeIdMessage(record, 'worktree.integrate');
       if (message === null || record['branchCommit'] === undefined) return message;
@@ -4156,7 +4175,8 @@ type WorktreeIdMessageType =
   | 'worktree.planIntegrate'
   | 'worktree.integrate'
   | 'worktree.planDeleteBranch'
-  | 'worktree.deleteBranch';
+  | 'worktree.deleteBranch'
+  | 'worktree.askRemoteCopy';
 
 function worktreeIdMessage<T extends WorktreeIdMessageType>(
   record: Record<string, unknown>,
