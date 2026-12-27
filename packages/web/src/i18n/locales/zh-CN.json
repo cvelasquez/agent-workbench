@@ -750,7 +750,7 @@
   "rewind.undoConversation": "仅对话",
   "rewind.undoConversationOnly": "撤销对话",
   "scheduled.close.warning_other": "这个标签页有 {{count}} 条定时消息（第一条在 {{when}}）。关闭后不会发送。",
-  "scheduled.composer.empty": "请输入要定时发送的消息",
+  "scheduled.composer.empty": "请先输入要定时发送的消息",
   "scheduled.composer.label": "定时",
   "scheduled.composer.onlyText": "定时消息只能是文字：请移除图片和文件",
   "scheduled.composer.title": "定时发送",

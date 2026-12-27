@@ -776,7 +776,7 @@
   "rewind.undoConversationOnly": "Desfazer a conversa",
   "scheduled.close.warning_one": "Esta aba tem uma mensagem agendada para {{when}}. Se você fechá-la, ela não será enviada.",
   "scheduled.close.warning_other": "Esta aba tem {{count}} mensagens agendadas; a primeira, para {{when}}. Se você fechá-la, nenhuma será enviada.",
-  "scheduled.composer.empty": "Escreva a mensagem que você quer agendar",
+  "scheduled.composer.empty": "Primeiro, escreva a mensagem que você quer agendar",
   "scheduled.composer.label": "Agendar",
   "scheduled.composer.onlyText": "Uma mensagem agendada só pode ter texto: remova as imagens e os arquivos",
   "scheduled.composer.title": "Agendar o envio",

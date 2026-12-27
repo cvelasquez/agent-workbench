@@ -776,7 +776,7 @@
   "rewind.undoConversationOnly": "Unterhaltung rückgängig machen",
   "scheduled.close.warning_one": "Dieser Tab hat eine geplante Nachricht für {{when}}. Wenn Sie ihn schließen, wird sie nicht gesendet.",
   "scheduled.close.warning_other": "Dieser Tab hat {{count}} geplante Nachrichten, die erste für {{when}}. Wenn Sie ihn schließen, wird keine gesendet.",
-  "scheduled.composer.empty": "Schreiben Sie die Nachricht, die Sie planen möchten",
+  "scheduled.composer.empty": "Schreiben Sie zuerst die Nachricht, die Sie planen möchten",
   "scheduled.composer.label": "Planen",
   "scheduled.composer.onlyText": "Eine geplante Nachricht kann nur Text enthalten: Entfernen Sie die Bilder und Dateien",
   "scheduled.composer.title": "Senden planen",

@@ -776,7 +776,7 @@
   "rewind.undoConversationOnly": "Défaire la conversation",
   "scheduled.close.warning_one": "Cet onglet a un message programmé pour le {{when}}. Si vous le fermez, il ne sera pas envoyé.",
   "scheduled.close.warning_other": "Cet onglet a {{count}} messages programmés ; le premier, pour le {{when}}. Si vous le fermez, aucun ne sera envoyé.",
-  "scheduled.composer.empty": "Écrivez le message à programmer",
+  "scheduled.composer.empty": "Écrivez d'abord le message à programmer",
   "scheduled.composer.label": "Programmer",
   "scheduled.composer.onlyText": "Un message programmé ne contient que du texte : retirez les images et les fichiers",
   "scheduled.composer.title": "Programmer l'envoi",

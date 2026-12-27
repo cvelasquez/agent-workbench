@@ -776,7 +776,7 @@
   "rewind.undoConversationOnly": "Undo the conversation",
   "scheduled.close.warning_one": "This tab has a message scheduled for {{when}}. If you close it, it won't be sent.",
   "scheduled.close.warning_other": "This tab has {{count}} scheduled messages, the first one for {{when}}. If you close it, none of them will be sent.",
-  "scheduled.composer.empty": "Write the message you want to schedule",
+  "scheduled.composer.empty": "First, write the message you want to schedule",
   "scheduled.composer.label": "Schedule",
   "scheduled.composer.onlyText": "A scheduled message can only be text: remove the images and files",
   "scheduled.composer.title": "Schedule the message",

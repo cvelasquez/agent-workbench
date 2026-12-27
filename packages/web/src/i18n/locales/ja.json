@@ -750,7 +750,7 @@
   "rewind.undoConversation": "会話のみ",
   "rewind.undoConversationOnly": "会話を取り消す",
   "scheduled.close.warning_other": "このタブには予約メッセージが {{count}} 件あります（最初は {{when}}）。閉じると送信されません。",
-  "scheduled.composer.empty": "予約するメッセージを入力してください",
+  "scheduled.composer.empty": "予約するメッセージを先に入力してください",
   "scheduled.composer.label": "予約",
   "scheduled.composer.onlyText": "予約できるのはテキストだけです。画像とファイルを外してください",
   "scheduled.composer.title": "送信を予約",

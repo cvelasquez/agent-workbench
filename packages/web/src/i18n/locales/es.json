@@ -776,7 +776,7 @@
   "rewind.undoConversationOnly": "Deshacer la conversación",
   "scheduled.close.warning_one": "Esta pestaña tiene un mensaje programado para el {{when}}. Si la cierras, no se envía.",
   "scheduled.close.warning_other": "Esta pestaña tiene {{count}} mensajes programados; el primero, para el {{when}}. Si la cierras, no se envía ninguno.",
-  "scheduled.composer.empty": "Escribe el mensaje que quieres programar",
+  "scheduled.composer.empty": "Primero escribe el mensaje que quieres programar",
   "scheduled.composer.label": "Programar",
   "scheduled.composer.onlyText": "Un mensaje programado lleva solo texto: quita las imágenes y los archivos",
   "scheduled.composer.title": "Programar el envío",
