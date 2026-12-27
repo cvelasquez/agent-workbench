@@ -21,7 +21,8 @@
  *  - **El foco del teclado** (§5.0.1): llegar a una pestaña con la consola abierta
  *    no se lo da a la consola. Se lo daba, y `Shift+Tab` dejaba de responder.
  *  - **Cuándo pregunta antes de cerrar** (§6.8.2): si el agente no terminó o hay
- *    algo programado, por cualquier camino, y con la × de una pestaña angosta.
+ *    algo programado, por cualquier camino, y con la × de una pestaña angosta. Y que
+ *    preguntar la traiga al frente, y cerrarla devuelva a la de antes.
  *
  * Puro: no carga React, ni un navegador, ni el servidor.
  */
@@ -302,8 +303,8 @@ const without = (trail, ...closed) => withTabs(trail, trail.open.filter((id) => 
   check('10.6 los tres caminos preguntan: la barra, la lista del teléfono y Alt+W',
     /<TabBar[\s\S]*?onClose=\{requestCloseTerminal\}/.test(app) && /onCloseTab=\{requestCloseTerminal\}/.test(app) &&
     /key === 'w'[\s\S]{0,260}requestCloseTerminal\(activeTerminalId\)/.test(app));
-  check('10.7 pregunta por lo que se corta o por ser angosta, y si no, cierra',
-    /if \(narrow \|\| closeWarnings\(terminalId\)\.length > 0\) setClosingTabId\(terminalId\);\s*else closeTerminal\(terminalId\);/.test(app));
+  check('10.7 pregunta por lo que se corta o por ser angosta, y si no, cierra sin mover de donde se está',
+    /\(terminalId: TerminalId, narrowTab = false\) => \{\s*if \(!narrowTab && closeWarnings\(terminalId\)\.length === 0\) return closeTerminal\(terminalId\);/.test(app));
   check('10.8 los avisos salen de lo que pasa ahora, no de cuando se preguntó, y sin la pestaña no hay pregunta',
     /const closingTab = terminals\.find\(\(terminal\) => terminal\.terminalId === closingTabId\);/.test(app) &&
     /\{closingTab !== undefined && \(\s*<CloseTabDialog[\s\S]*?warnings=\{closeWarnings\(closingTab\.terminalId\)\}/.test(app));
@@ -314,11 +315,25 @@ const without = (trail, ...closed) => withTabs(trail, trail.open.filter((id) => 
     /useNarrowTabs\(barRef, /.test(bar) && /ref=\{barRef\}/.test(bar) && /toggleAttribute\('data-narrow', isNarrowTab\(/.test(narrow));
   check('10.11 la pregunta dice cuál es, empieza en "No cerrar" y no se va con el segundo clic de la ×',
     /<TabLabelText name=\{tabName\(terminal, sessionTitle\)\} branch=\{branch\} place=\{tabPlace\(terminal\)\} \/>/.test(dialog) &&
-    /onClick=\{onClose\} autoFocus>/.test(dialog) && /event\.detail < 2\) onClose\(\)/.test(dialog));
-  check('10.12 al irse, el teclado vuelve a donde estaba',
-    /const focusedBefore = useRef\(document\.activeElement\);\s*useEffect\(\s*\(\) => \(\) => \{\s*if \(focusedBefore\.current instanceof HTMLElement\) focusedBefore\.current\.focus\(\);/.test(dialog));
+    /const before = document\.activeElement;\s*keepRef\.current\?\.focus\(\);/.test(dialog) && /ref=\{keepRef\} onClick=\{onClose\}>/.test(dialog) &&
+    /event\.detail < 2\) onClose\(\)/.test(dialog));
+  // Con `autoFocus`, lo que tenía el teclado antes sería el propio botón. Y los diálogos van al final de la página:
+  // el efecto del cuadro de escritura, que lo toma al cambiar de pestaña, corre antes que el de la pregunta.
+  check('10.12 al irse, el teclado vuelve a donde estaba, que en la que vino al frente es su cuadro',
+    /keepRef\.current\?\.focus\(\);\s*return \(\) => \{\s*if \(before instanceof HTMLElement\) before\.focus\(\);\s*\};\s*\}, \[\]\);/.test(dialog) && !/autoFocus/.test(dialog) &&
+    (app.match(/\{dialogs\}/g) ?? []).length === 2 && (app.match(/\{dialogs\}\s*<\/div>\s*\);/g) ?? []).length === 2);
   check('10.13 los subagentes cuentan en la que se ve, que es de la única que se saben',
     /subagents: terminalId === activeTerminalId \? conversation\.subagents\.length : 0,/.test(app));
+
+  // 27-12-2026, pedido del usuario: si el clic era para leerla, ya se está en ella; y si se cierra, se vuelve.
+  check('10.14 preguntar la trae al frente, salvo en la lista del teléfono, que sigue abierta encima',
+    /const narrow = useNarrow\(\);/.test(app) && /return closeTerminal\(terminalId\);\s*if \(!narrow\) selectTab\(terminalId\);\s*setClosingTabId\(terminalId\);\s*\},/.test(app));
+  const reading = opened(['a', 'b', 'c', 'd', 'e'], 'b', 'd');
+  const asked = withTabSelected(reading, 'b');
+  check('10.15 y cerrarla vuelve a donde se estaba, aunque ya se la hubiera visto antes; sin cerrarla, vuelve Shift+Tab',
+    without(asked, 'b').active === 'd' && previousTab(asked) === 'd');
+  check('10.16 la × no le quita el teclado al cuadro: después de "No cerrar", la barra espaciadora volvía a preguntar',
+    /className="tab-close"\s*onMouseDown=\{\(event\) => event\.preventDefault\(\)\}/.test(bar));
 }
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);

@@ -433,6 +433,8 @@ export function TabBar({
                 </span>
                 <button
                   className="tab-close"
+                  // Sin quitarle el teclado al cuadro: después de "No cerrar", la barra espaciadora volvía a preguntar.
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     event.stopPropagation();
                     const narrow = event.currentTarget.closest('.tab[data-narrow]') !== null;

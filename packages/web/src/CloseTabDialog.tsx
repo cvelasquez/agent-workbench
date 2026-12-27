@@ -36,14 +36,16 @@ export function CloseTabDialog({ terminal, sessionTitle, branch, warnings, onCon
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [onClose]);
 
-  // Al irse, el teclado vuelve a donde estaba: con Alt+W, al cuadro de escritura.
-  const focusedBefore = useRef(document.activeElement);
-  useEffect(
-    () => () => {
-      if (focusedBefore.current instanceof HTMLElement) focusedBefore.current.focus();
-    },
-    [],
-  );
+  // El teclado, a "No cerrar", y al irse de vuelta a donde estaba. En un efecto y no con `autoFocus`: la pestaña que
+  // la pregunta trae al frente se lo da antes a su cuadro de escritura, y ahí tiene que volver.
+  const keepRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const before = document.activeElement;
+    keepRef.current?.focus();
+    return () => {
+      if (before instanceof HTMLElement) before.focus();
+    };
+  }, []);
 
   const title = t('tabs.closing.title');
   return (
@@ -71,7 +73,7 @@ export function CloseTabDialog({ terminal, sessionTitle, branch, warnings, onCon
             </p>
           ))}
           <div className="worktree-actions">
-            <button className="link-button" onClick={onClose} autoFocus>
+            <button className="link-button" ref={keepRef} onClick={onClose}>
               {t('tabs.closing.keep')}
             </button>
             <button className="primary-button" onClick={onConfirm}>

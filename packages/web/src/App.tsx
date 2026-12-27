@@ -770,6 +770,10 @@ export function App(): JSX.Element {
     Cerrar una pestana pregunta antes si algo se corta, o con la × de una
     angosta (26-12-2026, §6.8.2). Los subagentes solo se saben de la que se ve:
     llegan con su conversacion.
+
+    Preguntar la trae al frente (27-12-2026, pedido del usuario): si el clic era
+    para leerla, "No cerrar" deja en ella, y cerrarla vuelve a la de antes, como
+    toda la que se ve (§6.8.1). En la lista del telefono no: sigue abierta encima.
   */
   const [closingTabId, setClosingTabId] = useState<TerminalId | null>(null);
   const closingTab = terminals.find((terminal) => terminal.terminalId === closingTabId);
@@ -783,11 +787,12 @@ export function App(): JSX.Element {
     [activity, activeTerminalId, conversation.subagents, scheduledByTerminal],
   );
   const requestCloseTerminal = useCallback(
-    (terminalId: TerminalId, narrow = false) => {
-      if (narrow || closeWarnings(terminalId).length > 0) setClosingTabId(terminalId);
-      else closeTerminal(terminalId);
+    (terminalId: TerminalId, narrowTab = false) => {
+      if (!narrowTab && closeWarnings(terminalId).length === 0) return closeTerminal(terminalId);
+      if (!narrow) selectTab(terminalId);
+      setClosingTabId(terminalId);
     },
-    [closeWarnings, closeTerminal],
+    [closeWarnings, closeTerminal, narrow, selectTab],
   );
   /*
     La fila de estado del hilo (§6.30): el acuse de cada envio y cuando empezo a

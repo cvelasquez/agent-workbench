@@ -232,6 +232,9 @@ no working or waiting dot, and closing one doesn't ask first.
   If the agent hasn't finished, or the tab has a scheduled message, the app asks
   first: **Close anyway** stops the agent's work and cancels the message. The
   conversation stays in the history either way.
+- **When it asks, that tab comes to the front**, in case you meant to read it:
+  **Don't close** leaves you there, and closing it takes you back to the tab you
+  were in. On a phone you stay in the list of tabs.
 - **The ×** shows on the current tab and on the one under the mouse. When the
   tabs get very narrow, only the current one has it, so a click on another
   always opens it, and that × always asks first.
