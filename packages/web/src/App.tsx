@@ -108,6 +108,7 @@ import {
   moveTabOf,
   newSessionTargets,
   projectSessionTargets,
+  tabBranch,
   tabColorCwd,
   type NewSessionChoice,
   type NewSessionTarget,
@@ -121,7 +122,8 @@ import { SectionHideButton } from './SectionHideButton.js';
 import { usePanelVisibility, type HideablePanel } from './panel-visibility.js';
 import { useAppSettings } from './useAppSettings.js';
 import { useScheduledMessages } from './useScheduledMessages.js';
-import { scheduledCloseWarning, scheduledFor } from './scheduled-ui.js';
+import { scheduledFor } from './scheduled-ui.js';
+import { closeTabWarnings } from './close-tab.js';
 import { CloseTabDialog } from './CloseTabDialog.js';
 import { ProjectLocationDialog } from './ProjectLocationDialog.js';
 import { VaultDialog } from './VaultDialog.js';
@@ -645,16 +647,6 @@ export function App(): JSX.Element {
     }
     return byTerminal;
   }, [scheduled.messages, terminals]);
-  /** La pestana que se va a cerrar con algo programado: la × pregunta antes (hito 51). */
-  const [closingTab, setClosingTab] = useState<{ terminalId: TerminalId; warning: string } | null>(null);
-  const requestCloseTerminal = useCallback(
-    (terminalId: TerminalId) => {
-      const warning = scheduledCloseWarning(scheduledByTerminal.get(terminalId) ?? []);
-      if (warning === null) closeTerminal(terminalId);
-      else setClosingTab({ terminalId, warning });
-    },
-    [scheduledByTerminal, closeTerminal],
-  );
   const [settingsVisible, setSettingsVisible] = useState(false);
   const consoleShellName = appSettings.status !== null ? appSettings.status.shellName : shellName;
   /** La primera vez que se esconde algo desde su barra, se dice donde vuelve. */
@@ -774,6 +766,29 @@ export function App(): JSX.Element {
     delante, que es un lector de directorios del lado del servidor.
   */
   const conversation = useConversation(connection, activeTerminalId);
+  /*
+    Cerrar una pestana pregunta antes si algo se corta, o con la × de una
+    angosta (26-12-2026, §6.8.2). Los subagentes solo se saben de la que se ve:
+    llegan con su conversacion.
+  */
+  const [closingTabId, setClosingTabId] = useState<TerminalId | null>(null);
+  const closingTab = terminals.find((terminal) => terminal.terminalId === closingTabId);
+  const closeWarnings = useCallback(
+    (terminalId: TerminalId) =>
+      closeTabWarnings({
+        activity: activity.get(terminalId),
+        subagents: terminalId === activeTerminalId ? conversation.subagents.length : 0,
+        scheduled: scheduledByTerminal.get(terminalId) ?? [],
+      }),
+    [activity, activeTerminalId, conversation.subagents, scheduledByTerminal],
+  );
+  const requestCloseTerminal = useCallback(
+    (terminalId: TerminalId, narrow = false) => {
+      if (narrow || closeWarnings(terminalId).length > 0) setClosingTabId(terminalId);
+      else closeTerminal(terminalId);
+    },
+    [closeWarnings, closeTerminal],
+  );
   /*
     La fila de estado del hilo (§6.30): el acuse de cada envio y cuando empezo a
     trabajar cada pestana. De todas, no solo de la que se mira.
@@ -1582,7 +1597,8 @@ export function App(): JSX.Element {
         if (activeTerminalId !== null) {
           event.preventDefault();
           event.stopPropagation();
-          requestCloseTerminal(activeTerminalId);
+          // Sostenida, la tecla se repite: cerraba una pestana tras otra.
+          if (!event.repeat) requestCloseTerminal(activeTerminalId);
         }
         return;
       }
@@ -2347,14 +2363,17 @@ export function App(): JSX.Element {
           }
         />
       )}
-      {closingTab !== null && (
+      {closingTab !== undefined && (
         <CloseTabDialog
-          warning={closingTab.warning}
+          terminal={closingTab}
+          sessionTitle={sessionTitles.get(closingTab.terminalId)}
+          branch={tabBranch(closingTab, terminals, platform)}
+          warnings={closeWarnings(closingTab.terminalId)}
           onConfirm={() => {
             closeTerminal(closingTab.terminalId);
-            setClosingTab(null);
+            setClosingTabId(null);
           }}
-          onClose={() => setClosingTab(null)}
+          onClose={() => setClosingTabId(null)}
         />
       )}
       {worktreeTeam.review !== null && (

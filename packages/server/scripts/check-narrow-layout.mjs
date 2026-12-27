@@ -628,6 +628,12 @@ const json = (value) => JSON.stringify(value);
     hoverBlocks.some((body) => /\.tab-close \{[^}]*position: absolute;/.test(body) && /\.tab-active \.tab-label \{[^}]*mask-image:/.test(body)));
   check('y solo con mouse: fuera de ese bloque la × sigue en su lugar',
     (css.match(/\.tab-close \{[^}]*position: absolute;/g) ?? []).length === 1);
+  // 26-12-2026, §6.8.2: al mínimo la × queda en el centro, y el clic para abrir la pestaña la cerraba.
+  const narrowClose = css.match(/\n\.tab\[data-narrow\]:not\(\.tab-active\) \.tab-close \{([^}]*)\}/)?.[1] ?? '';
+  check('en una pestaña angosta que no es la activa la × no se ve, y guarda su lugar: sacarla cambiaría el ancho que decide si es angosta',
+    /visibility: hidden;/.test(narrowClose) && !/display/.test(narrowClose));
+  check('y ahí el nombre no se desvanece: no hay nada encima',
+    hoverBlocks.some((body) => /\.tab:hover:not\(\.tab-pending\):not\(\[data-narrow\]\) \.tab-label,\s*\.tab-active \.tab-label \{/.test(body)));
   check('la rama y la revisión van en línea: si no entran se recortan, y no esconden el nombre que sigue',
     /\n\.tab-branch \{\s*display: inline;/.test(css) && /\n\.tab-review \{\s*display: inline;/.test(css));
 

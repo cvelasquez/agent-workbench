@@ -48,6 +48,7 @@ import {
 import { t } from './i18n/index.js';
 import { folderLabel } from './help-ui.js';
 import { projectColor } from './project-color.js';
+import { useNarrowTabs } from './useNarrowTabs.js';
 import { tabBranch, tabBranchTooltip, tabColorCwd, type NewSessionChoice } from './worktree-ui.js';
 
 interface TabBarProps {
@@ -64,7 +65,8 @@ interface TabBarProps {
   narrator?: NarratorState;
   canOpen: boolean;
   onSelect: (terminalId: TerminalId) => void;
-  onClose: (terminalId: TerminalId) => void;
+  /** `narrow`: con la × de una pestaña angosta, que pregunta siempre (§6.8.2). */
+  onClose: (terminalId: TerminalId, narrow: boolean) => void;
   onRename: (terminalId: TerminalId, label: string) => void;
   onReorder: (terminalIds: TerminalId[]) => void;
   /** Sin `agent` decide el servidor: con una sola CLI es lo de siempre. `cwd`, la rama elegida en el menú. */
@@ -315,6 +317,8 @@ export function TabBar({
   const [draftStart, setDraftStart] = useState('');
   const [dragId, setDragId] = useState<TerminalId | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  useNarrowTabs(barRef, terminals.map((terminal) => terminal.terminalId).join(' '));
 
   useEffect(() => {
     if (editingId !== null) inputRef.current?.select();
@@ -365,7 +369,7 @@ export function TabBar({
   const badgesShown = tabBadgesShown(offerAgentChoice, terminals);
 
   return (
-    <div className="tab-bar">
+    <div className="tab-bar" ref={barRef}>
       {terminals.map((terminal, position) => {
         const isActive = terminal.terminalId === activeTerminalId;
         const isEditing = terminal.terminalId === editingId;
@@ -431,7 +435,10 @@ export function TabBar({
                   className="tab-close"
                   onClick={(event) => {
                     event.stopPropagation();
-                    onClose(terminal.terminalId);
+                    const narrow = event.currentTarget.closest('.tab[data-narrow]') !== null;
+                    // El primer clic de un doble clic la abrió y le puso la × abajo: el segundo es para renombrarla.
+                    if (narrow && event.detail > 1) return;
+                    onClose(terminal.terminalId, narrow);
                   }}
                   title={t('tabs.close')}
                 >

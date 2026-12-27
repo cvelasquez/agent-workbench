@@ -20,6 +20,8 @@
  *    cambio que no cambia nada devuelva lo mismo (la lista llega a cada rato).
  *  - **El foco del teclado** (§5.0.1): llegar a una pestaña con la consola abierta
  *    no se lo da a la consola. Se lo daba, y `Shift+Tab` dejaba de responder.
+ *  - **Cuándo pregunta antes de cerrar** (§6.8.2): si el agente no terminó o hay
+ *    algo programado, por cualquier camino, y con la × de una pestaña angosta.
  *
  * Puro: no carga React, ni un navegador, ni el servidor.
  */
@@ -268,6 +270,55 @@ const without = (trail, ...closed) => withTabs(trail, trail.open.filter((id) => 
     /if \(shell\.terminalId !== active\?\.terminalId\) focusAsked\.current = true;\s*onSelect\(shell\.terminalId\);/.test(pane) &&
     /if \(shell\.terminalId === active\?\.terminalId && shells\.length > 1\) focusAsked\.current = true;\s*onCloseShell\(shell\.terminalId\);/.test(pane) &&
     asks(pane) === 3 && /focusAsked=\{focusAsked\}/.test(pane));
+}
+
+// --- 10. Cuándo pregunta antes de cerrar (26-12-2026, §6.8.2) ------------------------------------------
+{
+  /*
+    Cerrar termina la CLI, y lo que el agente tenía a medias se corta. Al usuario
+    le pasó sin querer: en una pestaña de 44 px la × queda en el centro, y el clic
+    para leerla la cerraba. Andando: `docs/herramientas/cerrar-pestana/prueba-cerrar.mjs`.
+  */
+  const { closeTabWarnings, isNarrowTab } = await import('../../web/src/close-tab.ts');
+  const { setLocale } = await import('../../web/src/i18n/index.ts');
+  await setLocale('es');
+  const warnings = (extra) => closeTabWarnings({ activity: 'idle', subagents: 0, scheduled: [], ...extra });
+  const unfinished = (lines) => lines.length === 1 && /todavía no terminó.*se corta/.test(lines[0]);
+  check('10.1 trabajando, o frenado a esperar una respuesta, su trabajo se corta',
+    unfinished(warnings({ activity: 'busy' })) && unfinished(warnings({ activity: 'waiting' })));
+  check('10.2 y con el agente libre si le queda un subagente trabajando', unfinished(warnings({ subagents: 1 })));
+  check('10.3 libre, sin proceso, con una CLI que no dice qué hace o sin dato: nada que avisar, cierra directo',
+    ['idle', 'offline', 'unknown', undefined].every((activity) => warnings({ activity }).length === 0));
+  const message = { id: 'm', agent: 'claude-code', sessionId: 's', terminalId: 't', text: 'hola', sendAt: Date.now() + 3_600_000, createdAt: 0, state: 'scheduled', note: null };
+  const both = warnings({ activity: 'busy', scheduled: [message] });
+  check('10.4 lo programado avisa solo, y con el agente trabajando va además, en su línea',
+    warnings({ scheduled: [message] }).length === 1 && both.length === 2 && unfinished(both.slice(0, 1)) && /no se envía/.test(both[1]), json(both));
+  check('10.5 angosta es menos de 80 px: desde ahí el centro queda lejos de la ×', isNarrowTab(44) && isNarrowTab(79) && !isNarrowTab(80));
+
+  const webSrc = new URL('../../web/src/', import.meta.url);
+  const noComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const source = async (name) => noComments(await readFile(new URL(name, webSrc), 'utf8'));
+  const [app, bar, dialog, narrow] = await Promise.all(['App.tsx', 'TabBar.tsx', 'CloseTabDialog.tsx', 'useNarrowTabs.ts'].map(source));
+  check('10.6 los tres caminos preguntan: la barra, la lista del teléfono y Alt+W',
+    /<TabBar[\s\S]*?onClose=\{requestCloseTerminal\}/.test(app) && /onCloseTab=\{requestCloseTerminal\}/.test(app) &&
+    /key === 'w'[\s\S]{0,260}requestCloseTerminal\(activeTerminalId\)/.test(app));
+  check('10.7 pregunta por lo que se corta o por ser angosta, y si no, cierra',
+    /if \(narrow \|\| closeWarnings\(terminalId\)\.length > 0\) setClosingTabId\(terminalId\);\s*else closeTerminal\(terminalId\);/.test(app));
+  check('10.8 los avisos salen de lo que pasa ahora, no de cuando se preguntó, y sin la pestaña no hay pregunta',
+    /const closingTab = terminals\.find\(\(terminal\) => terminal\.terminalId === closingTabId\);/.test(app) &&
+    /\{closingTab !== undefined && \(\s*<CloseTabDialog[\s\S]*?warnings=\{closeWarnings\(closingTab\.terminalId\)\}/.test(app));
+  check('10.9 Alt+W sostenido cierra una: la tecla que se repite no cuenta',
+    /if \(!event\.repeat\) requestCloseTerminal\(activeTerminalId\);/.test(app));
+  check('10.10 la × dice si su pestaña es angosta, y ahí el segundo clic de un doble clic no es suyo',
+    /const narrow = event\.currentTarget\.closest\('\.tab\[data-narrow\]'\) !== null;\s*if \(narrow && event\.detail > 1\) return;\s*onClose\(terminal\.terminalId, narrow\);/.test(bar) &&
+    /useNarrowTabs\(barRef, /.test(bar) && /ref=\{barRef\}/.test(bar) && /toggleAttribute\('data-narrow', isNarrowTab\(/.test(narrow));
+  check('10.11 la pregunta dice cuál es, empieza en "No cerrar" y no se va con el segundo clic de la ×',
+    /<TabLabelText name=\{tabName\(terminal, sessionTitle\)\} branch=\{branch\} place=\{tabPlace\(terminal\)\} \/>/.test(dialog) &&
+    /onClick=\{onClose\} autoFocus>/.test(dialog) && /event\.detail < 2\) onClose\(\)/.test(dialog));
+  check('10.12 al irse, el teclado vuelve a donde estaba',
+    /const focusedBefore = useRef\(document\.activeElement\);\s*useEffect\(\s*\(\) => \(\) => \{\s*if \(focusedBefore\.current instanceof HTMLElement\) focusedBefore\.current\.focus\(\);/.test(dialog));
+  check('10.13 los subagentes cuentan en la que se ve, que es de la única que se saben',
+    /subagents: terminalId === activeTerminalId \? conversation\.subagents\.length : 0,/.test(app));
 }
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);

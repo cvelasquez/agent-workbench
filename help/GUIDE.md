@@ -226,10 +226,15 @@ A dot on the tab says what the agent is doing:
 
 Antigravity CLI publishes what it's doing only with its
 [status line](#antigravity-cli-status-line). Until you set it up, its tabs have
-no working or waiting dot.
+no working or waiting dot, and closing one doesn't ask first.
 
-- **Close** with the tab's × or Alt+W. The × shows on the current tab and on
-  the one under the mouse. You go back to the last tab you were in.
+- **Close** with the tab's × or Alt+W. You go back to the last tab you were in.
+  If the agent hasn't finished, or the tab has a scheduled message, the app asks
+  first: **Close anyway** stops the agent's work and cancels the message. The
+  conversation stays in the history either way.
+- **The ×** shows on the current tab and on the one under the mouse. When the
+  tabs get very narrow, only the current one has it, so a click on another
+  always opens it, and that × always asks first.
 - **Alt+← / Alt+→** (or Alt+PgUp / Alt+PgDn) move to the previous or next tab.
 - **Shift+Tab**, outside the terminal, goes back to the previous tab.
 - **Reloading the page stops nothing.** The CLIs run on the server; the page

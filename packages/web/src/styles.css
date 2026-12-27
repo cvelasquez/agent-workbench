@@ -890,6 +890,22 @@ kbd {
 }
 
 /*
+  En una angosta (`useNarrowTabs`) la × solo va en la activa (26-12-2026, §6.8.2):
+  al minimo queda en el centro de la pestana, y el clic para abrirla la cerraba.
+  `visibility` y no `display`: en tactil ocupa lugar, y sin ella cambiaria el
+  ancho, que es lo que decide si es angosta.
+*/
+.tab[data-narrow]:not(.tab-active) .tab-close {
+  visibility: hidden;
+}
+
+/* Cual se va a cerrar, en la pregunta (`CloseTabDialog`). */
+.close-tab-name {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+/*
   Con mouse, la × tampoco ocupa lugar (15-12-2026, pedido del usuario): invisible
   seguia reservando 20 px en cada pestana, y en una de 90 px el nombre tenia 40.
   Ahora va encima del final del nombre, que se desvanece debajo de ella solo
@@ -905,7 +921,7 @@ kbd {
     transform: translateY(-50%);
   }
 
-  .tab:hover:not(.tab-pending) .tab-label,
+  .tab:hover:not(.tab-pending):not([data-narrow]) .tab-label,
   .tab-active .tab-label {
     -webkit-mask-image: linear-gradient(to left, transparent 18px, #000 30px);
     mask-image: linear-gradient(to left, transparent 18px, #000 30px);
@@ -927,6 +943,9 @@ kbd {
   line-height: 13px;
   padding: 1px 4px;
   width: 150px;
+  /* En una pestana angosta sobresale: encima de las vecinas, que si no le pintan su nombre arriba. */
+  position: relative;
+  z-index: 1;
 }
 
 .tab-new {
