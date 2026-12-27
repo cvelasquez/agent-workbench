@@ -49,10 +49,21 @@ export function timeInputValue(at: number): string {
   return `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
 }
 
-/** Lo que el menu propone para elegir a mano: manana a las 9. */
+/**
+ * Lo que el menu propone para elegir a mano: hoy, a la proxima hora en punto.
+ *
+ * El dia es siempre el de hoy. Proponia manana a las 9, y cambiar solo la hora
+ * dejaba el mensaje para el dia siguiente sin que se viera (27-12-2026). Por lo
+ * mismo, una hora que hoy ya paso se dice (`scheduleTimeHint`) y no salta sola a
+ * manana.
+ */
 export function customDefaults(now: number): { date: string; time: string } {
-  const tomorrow = quickSchedules(now)[1]?.at ?? now + 24 * HOUR_MS;
-  return { date: dateInputValue(tomorrow), time: timeInputValue(tomorrow) };
+  const date = dateInputValue(now);
+  const nextHour = new Date(now);
+  nextHour.setHours(nextHour.getHours() + 1, 0, 0, 0);
+  // Pasadas las 23, la proxima hora en punto ya es de manana: queda el ultimo minuto de hoy.
+  const today = dateInputValue(nextHour.getTime()) === date;
+  return { date, time: today ? timeInputValue(nextHour.getTime()) : '23:59' };
 }
 
 /** Los topes del selector de dia: de hoy hasta donde se puede programar. */

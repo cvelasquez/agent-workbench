@@ -841,8 +841,8 @@ turn it on in ⚙ Settings › Scheduled messages.
 
 - **Schedule:** write the message first: with the box empty, the clock is off.
   Then the clock, next to the clip, offers **In an hour**, **Tomorrow at 9 AM**,
-  or a day and a time. Up to 30 days ahead. Only text: remove images and files
-  first. Schedule from a tab with its CLI open.
+  or a day and a time, with today already chosen. Up to 30 days ahead. Only
+  text: remove images and files first. Schedule from a tab with its CLI open.
 - **In the conversation**, a scheduled message waits at the end with its time,
   **Send now** and **Cancel sending** (which puts the text back in the box).
   The tab shows a small clock.

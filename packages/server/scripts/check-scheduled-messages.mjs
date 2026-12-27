@@ -626,8 +626,8 @@ const stateOf = (scheduler, messageId) => scheduler.snapshot().find((entry) => e
   const [inHour, tomorrow] = ui.quickSchedules(local);
   check('5.1 "en una hora", al minuto', inHour?.at === new Date(2026, 9, 24, 16, 40, 0).getTime());
   check('5.2 "manana a las 9"', tomorrow?.at === new Date(2026, 9, 25, 9, 0, 0).getTime());
-  check('5.3 lo que propone el menu a mano es manana a las 9',
-    json(ui.customDefaults(local)) === json({ date: '2026-10-25', time: '09:00' }));
+  check('5.3 lo que propone el menu a mano es hoy, a la proxima hora en punto',
+    json(ui.customDefaults(local)) === json({ date: '2026-10-24', time: '16:00' }), json(ui.customDefaults(local)));
   check('5.4 dia y hora a mano, en la hora de la ventana', ui.customScheduleAt('2026-10-28', '10:00') === new Date(2026, 9, 28, 10, 0, 0).getTime());
   check('5.5 un dia que no existe o una hora mal escrita, no',
     ui.customScheduleAt('2026-02-31', '10:00') === null && ui.customScheduleAt('2026-10-28', '25:00') === null &&
@@ -654,6 +654,15 @@ const stateOf = (scheduler, messageId) => scheduler.snapshot().find((entry) => e
     /Si la cierras, no se envía/.test(ui.scheduledCloseWarning([wire(1)]) ?? '') &&
       ui.scheduledCloseWarning([wire(1, { state: 'failed' })]) === null && ui.scheduledCloseWarning([]) === null);
   check('5.14 mandandose no se toca', !ui.scheduledActionable(wire(1, { state: 'sending' })) && ui.scheduledActionable(wire(1)));
+  // Proponia manana a las 9: cambiar solo la hora dejaba el mensaje para el dia siguiente, sin que se viera (27-12-2026).
+  const onProposedDay = (time, now) => ui.customScheduleAt(ui.customDefaults(now).date, time);
+  check('5.15 cambiar solo la hora lo programa para hoy', onProposedDay('17:23', local) === new Date(2026, 9, 24, 17, 23, 0).getTime());
+  check('5.16 una hora que hoy ya paso se dice, y no se va sola a manana',
+    ui.scheduleTimeHint(onProposedDay('09:00', local), local) === 'Esa hora ya pasó');
+  const night = new Date(2026, 9, 24, 23, 10, 0).getTime();
+  check('5.17 pasadas las 23 tambien propone hoy, a una hora que todavia falta',
+    json(ui.customDefaults(night)) === json({ date: '2026-10-24', time: '23:59' }) && ui.scheduleTimeHint(onProposedDay('23:59', night), night) === null,
+    json(ui.customDefaults(night)));
 }
 
 // --- 6. Hito 52: las CLIs sin senal de "lista" --------------------------------
