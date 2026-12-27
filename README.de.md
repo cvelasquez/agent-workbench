@@ -631,7 +631,7 @@ Datei, steht in [`ARCHITECTURE.md`](ARCHITECTURE.md#4-what-is-read-from-each-cli
 <details>
 <summary>Das Kleingedruckte: Spuren, Umgebungsvariablen und was die App schreibt</summary>
 
-**Drei Spuren, die Sie kennen sollten:**
+**Vier Spuren, die Sie kennen sollten:**
 
 - **Das Lesen der OpenCode-Datenbank** bewirkt, was SQLite bei jedem Leser
   bewirkt: Es legt die Dateien `-wal` und `-shm` an, falls sie fehlen, und
@@ -641,6 +641,14 @@ Datei, steht in [`ARCHITECTURE.md`](ARCHITECTURE.md#4-what-is-read-from-each-cli
   die Dateien `log/cli-*.log` der CLI, die Ihre Nachrichten und die
   E-Mail-Adresse des Kontos enthalten – nur um die ID der Unterhaltung zu finden,
   und ohne eine Zeile davon zu behalten.
+- **Beim Öffnen eines Antigravity-Tabs fragt die App die CLI nach den Modellen
+  Ihres Kontos** (`agy models`), um die Modellauswahl zu füllen: einige Sekunden
+  nach dem Öffnen, zum ersten Mal nach dem Start der App und danach höchstens
+  einmal alle sechs Stunden. Wie bei jedem Lauf der CLI starten dabei auch die
+  MCP-Server, die Sie in ihr eingerichtet haben; nach wenigen Sekunden ist alles
+  beendet. Dabei wird keine Nachricht gesendet und nichts von Ihrem Kontingent
+  verbraucht. Das Log dieses Laufs, das die E-Mail-Adresse des Kontos enthält,
+  landet im temporären Ordner der App und wird gleich danach gelöscht.
 - **Mit OpenCode startet die App einen lokalen OpenCode-Server**
   (`opencode serve`): nur einen, vom Öffnen des ersten OpenCode-Tabs bis fünf
   Minuten nach dem Schließen des letzten oder bis Sie die App schließen. Er

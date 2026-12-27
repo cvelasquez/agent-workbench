@@ -30,6 +30,18 @@ export interface ModelOption {
   supportedEfforts?: readonly string[];
   /** Lo que se le pasa a `/model`. */
   value: string;
+  /**
+   * Lo que se le pasa a `/model` con cada nivel de esfuerzo, en una CLI que lleva
+   * el nivel en el nombre del modelo (`gemini-helium-low`): sin esto, elegir otro
+   * modelo cambiaba tambien el esfuerzo. Un nivel que el modelo no tiene lleva al
+   * mas cercano. Se lee con `modelValueFor`.
+   */
+  valueByEffort?: Readonly<Record<string, string>>;
+  /**
+   * De que cuota del plan gasta, en una cuenta con mas de una: el `group` de sus
+   * ventanas (`PlanLimitWindow`). Ausente: la CLI tiene una sola.
+   */
+  quotaGroup?: string;
   /** Nombre de la familia, sin la ventana. La etiqueta la arma `modelOptionLabel`. */
   label: string;
   /** Familia con la que casa lo que dice el archivo (`claude-opus-5`). */
@@ -179,6 +191,16 @@ export function modelFamilyOf(
     .filter((option) => option.family.length > 0)
     .sort((a, b) => b.family.length - a.family.length);
   return candidates.find((option) => value.includes(option.family))?.family ?? null;
+}
+
+/**
+ * Lo que se le pasa a `/model` para elegir esa opcion con el esfuerzo de ahora.
+ * Sin saber el esfuerzo, o en una CLI que no lo lleva en el nombre, `value`.
+ */
+export function modelValueFor(option: ModelOption, effort: string | null): string {
+  const byEffort = option.valueByEffort;
+  if (byEffort === undefined || effort === null || !Object.hasOwn(byEffort, effort)) return option.value;
+  return byEffort[effort] ?? option.value;
 }
 
 /** El comando que cambia el modelo. Se manda por el mismo camino que un mensaje. */

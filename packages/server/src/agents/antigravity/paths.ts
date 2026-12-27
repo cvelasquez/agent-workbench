@@ -16,10 +16,19 @@
 
 import { homedir } from 'node:os';
 import path from 'node:path';
+import type { CliLocation } from '../locate.js';
 import { CONVERSATION_ID_PATTERN } from './constants.js';
 
 /** Un id de proyecto de `config/projects/`. Medido: uuids y dos ids con nombre. */
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
+
+/** Una ruta que `cmd.exe /c` pasa entera sin comillas. */
+const SHIM_SAFE_PATH = /^[A-Za-z0-9_.:\\/-]+$/;
+
+/** Si una ruta puesta en la linea de comando le llega entera a la CLI: por un shim `.cmd`, una con espacios se corta. */
+export function reachesCli(location: Pick<CliLocation, 'prefixArgs'>, file: string): boolean {
+  return location.prefixArgs.length === 0 || SHIM_SAFE_PATH.test(file);
+}
 
 export function geminiHome(): string {
   return path.join(homedir(), '.gemini');

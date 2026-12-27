@@ -21,6 +21,7 @@ import {
   asLiteral,
   asNonEmptyString,
   asRecord,
+  asShortText,
   asString,
 } from './validation.js';
 import { parseServerText, type ServerText } from './server-text.js';
@@ -597,6 +598,15 @@ export function parseStatusLineSetupInfo(value: unknown): StatusLineSetupInfo | 
   };
 }
 
+/** El nombre del modelo en cada nivel de esfuerzo. Todo o nada: con uno que falte, elegir ese nivel mandaria otra cosa. */
+function parseValueByEffort(value: unknown): Record<string, string> | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const entries = Object.entries(record);
+  if (entries.length === 0 || !entries.every(([, name]) => asNonEmptyString(name) !== null)) return null;
+  return Object.fromEntries(entries) as Record<string, string>;
+}
+
 function parseModelOption(value: unknown): ModelOption | null {
   const record = asRecord(value);
   if (record === null) return null;
@@ -617,6 +627,8 @@ function parseModelOption(value: unknown): ModelOption | null {
     return null;
   }
   const supportedEfforts = asArrayOf(record['supportedEfforts'], asNonEmptyString);
+  const valueByEffort = parseValueByEffort(record['valueByEffort']);
+  const quotaGroup = asShortText(record['quotaGroup']);
   const defaultEffort = record['defaultEffort'] === null ? null : asNonEmptyString(record['defaultEffort']);
   return {
     value: optionValue,
@@ -625,6 +637,8 @@ function parseModelOption(value: unknown): ModelOption | null {
     long,
     window,
     ...(supportedEfforts === null ? {} : { supportedEfforts }),
+    ...(valueByEffort === null ? {} : { valueByEffort }),
+    ...(quotaGroup === null ? {} : { quotaGroup }),
     ...(typeof record['isDefault'] === 'boolean' ? { isDefault: record['isDefault'] } : {}),
     ...(defaultEffort !== null || record['defaultEffort'] === null ? { defaultEffort } : {}),
   };

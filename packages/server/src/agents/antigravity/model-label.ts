@@ -14,15 +14,15 @@
 export interface ModelLabelParts {
   /** La etiqueta sin el esfuerzo. */
   model: string;
-  /** `low`, `medium`, `high` o `xhigh`, o null si la etiqueta no lo trae. */
+  /** `low`, `medium`, `high`, `xhigh` o `max`, o null si la etiqueta no lo trae. */
   effort: string | null;
 }
 
-const EFFORT_SUFFIX = /^(.*?)\s*\((low|medium|high|xhigh)\)\s*$/i;
+const EFFORT_SUFFIX = /^(.*?)\s*\((low|medium|high|xhigh|max)\)\s*$/i;
 
 /**
- * Separa el esfuerzo de la etiqueta. `Claude Sonnet 4.6 (Thinking)` no lo
- * trae: el parentesis es parte del nombre y queda tal cual.
+ * Separa el esfuerzo de la etiqueta. `Orchestrator (Neon)` no lo trae: el
+ * parentesis es parte del nombre y queda tal cual.
  */
 export function splitModelLabel(label: string): ModelLabelParts {
   const match = EFFORT_SUFFIX.exec(label);

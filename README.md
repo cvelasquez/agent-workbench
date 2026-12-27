@@ -580,7 +580,7 @@ what their section says. The full list, file by file, is in
 <details>
 <summary>The fine print: footprints, environment variables and what the app writes</summary>
 
-**Three footprints worth knowing about:**
+**Four footprints worth knowing about:**
 
 - **Reading the OpenCode database** does what SQLite does with any reader: it
   creates its `-wal` and `-shm` files if they're missing and updates the date of
@@ -588,6 +588,13 @@ what their section says. The full list, file by file, is in
 - **If an Antigravity tab's own log doesn't show up**, the app reads the CLI's
   `log/cli-*.log` files, which contain your messages and the account's email,
   only to find the conversation's id, and without keeping any line.
+- **Opening an Antigravity tab asks the CLI for your account's models**
+  (`agy models`), to fill the model picker: a few seconds after the tab opens,
+  the first time after you start the app and then at most once every six hours.
+  As in any run of the CLI, the MCP servers you set up in it start too; it all
+  ends within seconds. It sends no message and uses none of your quota. The log
+  of that run, which has the account's email, goes to the app's temp folder and
+  is deleted right after.
 - **With OpenCode, the app runs a local OpenCode server** (`opencode serve`):
   just one, from when you open the first OpenCode tab until five minutes after
   you close the last one, or until you close the app. It listens on

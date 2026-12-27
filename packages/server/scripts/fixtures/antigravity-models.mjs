@@ -1,0 +1,27 @@
+// Lo que imprimio `agy models` con la 1.6.4 y una cuenta de Google AI Pro (26-12-2026, §12.23): un renglon por modelo
+// y nivel, con el nombre con que se elige, una tabulacion y la etiqueta. El aviso de que esta consultando va por stderr.
+export const AGY_MODELS = [
+  'gemini-4-neon-high\tGemini Neon (High)',
+  'gemini-4-neon-xhigh\tGemini Neon (XHigh)',
+  'gemini-4-neon-medium\tGemini Neon (Medium)',
+  'gemini-4-neon-low\tGemini Neon (Low)',
+  'gemini-4-carbon-medium\tGemini Carbon (Medium)',
+  'gemini-4-carbon-high\tGemini Carbon (High)',
+  'gemini-4-carbon-low\tGemini Carbon (Low)',
+  'gemini-helium-high\tGemini Helium (High)',
+  'gemini-helium-xhigh\tGemini Helium (XHigh)',
+  'gemini-helium-medium\tGemini Helium (Medium)',
+  'gemini-helium-low\tGemini Helium (Low)',
+  'gemini-4-hydrogen-high\tGemini Hydrogen (High)',
+  'gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)',
+  'gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)',
+  'gemini-4-hydrogen-low\tGemini Hydrogen (Low)',
+  'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+  'gemini-pro-orchestrator\tOrchestrator (Carbon)',
+  'claude-opus-5-5-low\tClaude Opus 5.5 (Low)',
+  'claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)',
+  'claude-opus-5-5-high\tClaude Opus 5.5 (High)',
+  'claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)',
+  'claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)',
+  'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)',
+].join('\n') + '\n';

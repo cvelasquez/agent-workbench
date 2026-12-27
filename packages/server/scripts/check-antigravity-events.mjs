@@ -200,27 +200,28 @@ const shared = await import('@agent-workbench/shared');
 
 const constants = await import('../src/agents/antigravity/constants.ts');
 const {
-  ANTIGRAVITY_EFFORT_OPTIONS,
   ANTIGRAVITY_LAUNCH_MODE,
   ANTIGRAVITY_MODE_CYCLE,
-  ANTIGRAVITY_MODEL_OPTIONS,
   ANTIGRAVITY_TRUST_DIALOG,
   CONVERSATION_ID_PATTERN,
 } = constants;
+const agyModels = await import('../src/agents/antigravity/models.ts');
+const { ANTIGRAVITY_EFFORT_OPTIONS, ANTIGRAVITY_MODEL_OPTIONS } = agyModels;
 
 {
   const { MODEL_OPTIONS, modelFamilyOf, modelOptionFor, cycleDistance } = shared;
   const options = ANTIGRAVITY_MODEL_OPTIONS;
 
-  check('14 Gemini Helium (High) -> gemini-helium-high',
-    modelOptionFor('Gemini Helium (High)', options)?.value === 'gemini-helium-high');
+  // Desde la 1.6.4 una opcion es el modelo, sin el esfuerzo (§12.23): con cual se elige, en 164.
+  check('14 Gemini Helium (High) -> Gemini Helium',
+    modelOptionFor('Gemini Helium (High)', options)?.label === 'Gemini Helium');
   // El slug de Hydrogen lleva el 4 que su etiqueta no dice (§12.21).
-  check('14 Gemini Hydrogen (XHigh) -> gemini-4-hydrogen-xhigh, y no la de High',
-    modelOptionFor('Gemini Hydrogen (XHigh)', options)?.value === 'gemini-4-hydrogen-xhigh');
+  check('14 Gemini Hydrogen (XHigh) -> el de gemini-4-hydrogen',
+    modelOptionFor('Gemini Hydrogen (XHigh)', options)?.value === 'gemini-4-hydrogen-medium');
   // Lo que `agy models` deja de ofrecer se saca: `/model` con ellos da "Invalid model" (§12.12, §12.21).
   check('14 los modelos que la 1.6.1 ya no ofrece no casan',
     ['Gemini 3.8 Flash (High)', 'Gemini 3.7 Flash (Medium)', 'Claude Sonnet 4.6 (Thinking)', 'Claude Opus 4.6 (Thinking)', 'GPT-OSS 120B (Medium)'].every((label) => modelOptionFor(label, options) === null) &&
-    !options.some((o) => /^(gemini-3|claude|gpt)/.test(o.value)));
+    !options.some((o) => /^(gemini-3|gpt)/.test(o.value)));
   check('14 cada etiqueta de la lista casa con su propia opcion',
     options.every((option) => modelOptionFor(option.label, options) === option),
     show(options.map((o) => [o.label, modelOptionFor(o.label, options)?.value])));
@@ -273,10 +274,6 @@ const {
 // ---------------------------------------------------------------------------
 
 {
-  check('datos: los 8 modelos de `agy models` de la 1.6.1, en su orden',
-    ANTIGRAVITY_MODEL_OPTIONS.map((o) => o.value).join(',') ===
-      'gemini-helium-high,gemini-helium-xhigh,gemini-helium-medium,gemini-helium-low,gemini-4-hydrogen-high,gemini-4-hydrogen-xhigh,gemini-4-hydrogen-medium,gemini-4-hydrogen-low',
-    show(ANTIGRAVITY_MODEL_OPTIONS.map((o) => o.value)));
   check('datos: cada value es un slug sin espacios',
     ANTIGRAVITY_MODEL_OPTIONS.every((o) => /^[a-z0-9.-]+$/.test(o.value)), show(ANTIGRAVITY_MODEL_OPTIONS.map((o) => o.value)));
   check('datos: familia = etiqueta, sin ventana ni variante larga',
@@ -2155,7 +2152,7 @@ const statusRecord = (id, over = {}) => ({
   const defaults = await adapter.defaults('C:\\p');
   check('8 defaults: la etiqueta entera como modelo, el esfuerzo aparte, sin ventana',
     same(defaults, { model: 'Gemini Helium (Low)', effort: 'low', contextWindow: null }) &&
-    shared.modelOptionFor(defaults.model, adapter.capabilities.models)?.value === 'gemini-helium-low', show(defaults));
+    shared.modelOptionFor(defaults.model, adapter.capabilities.models)?.label === 'Gemini Helium', show(defaults));
   await writeFile(settingsFile, JSON.stringify({ model: 'Claude Sonnet 4.6 (Thinking)' }));
   check('8 defaults: un modelo sin esfuerzo en la etiqueta -> effort null', (await adapter.defaults('C:\\p')).effort === null);
 
@@ -2591,7 +2588,6 @@ const claudeCycle = { modes: shared.PERMISSION_MODE_CYCLE, launchMode: 'auto', k
 
 {
   const ui = await import('../../web/src/agent-ui.ts');
-  const { ANTIGRAVITY_MODEL_OPTIONS } = await import('../src/agents/antigravity/constants.ts');
   const { MODEL_OPTIONS } = shared;
 
   check('8 modelOptionIn casa la etiqueta completa con la lista de Antigravity',
@@ -3393,6 +3389,303 @@ const sizeOf = (screen) => `${screen.name} ${screen.cols}${screen.rows === undef
     const lost = measured.filter(({ lines }, index) => !same(read(redrawn[index]), read(lines))).map(({ name }) => name);
     check(`164 pantalla borrada con espacios: ${what} se lee igual en las ${measured.length} medidas`, says >= 10 && lost.length === 0, `dicen algo ${says}; cambian ${lost.length}: ${lost.slice(0, 5).join(', ')}`);
   }
+}
+
+const { AGY_MODELS } = await import('./fixtures/antigravity-models.mjs');
+
+// Los modelos: lo que imprime `agy models`, junto por modelo y con el esfuerzo aparte.
+{
+  const { effortOptionsOf, modelOptionsOf, parseModelList, quotaGroupOfWindow } = agyModels;
+  const { modelCommand, modelOptionFor, modelValueFor } = shared;
+  const options = ANTIGRAVITY_MODEL_OPTIONS;
+  const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+  const rows = parseModelList(AGY_MODELS);
+  check('164 lista: un renglon por modelo y nivel, en el orden de la CLI',
+    rows?.length === 23 && same(rows[0], { slug: 'gemini-4-neon-high', label: 'Gemini Neon (High)' }) && rows[22].slug === 'claude-sonnet-5-5-high', show(rows?.length));
+  check('164 lista: lo demas que se imprima no es un modelo, y uno repetido cuenta una vez',
+    same(parseModelList(`Hay una version nueva\r\n\r\n${AGY_MODELS.replace(/\n/g, '\r\n')}gemini-4-neon-high\tOtro\r\nsin-etiqueta\t\r\n\tSin nombre\r\n`), rows));
+  check('164 lista: un nombre que no puede ir en un comando, o una etiqueta con secuencias, no entra',
+    parseModelList(['--mode\tA', 'x & calc\tB', 'x"y\tC', `${'a'.repeat(200)}\tD`, 'bueno\tE\x1b[2J', `largo\t${'e'.repeat(200)}`].join('\n')) === null);
+  check('164 lista: sin ningun modelo no hay lista',
+    ['', '\n', 'Error: timed out waiting for available models', 'Please sign in to view available models.'].every((text) => parseModelList(text) === null));
+  check('164 lista: una columna de mas no la rompe', same(parseModelList('uno\tUno (Low)\talgo\n'), [{ slug: 'uno', label: 'Uno (Low)' }]));
+
+  check('164 modelos: la lista fija es la medida', same(options, modelOptionsOf(rows)));
+  const table = options.map((option) => [option.label, option.value, (option.supportedEfforts ?? ['?']).join(' '), option.quotaGroup]);
+  check('164 modelos: 8 en vez de 23, cada uno con sus niveles y su cuota', same(table, [
+    ['Gemini Neon', 'gemini-4-neon-medium', 'low medium high xhigh', 'Gemini'],
+    ['Gemini Carbon', 'gemini-4-carbon-medium', 'low medium high', 'Gemini'],
+    ['Gemini Helium', 'gemini-helium-medium', 'low medium high xhigh', 'Gemini'],
+    ['Gemini Hydrogen', 'gemini-4-hydrogen-medium', 'low medium high xhigh', 'Gemini'],
+    ['Orchestrator (Neon)', 'gemini-pro-orchestrator-neon', '', 'Gemini'],
+    ['Orchestrator (Carbon)', 'gemini-pro-orchestrator', '', 'Gemini'],
+    ['Claude Opus 5.5', 'claude-opus-5-5-medium', 'low medium high', 'Claude / GPT'],
+    ['Claude Sonnet 5.5', 'claude-sonnet-5-5-medium', 'low medium high', 'Claude / GPT'],
+  ]), show(table));
+  check('164 modelos: lo que la CLI dice que corre casa con el suyo',
+    rows.every(({ label }) => modelOptionFor(label, options)?.label === label.replace(/ \((?:Low|Medium|High|XHigh)\)$/, '')));
+
+  const sends = (label, effort) => modelCommand(modelValueFor(options.find((option) => option.label === label), effort));
+  check('164 modelos: cambiar de modelo conserva el esfuerzo',
+    sends('Gemini Neon', 'xhigh') === '/model gemini-4-neon-xhigh' && sends('Claude Opus 5.5', 'low') === '/model claude-opus-5-5-low' && sends('Gemini Helium', 'high') === '/model gemini-helium-high');
+  const gap = modelOptionsOf([{ slug: 'z-high', label: 'Z (High)' }, { slug: 'z-low', label: 'Z (Low)' }])[0];
+  check('164 modelos: si no tiene ese nivel, el mas cercano por debajo',
+    modelValueFor(gap, 'medium') === 'z-low' && sends('Gemini Carbon', 'xhigh') === '/model gemini-4-carbon-high' && sends('Claude Sonnet 5.5', 'max') === '/model claude-sonnet-5-5-high' && sends('Gemini Helium', 'max') === '/model gemini-helium-xhigh');
+  const upper = modelOptionsOf([{ slug: 'x-xhigh', label: 'X (XHigh)' }, { slug: 'x-high', label: 'X (High)' }])[0];
+  check('164 modelos: y si tampoco hay uno por debajo, el mas bajo que tenga',
+    modelValueFor(upper, 'low') === 'x-high' && modelValueFor(upper, 'max') === 'x-xhigh' && same(upper.supportedEfforts, ['high', 'xhigh']) && upper.value === 'x-xhigh', show(upper));
+  check('164 modelos: sin saber el esfuerzo, el medio; el que no tiene niveles, su unico nombre',
+    [null, 'otro', 'toString'].every((effort) => sends('Gemini Helium', effort) === '/model gemini-helium-medium') &&
+    [null, ...LEVELS].every((effort) => sends('Orchestrator (Neon)', effort) === '/model gemini-pro-orchestrator-neon'));
+  const slugs = new Set(rows.map(({ slug }) => slug));
+  check('164 modelos: nunca se manda un nombre que la CLI no dijo', options.every((option) => [null, ...LEVELS].every((effort) => slugs.has(modelValueFor(option, effort)))));
+  check('164 modelos: con las demas CLIs, el valor de siempre', shared.MODEL_OPTIONS.every((option) => [null, ...LEVELS].every((effort) => modelValueFor(option, effort) === option.value)));
+
+  const levelsOf = (list) => effortOptionsOf(modelOptionsOf(list))?.map(({ value }) => value).join() ?? null;
+  check('164 esfuerzo: los niveles que tenga algun modelo, en orden; ninguno, sin combo',
+    levelsOf(rows) === 'low,medium,high,xhigh' && levelsOf([{ slug: 'y-max', label: 'Y (Max)' }, { slug: 'y-low', label: 'Y (Low)' }]) === 'low,max' && levelsOf([{ slug: 'o', label: 'Orchestrator' }]) === null);
+  const maxed = parseStatusRecord({ v: 2, at: 1, conversationId: U(980), model: { id: 'y-max', displayName: 'Y', effort: 'max' }, contextWindow: {} }, U(980));
+  check('164 esfuerzo: `max`, si un modelo lo trae, se reconoce', usageFromRecord(maxed, shared.EMPTY_CONTEXT_USAGE).lastEffort === 'max', show(maxed));
+
+  const wire = (models) => shared.parseAgentCapabilities(JSON.parse(JSON.stringify({ models }))).models;
+  const { valueByEffort, quotaGroup, ...plain } = options[0];
+  check('164 modelos: llegan enteros a la interfaz', same(wire(options), options) && Object.keys(valueByEffort).length === 5 && quotaGroup === 'Gemini');
+  check('164 modelos: un dato nuevo que no se entiende se va solo, sin llevarse el modelo',
+    [{ valueByEffort: { low: 3 }, quotaGroup: 7 }, { valueByEffort: ['low'], quotaGroup: '' }, { valueByEffort: { low: '' }, quotaGroup: 'q'.repeat(100) }, { valueByEffort: 'low', quotaGroup: 'a\nb' }]
+      .every((bad) => same(wire([{ ...options[0], ...bad }]), [plain])));
+
+  check('164 cuotas: la de una ventana, por como la nombra la CLI',
+    same(['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly', 'otra-5h', 'semanal'].map((id) => quotaGroupOfWindow(id) ?? null), ['Gemini', 'Gemini', 'Claude / GPT', 'Claude / GPT', 'otra', null]));
+
+  // Los combos, con la lista de esta CLI y con la de siempre.
+  const { AgentControls } = await import('../../web/src/AgentControls.tsx');
+  // El runner del servidor usa JSX clasico; la web usa el runtime automatico.
+  const { createRequire } = await import('node:module');
+  const previousReact = globalThis.React;
+  globalThis.React = createRequire(new URL('../../web/package.json', import.meta.url))('react');
+  const controls = (props) => {
+    const commands = [];
+    const [model, effort] = AgentControls({ models: options, efforts: ANTIGRAVITY_EFFORT_OPTIONS, model: null, effort: null, disabled: false, onCommand: (command) => commands.push(command), ...props }).props.children;
+    const choose = (select, value) => { select.props.onChange({ target: { value } }); return commands.at(-1); };
+    return { shown: model.props.value, offered: model.props.children[1].map((entry) => entry.props.children), levels: effort === false ? null : effort.props.children[1].map((entry) => entry.key), choose, model, effort, commands };
+  };
+  const helium = controls({ model: 'Gemini Helium (XHigh)', effort: 'xhigh' });
+  check('164 combo: cada modelo una vez, y el que corre marcado', helium.shown === 'gemini-helium-medium' && helium.offered.length === 8 && helium.offered.includes('Gemini Helium') && helium.commands.length === 0, show(helium.offered));
+  check('164 combo: elegir otro modelo manda el esfuerzo de ahora, o el mas cercano',
+    helium.choose(helium.model, 'gemini-4-neon-medium') === '/model gemini-4-neon-xhigh' && helium.choose(helium.model, 'gemini-4-carbon-medium') === '/model gemini-4-carbon-high');
+  check('164 combo: el esfuerzo ofrece solo los niveles del modelo que corre',
+    same(helium.levels, ['low', 'medium', 'high', 'xhigh']) && same(controls({ model: 'Gemini Carbon (Low)', effort: 'low' }).levels, ['low', 'medium', 'high']) &&
+    same(controls({ model: 'Claude Opus 5.5 (High)', effort: 'high' }).levels, ['low', 'medium', 'high']) && helium.choose(helium.effort, 'low') === '/effort low');
+  check('164 combo: el modelo que no tiene niveles no ofrece esfuerzo', controls({ model: 'Orchestrator (Carbon)' }).levels === null && controls({ model: 'Orchestrator (Carbon)' }).shown === 'gemini-pro-orchestrator');
+  const retired = controls({ model: 'Gemini 3.8 Flash (High)', effort: 'high' });
+  check('164 combo: uno que la lista no tiene se muestra con su nombre, y todos los niveles', retired.shown === '' && retired.model.props.children[0].props.children === 'Gemini 3.8 Flash (High)' && retired.levels.length === 4);
+  const claude = controls({ models: shared.MODEL_OPTIONS, efforts: shared.EFFORT_OPTIONS, model: 'claude-opus-5[1m]', effort: 'max' });
+  check('164 combo: con Claude Code, como siempre', claude.shown === 'opus[1m]' && claude.levels.length === 5 && claude.choose(claude.model, 'sonnet[1m]') === '/model sonnet[1m]' && claude.choose(claude.effort, 'high') === '/effort high');
+  if (previousReact === undefined) delete globalThis.React;
+  else globalThis.React = previousReact;
+}
+
+// La lista de la cuenta: se le pide a la CLI al abrir una pestana, sin tocar nada de lo suyo.
+{
+  const { AntigravityModelList, loadAntigravityModels } = await import('../src/agents/antigravity/model-list.ts');
+  const { realpathSync } = await import('node:fs');
+  const rows = agyModels.parseModelList(AGY_MODELS);
+  const UUID_LOG = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.log$/;
+  const some = [{ slug: 'gemini-helium-low', label: 'Gemini Helium (Low)' }, { slug: 'gemini-helium-high', label: 'Gemini Helium (High)' }];
+  const HOUR = 60 * 60 * 1000;
+  const agyLocation = { resolvedPath: 'agy', file: 'agy', prefixArgs: [], version: '1.6.4' };
+  /** Que corra todo lo que ya se resolvio. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  /** La lista con un reloj y una CLI de mentira: `timers` y `loads` son los que pidio. */
+  const world = () => {
+    const w = { at: 0, timers: [], loads: [], heard: 0 };
+    w.list = new AntigravityModelList({
+      load: (location, signal) => new Promise((resolve, reject) => { w.loads.push({ location, signal, resolve, reject }); }),
+      now: () => w.at,
+      schedule: (run, ms) => { const timer = { run, ms, cancelled: false }; w.timers.push(timer); return () => { timer.cancelled = true; }; },
+    });
+    w.stop = w.list.subscribe(() => { w.heard += 1; });
+    /** Un pedido entero: el temporizador corre y la CLI contesta `answer`. */
+    w.answer = async (answer) => {
+      w.list.request(agyLocation);
+      w.timers.at(-1).run();
+      const load = w.loads.at(-1);
+      if (answer instanceof Error) load.reject(answer); else load.resolve(answer);
+      await settle();
+    };
+    return w;
+  };
+
+  const w = world();
+  check('164 lista viva: hasta tenerla, la fija', w.list.current().models === ANTIGRAVITY_MODEL_OPTIONS && w.list.current().efforts === ANTIGRAVITY_EFFORT_OPTIONS);
+  w.list.request(agyLocation);
+  w.list.request(agyLocation);
+  check('164 lista viva: espera 5 s a que arranque la pestana, y un pedido a la vez', w.timers.length === 1 && w.timers[0].ms === 5_000 && w.loads.length === 0, show(w.timers));
+  w.timers[0].run();
+  w.list.request(agyLocation);
+  check('164 lista viva: mientras la CLI contesta no se pide otra', w.loads.length === 1 && w.timers.length === 1 && w.loads[0].location === agyLocation);
+  w.loads[0].resolve(some);
+  await settle();
+  const first = w.list.current();
+  check('164 lista viva: llega la de la cuenta y se avisa', w.heard === 1 && first.models.length === 1 && same(first.models[0].supportedEfforts, ['low', 'high']) && same(first.efforts.map(({ value }) => value), ['low', 'high']), show(first));
+  w.at = 6 * HOUR - 1;
+  w.list.request(agyLocation);
+  check('164 lista viva: una fresca no se vuelve a pedir', w.timers.length === 1);
+  w.at = 6 * HOUR;
+  await w.answer(some);
+  check('164 lista viva: a las 6 h si, y si dice lo mismo no se avisa', w.timers.length === 2 && w.heard === 1 && w.list.current() === first);
+  w.at = 12 * HOUR;
+  await w.answer(null);
+  await w.answer(new Error('se corto'));
+  check('164 lista viva: si falla queda la que habia, y la pestana siguiente vuelve a pedirla', w.loads.length === 4 && w.heard === 1 && w.list.current() === first);
+  await w.answer(rows);
+  check('164 lista viva: si la cuenta vuelve a la medida, tambien se avisa', w.heard === 2 && w.list.current().models.length === 8);
+  w.stop();
+  w.at = 24 * HOUR;
+  await w.answer(some);
+  check('164 lista viva: sin escuchar no se avisa', w.heard === 2 && w.list.current().models.length === 1);
+
+  const same23 = world();
+  await same23.answer(rows);
+  check('164 lista viva: la misma que la fija no cambia nada', same23.heard === 0 && same23.list.current().models === ANTIGRAVITY_MODEL_OPTIONS);
+  const shaky = world();
+  shaky.stop();
+  let after = 0;
+  shaky.list.subscribe(() => { throw new Error('oyente roto'); });
+  shaky.list.subscribe(() => { after += 1; });
+  const listWarnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => listWarnings.push(args.join(' '));
+  try { await shaky.answer(some); } finally { console.warn = originalWarn; }
+  check('164 lista viva: un oyente que falla no se lleva a los demas ni al servidor', after === 1 && listWarnings.length === 1, show(listWarnings));
+
+  const waiting = world();
+  waiting.list.request(agyLocation);
+  waiting.list.dispose();
+  const running = world();
+  running.list.request(agyLocation);
+  running.timers[0].run();
+  running.list.dispose();
+  running.loads[0].resolve(some);
+  await settle();
+  running.list.request(agyLocation);
+  check('164 lista viva: al cerrar la app se cancela lo pedido y lo que llegue tarde no cuenta',
+    waiting.timers[0].cancelled && running.loads[0].signal.aborted && running.heard === 0 && running.list.current().models === ANTIGRAVITY_MODEL_OPTIONS && running.timers.length === 1);
+
+  // El pedido de verdad, contra una CLI de mentira.
+  const said = path.join(root, 'agy-models.json');
+  const fakeAgy = path.join(root, 'fake-agy-models.mjs');
+  await writeFile(fakeAgy, [
+    "import { writeFileSync } from 'node:fs';",
+    'const [mode, ...args] = process.argv.slice(2);',
+    "const log = args[args.indexOf('--log-file') + 1];",
+    "if (args.includes('--log-file')) writeFileSync(log, 'cuenta: alguien\\n');",
+    `writeFileSync(${JSON.stringify(said)}, JSON.stringify({ pid: process.pid, args, cwd: process.cwd(), env: Object.keys(process.env) }));`,
+    "process.stderr.write('Fetching available models...\\n');",
+    `if (mode === 'ok' || mode === 'fails') process.stdout.write(${JSON.stringify(AGY_MODELS)});`,
+    "if (mode === 'fails') process.exitCode = 1;",
+    "if (mode === 'signed-out') process.stdout.write('Please sign in to view available models.\\n');",
+    // Mucho mas que lo que espera el chequeo, y aun asi se va solo.
+    "if (mode === 'hangs') setTimeout(() => undefined, 30_000);",
+    "if (mode === 'reads') { process.stdin.resume(); process.stdin.on('end', () => process.stdout.write('uno\\tUno (Low)\\n')); }",
+  ].join('\n'));
+  const fake = (mode) => ({ resolvedPath: process.execPath, file: process.execPath, prefixArgs: [fakeAgy, mode], version: '1.6.4' });
+  const report = async () => JSON.parse(await readFile(said, 'utf8'));
+  /** Lo que da `promise`, o 'tarde' si no llego en 8 s: lo que corta la app no espera al plazo de la CLI. */
+  const soon = async (promise) => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((resolve) => { timer = setTimeout(resolve, 8_000, 'tarde'); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const modelsDir = appPaths.cliModelsTempDir();
+  const logsDir = appPaths.cliLogsTempDir();
+  const logsBefore = show(await listing(logsDir));
+  check('164 pedido: la lista que imprime', same(await loadAntigravityModels(fake('ok')), rows));
+  const asked = await report();
+  const safe = /^[A-Za-z0-9_.:\\/-]+$/.test(logsDir);
+  check('164 pedido: `models`, con su log aparte antes del subcomando',
+    asked.args.at(-1) === 'models' && (safe ? asked.args.length === 3 && asked.args[0] === '--log-file' && path.dirname(asked.args[1]) === logsDir && UUID_LOG.test(path.basename(asked.args[1])) : asked.args.length === 1), show(asked.args));
+  check('164 pedido: su log trae la cuenta, y se borra al terminar', show(await listing(logsDir)) === logsBefore, show(await listing(logsDir)));
+  check('164 pedido: desde una carpeta vacia de la app, no la del proyecto ni la del servidor',
+    realpathSync.native(asked.cwd) === realpathSync.native(modelsDir) && modelsDir === path.join(os.tmpdir(), 'agent-workbench', 'agy-models') && same(await listing(modelsDir), []), show(asked.cwd));
+  const known = new Set(Object.keys(process.env).map((key) => key.toUpperCase()));
+  check('164 pedido: el entorno no gana ninguna variable', asked.env.every((key) => known.has(key.toUpperCase()) || key === '__CF_USER_TEXT_ENCODING'), show(asked.env.filter((key) => !known.has(key.toUpperCase()))));
+  const spacedTemp = [process.env['TEMP'], process.env['TMP'], process.env['TMPDIR']];
+  process.env['TEMP'] = process.env['TMP'] = process.env['TMPDIR'] = path.join(root, 'tmp con espacio');
+  const spaced = await loadAntigravityModels(fake('ok'));
+  [process.env['TEMP'], process.env['TMP']] = spacedTemp;
+  if (spacedTemp[2] === undefined) delete process.env['TMPDIR']; else process.env['TMPDIR'] = spacedTemp[2];
+  check('164 pedido: por un shim, una ruta con espacios no va a la linea de comando', same(spaced, rows) && same((await report()).args, ['models']), show((await report()).args));
+  const [failed, signedOut, stuck, reads, absent] = await Promise.all([
+    loadAntigravityModels(fake('fails')), loadAntigravityModels(fake('signed-out')), soon(loadAntigravityModels(fake('hangs'), { timeoutMs: 700 })),
+    loadAntigravityModels(fake('reads')), loadAntigravityModels({ ...agyLocation, file: path.join(root, 'no-existe') }),
+  ]);
+  check('164 pedido: si termina mal, sin sesion, si no contesta o no esta, no hay lista', failed === null && signedOut === null && stuck === null && absent === null, show([failed, signedOut, stuck, absent]));
+  check('164 pedido: no espera nada del teclado', same(reads, [{ slug: 'uno', label: 'Uno (Low)' }]), show(reads));
+  await rm(said, { force: true });
+  const closing = new AbortController();
+  const cut = loadAntigravityModels(fake('hangs'), { signal: closing.signal });
+  await waitFor(async () => (await readFile(said, 'utf8').catch(() => '')).endsWith('}'), 10_000);
+  const { pid } = await report();
+  closing.abort();
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  check('164 pedido: al cerrar la app, el proceso se va', (await soon(cut)) === null && (await waitFor(() => !alive(), 5_000)));
+
+  // El adaptador: cuando la pide y a quien le avisa.
+  const token = 'abcdef12-1234-4234-8234-123456789b01';
+  const open = async (listWorld) => {
+    const adapter = createAntigravityAdapter({
+      platform: 'win32', locate: async () => agyLocation, modelList: listWorld.list, settingsSignal: { subscribe: () => () => undefined, dispose: () => undefined },
+    });
+    await adapter.locate();
+    await adapter.prepare();
+    return adapter;
+  };
+  const spawned = { terminalId: 'term-0164', sessionId: '', cwd: 'C:\\p', resumed: false, pid: 4243, launchedAt: Date.now(), launchToken: token, readOutput: () => '', write: () => true, onDone: () => undefined, reportSessionId: () => undefined };
+  const live = world();
+  const adapter = await open(live);
+  const before = adapter.capabilities;
+  check('164 adaptador: arrancar la app no se la pide a la CLI', live.timers.length === 0 && [true, false].some((active) => before === antigravityCapabilitiesForVersion('1.6.4', active)));
+  let changes = 0;
+  const stopChanges = adapter.subscribeChanges(() => { changes += 1; });
+  const hook = adapter.onSpawned(spawned);
+  check('164 adaptador: abrir una pestana si', live.timers.length === 1);
+  await live.answer(some);
+  const now = adapter.capabilities;
+  check('164 adaptador: la lista de la cuenta reemplaza la fija, y nada mas cambia',
+    changes === 1 && now.models.length === 1 && now.efforts.length === 2 && same({ ...now, models: 0, efforts: 0 }, { ...before, models: 0, efforts: 0 }), show([changes, now.models]));
+  stopChanges();
+  hook.cancel();
+  adapter.dispose();
+  check('164 adaptador: al cerrarse suelta la lista', (() => { live.at = 99 * HOUR; live.list.request(agyLocation); return live.timers.length === 1; })());
+
+  const retry = world();
+  const retried = await open(retry);
+  const retryHook = retried.onSpawned(spawned);
+  await retry.answer(null);
+  const asksBefore = retry.timers.length;
+  await writeFile(cliLogPathFor(token), `x] Created conversation ${U(981)}\n`);
+  retryHook.onSubmitted('hola');
+  check('164 adaptador: si no salio (sin sesion, sin red), se vuelve a pedir con el primer mensaje', asksBefore === 1 && (await waitFor(() => retry.timers.length === 2, 5_000)), show(retry.timers.length));
+  retryHook.cancel();
+  retried.dispose();
+
+  // Los limites del plan, cada uno con su cuota.
+  const quotaDir = appPaths.agentStatusDir('antigravity');
+  await mkdir(quotaDir, { recursive: true });
+  const resetsAt = Date.now() + HOUR;
+  await writeFile(path.join(quotaDir, `${U(982)}.json`), JSON.stringify({ v: 2, at: Date.now(), conversationId: U(982), planLimits: ['gemini-5h', '3p-5h'].map((id, index) => ({ id, minutes: 300, usedPercent: index + 1, resetsAt, observedAt: Date.now() })) }));
+  const metered = await open(world());
+  const stopLimits = metered.planLimits.subscribe(() => undefined);
+  await waitFor(() => metered.planLimits.current().length >= 2, 5_000);
+  const quotas = Object.fromEntries(metered.planLimits.current().map(({ id, group }) => [id, group ?? null]));
+  check('164 cuotas: cada ventana del plan dice de cual es', quotas['gemini-5h'] === 'Gemini' && quotas['3p-5h'] === 'Claude / GPT', show(quotas));
+  stopLimits();
+  metered.dispose();
 }
 
 await rm(root, { recursive: true, force: true });

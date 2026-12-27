@@ -29,6 +29,7 @@ import {
   effortCommand,
   modelCommand,
   modelOptionLabel,
+  modelValueFor,
   type EffortOption,
   type ModelOption,
 } from '@agent-workbench/shared';
@@ -138,9 +139,9 @@ export function AgentControls({
   onCommand,
 }: AgentControlsProps): JSX.Element {
   const option = models === null ? null : modelOptionIn(models, model);
-  const availableEfforts = effortUsesModel && option?.supportedEfforts
-    ? efforts?.filter((entry) => option.supportedEfforts?.includes(entry.value)) ?? null
-    : efforts;
+  // Solo los niveles del modelo que corre, si su CLI los dice. Uno sin ninguno no dibuja el combo.
+  const supported = option?.supportedEfforts;
+  const availableEfforts = supported === undefined ? efforts : (efforts?.filter((entry) => supported.includes(entry.value)) ?? null);
   // Un modelo que no esta en la tabla igual se muestra, con su nombre crudo:
   // se vio un `gpt-5.6-terra` en una sesion importada.
   const unknown = option === null && model !== null;
@@ -153,7 +154,8 @@ export function AgentControls({
           value={option?.value ?? ''}
           disabled={disabled}
           onChange={(event) => {
-            if (event.target.value.length > 0) onCommand(modelCommand(event.target.value));
+            const chosen = models.find((entry) => entry.value === event.target.value);
+            if (chosen !== undefined) onCommand(modelCommand(modelValueFor(chosen, effort)));
           }}
           title={
             model === null
@@ -186,7 +188,7 @@ export function AgentControls({
         </select>
       )}
 
-      {availableEfforts !== null && (
+      {availableEfforts !== null && availableEfforts.length > 0 && (
         <select
           className="agent-select"
           value={effort ?? ''}

@@ -32,6 +32,8 @@ import {
 interface PlanMeterProps {
   /** Lo que se sabe de la cuenta de la CLI de la pestana; [] si nada. */
   windows: readonly PlanLimitWindow[];
+  /** La cuota del modelo que corre, en una cuenta con mas de una; null si no se sabe o hay una sola. */
+  group?: string | null;
   /**
    * Como esta la status line que publica los limites, en la CLI que solo los
    * publica por ahi (`AgentInfo.planLimitsSetup`); null en las demas.
@@ -41,7 +43,7 @@ interface PlanMeterProps {
   onConfigure?: () => void;
 }
 
-export function PlanMeter({ windows, setupState, onConfigure }: PlanMeterProps): JSX.Element | null {
+export function PlanMeter({ windows, group = null, setupState, onConfigure }: PlanMeterProps): JSX.Element | null {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -50,7 +52,7 @@ export function PlanMeter({ windows, setupState, onConfigure }: PlanMeterProps):
     return () => window.clearInterval(timer);
   }, [windows]);
 
-  const view = planMeterView(windows, now);
+  const view = planMeterView(windows, now, group);
 
   if (view === null) {
     const idle = planIdleState(setupState);

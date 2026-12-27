@@ -404,7 +404,9 @@ used and when they reset:
   subscription plan, not with an API key.
 - **Codex** needs nothing: it writes them in its own history.
 - **Antigravity CLI** shows them with its
-  [status line](#antigravity-cli-status-line).
+  [status line](#antigravity-cli-status-line). Its Gemini models have their own
+  limits, and Claude and GPT models have others: the meter shows the ones of the
+  model in use. Hover over it to see them all.
 - **OpenCode and Pi** don't publish them.
 
 The Claude Code status line runs a small script kept in the app's own folder.
@@ -487,7 +489,11 @@ The pickers in the conversation bar depend on the CLI:
   first. If the app says the CLI doesn't offer that mode right now, it has
   usually just opened, and one of its modes takes a few seconds to show up: try
   again. If it says the mode couldn't be confirmed, it stopped rather than
-  guess: change it yourself in the **CLI** tab, with Shift+Tab.
+  guess: change it yourself in the **CLI** tab, with Shift+Tab. The models are
+  your account's, and the app asks the CLI for them when you open a tab: a new
+  one can take a few seconds to show up. The effort picker offers the levels of
+  the model in use, and doesn't show if it has none. Changing the model keeps
+  the level, or the closest one the new model has.
 - **Pi**: the model and the thinking level. Pi has no permission modes.
 - **OpenCode**: none in the app; use the CLI's own commands.
 
@@ -1451,6 +1457,13 @@ file explorer.
 - **If an Antigravity tab's own log doesn't show up**, the app reads the CLI's
   `log/cli-*.log` files, which contain your messages and the account's email,
   only to find the conversation's id, and without keeping any line.
+- **Opening an Antigravity tab asks the CLI for your account's models**
+  (`agy models`), to fill the model picker: a few seconds after the tab opens,
+  the first time after you start the app and then at most once every six hours.
+  As in any run of the CLI, the MCP servers you set up in it start too; it all
+  ends within seconds. It sends no message and uses none of your quota. The log
+  of that run, which has the account's email, goes to the app's temp folder and
+  is deleted right after.
 - **With OpenCode, the app runs a local OpenCode server** (`opencode serve`)
   while you have OpenCode tabs open, and five minutes after. It listens on
   `127.0.0.1`, on a random port, with a different password on every start; the

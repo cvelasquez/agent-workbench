@@ -49,6 +49,13 @@ one is discarded even if it's more convenient.
   run to find it.** `pi --version` touches Pi's own folder before printing, so
   the version is read from the `package.json` of the installed package, which
   also tells Pi apart from any other program called `pi`.
+- **Antigravity CLI is also asked for the account's models** (`agy models`),
+  a list that depends on the plan and changes on its own. It starts the whole
+  CLI, the user's MCP servers included, so it never runs when the app starts:
+  only once a tab of that CLI has been open for five seconds, and at most every
+  six hours. It runs in an empty temp folder, with its log apart, which carries
+  the account's email and is deleted when it ends. Until there's a list, or if
+  there's none, the picker offers the one the app was built with.
 - The CLIs aren't patched or wrapped in a way that alters their behavior.
   Launching a subcommand the CLI itself documents is using it, not wrapping it.
 
@@ -436,8 +443,9 @@ touch credentials.
   worktree of that repository) and comparing them with their base in Changes.
   Removing, merging and returning notes only ever come from this PC's own
   registry.
-- The system temp folder: pasted images and attachments, per-tab CLI logs,
-  temporary database copies, and the object folder of a branch's conflict
+- The system temp folder: pasted images and attachments, per-tab CLI logs, the
+  log of Antigravity's model list while it's read and the empty folder it's read
+  from, temporary database copies, and the object folder of a branch's conflict
   check (`git merge-tree` writes its objects there instead of the repository,
   and the folder is deleted when it finishes). On Windows, also the scratch
   files of the PowerShell that names who holds a separate branch's folder,

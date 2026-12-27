@@ -47,12 +47,10 @@ import { FileStampSignal } from './catalog-signal.js';
 import {
   ANTIGRAVITY_AUTO_MODE_CYCLE,
   ANTIGRAVITY_COMMAND,
-  ANTIGRAVITY_EFFORT_OPTIONS,
   ANTIGRAVITY_INSTALL_URL,
   ANTIGRAVITY_LABEL,
   ANTIGRAVITY_LAUNCH_MODE,
   ANTIGRAVITY_MODE_CYCLE,
-  ANTIGRAVITY_MODEL_OPTIONS,
   ANTIGRAVITY_TRUST_DIALOG,
   CONVERSATION_ID_PATTERN,
 } from './constants.js';
@@ -61,7 +59,9 @@ import { createAntigravityHistory } from './history.js';
 import { toCliMode } from './mode-names.js';
 import { readAntigravityMode } from './mode-screen.js';
 import { splitModelLabel } from './model-label.js';
-import { geminiHome, settingsPath } from './paths.js';
+import { AntigravityModelList } from './model-list.js';
+import { ANTIGRAVITY_EFFORT_OPTIONS, ANTIGRAVITY_MODEL_OPTIONS, quotaGroupOfWindow } from './models.js';
+import { geminiHome, reachesCli, settingsPath } from './paths.js';
 import { createAntigravityQuestionScreen } from './question-screen.js';
 import { CLEAR_LINE, createAntigravityQueueEdit, readAntigravityQueueScreen } from './queue-edit.js';
 import { antigravityReadyScreen } from './ready-screen.js';
@@ -94,9 +94,6 @@ export const SETTINGS_POLL_INTERVAL_MS = 2_000;
 /** El token que pone el registro: un uuid. Otro valor no nombra ningun archivo. */
 const LAUNCH_TOKEN_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Una ruta que `cmd.exe /c` pasa entera sin comillas. */
-const SHIM_SAFE_PATH = /^[A-Za-z0-9_.:\\/-]+$/;
-
 /**
  * Lo que la interfaz dibuja para esta CLI sin la status line. El chequeo lo
  * compara contra un literal: una capacidad que se prende sin medirla promete
@@ -119,6 +116,7 @@ export const ANTIGRAVITY_BASE_CAPABILITIES: AgentCapabilities = {
     approvesPendingOnCycle: true,
   },
   codexPermissions: false,
+  // Hasta que la CLI diga los de la cuenta (`AntigravityModelList`).
   models: ANTIGRAVITY_MODEL_OPTIONS,
   efforts: ANTIGRAVITY_EFFORT_OPTIONS,
   questionCards: true,
@@ -318,13 +316,16 @@ export interface AntigravityAdapterOptions {
   statusIntervalMs?: number;
   /** El aviso de cambios de `settings.json`. Por defecto, un sondeo de `stat` cada 2 s. */
   settingsSignal?: { subscribe(listener: (file: string) => void): () => void; dispose(): void };
+  /** Los modelos de la cuenta. Por defecto, los que diga la CLI. */
+  modelList?: AntigravityModelList;
 }
 
 export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}): AgentAdapter {
   const platform = options.platform ?? process.platform;
   const store = options.store ?? new AntigravityStatusStore();
+  const modelList = options.modelList ?? new AntigravityModelList();
   let state: StatusLineState = 'missing';
-  let locatedVersion: string | null = null;
+  let located: CliLocation | null = null;
   /** true despues de `prepare`: recien ahi la app puede escribir en su carpeta por esta CLI. */
   let prepared = false;
   const isActive = (): boolean => state === 'active';
@@ -337,7 +338,7 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
     status line guarda la cuota en el mismo registro de cada conversacion. Sin
     la status line no hay registros, y no hay medidor del plan.
   */
-  const planLimits = new PlanLimitsRecordDir(() => agentStatusDir('antigravity'));
+  const planLimits = new PlanLimitsRecordDir(() => agentStatusDir('antigravity'), { groupOf: quotaGroupOfWindow });
 
   const scriptPath = (): string => statusLineScriptPath(integrationsDir());
 
@@ -362,7 +363,9 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
     command: ANTIGRAVITY_COMMAND,
     installUrl: ANTIGRAVITY_INSTALL_URL,
     get capabilities(): AgentCapabilities {
-      return antigravityCapabilitiesForVersion(locatedVersion, isActive());
+      const base = antigravityCapabilitiesForVersion(located?.version ?? null, isActive());
+      const choices = modelList.current();
+      return choices.models === base.models ? base : { ...base, ...choices };
     },
     input: ANTIGRAVITY_INPUT,
     nativeVoiceDictation: ANTIGRAVITY_VOICE_DICTATION,
@@ -370,9 +373,8 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
 
     // `--version` no crea nada en el home (medido).
     locate: async () => {
-      const location = await (options.locate?.() ?? locateCommand(ANTIGRAVITY_COMMAND));
-      locatedVersion = location?.version ?? null;
-      return location;
+      located = await (options.locate?.() ?? locateCommand(ANTIGRAVITY_COMMAND));
+      return located;
     },
 
     missingMessage: () => commandNotFoundMessage(ANTIGRAVITY_COMMAND, ANTIGRAVITY_INSTALL_URL),
@@ -395,7 +397,7 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
         throw new Error('Invalid Antigravity CLI conversation id.');
       }
       let logPath = cliLogPathFor(input.launchToken);
-      if (logPath !== null && input.location.prefixArgs.length > 0 && !SHIM_SAFE_PATH.test(logPath)) {
+      if (logPath !== null && !reachesCli(input.location, logPath)) {
         console.warn(
           "[antigravity] the CLI runs through a shim and the temp folder has characters that cmd /c cuts: without its own log, a new tab doesn't discover its conversation or see a /clear.",
         );
@@ -453,6 +455,11 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
       (R9) o la limpieza de 7 dias.
     */
     onSpawned(context: SpawnedContext): LaunchHook {
+      // Los modelos de la cuenta (§12.23). Al abrir una pestana, y otra vez con su conversacion por si no salio.
+      const askForModels = (): void => {
+        if (located !== null) modelList.request(located);
+      };
+      askForModels();
       let current: string | null = null;
       const bind = (conversationId: string): void => {
         if (current !== null && current !== conversationId) {
@@ -475,6 +482,7 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
         initialId: current,
         label: context.terminalId.slice(0, 8),
         onConversation: (conversationId) => {
+          askForModels();
           bind(conversationId);
           context.reportSessionId(conversationId);
         },
@@ -556,24 +564,30 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
         settingsPath: settingsPath(),
         scriptPath: script,
         fragment: statusLineFragment(script, platform),
-        ...(protectsOwnFolderVersion(locatedVersion) ? { ownAgentBlocked: true as const } : {}),
+        ...(protectsOwnFolderVersion(located?.version ?? null) ? { ownAgentBlocked: true as const } : {}),
       };
     },
 
     refreshSetup,
 
     subscribeChanges(listener: () => void): () => void {
-      return settingsSignal.subscribe(() => {
+      const stopModels = modelList.subscribe(listener);
+      const stopSettings = settingsSignal.subscribe(() => {
         void refreshSetup().then((changed) => {
           if (changed) listener();
         });
       });
+      return () => {
+        stopModels();
+        stopSettings();
+      };
     },
 
     dispose: () => {
       for (const watcher of watchers) watcher.dispose();
       watchers.clear();
       settingsSignal.dispose();
+      modelList.dispose();
       status.dispose();
       planLimits.dispose();
     },

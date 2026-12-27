@@ -12,6 +12,9 @@
  *  3. **Al 90 % o mas, el numero en rojo.** La barra usa los umbrales del
  *     medidor de contexto (75 y 90).
  *
+ * Y una cuarta desde el 26-12-2026: en una cuenta con mas de una cuota se dibuja
+ * la del modelo que corre. Las demas no lo frenan; el titulo las dice igual.
+ *
  * Una ventana que ya se reinicio no se muestra: la CLI tampoco la publica.
  */
 
@@ -45,7 +48,7 @@ export interface PlanMeterView {
   shown: PlanLimitWindow[];
   /** La que queda cuando solo cabe una (regla 2). */
   priorityId: string;
-  /** Todas las vigentes, para el titulo. */
+  /** Todas las vigentes, para el titulo: primero las que valen para el modelo que corre. */
   all: PlanLimitWindow[];
 }
 
@@ -60,16 +63,26 @@ function byLength(a: PlanLimitWindow, b: PlanLimitWindow): number {
  * Que ventanas dibujar a la hora `now`, o null si no hay ninguna vigente. Dos
  * ventanas de la misma duracion (dos cuotas semanales) ocupan un solo lugar: el
  * de la mas usada.
+ *
+ * `group` es la cuota del modelo que corre (`ModelOption.quotaGroup`): de las que
+ * dicen de cual son, solo las suyas. Sin saberla, o si la CLI no la publica, todas.
  */
-export function planMeterView(windows: readonly PlanLimitWindow[], now: number): PlanMeterView | null {
-  const all = livePlanWindows(windows, now).sort(byLength);
-  if (all.length === 0) return null;
+export function planMeterView(
+  windows: readonly PlanLimitWindow[],
+  now: number,
+  group: string | null = null,
+): PlanMeterView | null {
+  const known = group !== null && windows.some((window) => window.group === group);
+  const isOwn = (window: PlanLimitWindow): boolean => !known || window.group === undefined || window.group === group;
+  const live = livePlanWindows(windows, now).sort(byLength);
+  const own = live.filter(isOwn);
+  const all = [...own, ...live.filter((window) => !isOwn(window))];
 
   const byLengthSlot = new Map<string, PlanLimitWindow>();
-  for (const window of all) {
+  for (const window of own) {
     const slot = window.minutes === null ? `id:${window.id}` : `m:${window.minutes}`;
-    const known = byLengthSlot.get(slot);
-    if (known === undefined || window.usedPercent > known.usedPercent) byLengthSlot.set(slot, window);
+    const other = byLengthSlot.get(slot);
+    if (other === undefined || window.usedPercent > other.usedPercent) byLengthSlot.set(slot, window);
   }
   const distinct = [...byLengthSlot.values()].sort(byLength);
   const first = distinct[0];
@@ -117,15 +130,20 @@ function resetMoment(resetsAt: number, now: number): string {
   return `${formatDate(resetsAt)} ${formatTime(resetsAt)}`;
 }
 
-/** El titulo del medidor: una linea por ventana vigente, y cuando llego el ultimo dato. */
+/**
+ * El titulo del medidor: una linea por ventana vigente, y cuando llego el ultimo
+ * dato. Con mas de una cuota, cada linea dice de cual es.
+ */
 export function planMeterTitle(view: PlanMeterView, now: number): string {
+  const namesQuota = new Set(view.all.map((window) => window.group)).size > 1;
   const lines = view.all.map((window) => {
     const used = t('plan.used', { percent: planPercentText(window.usedPercent) });
     const reset =
       window.resetsAt === null
         ? t('plan.noReset')
         : t('plan.resetsIn', { time: formatTimeLeft(window.resetsAt - now), at: resetMoment(window.resetsAt, now) });
-    return `${planWindowLabel(window)}: ${used} · ${reset}`;
+    const quota = namesQuota && window.group !== undefined ? `${window.group} · ` : '';
+    return `${quota}${planWindowLabel(window)}: ${used} · ${reset}`;
   });
   const newest = Math.max(...view.all.map((window) => window.observedAt));
   lines.push(t('plan.observed', { when: formatWhen(newest, now) }));

@@ -34,13 +34,14 @@ import { unlinkSync } from 'node:fs';
 import { readFile, readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  EFFORT_OPTIONS,
   EMPTY_CONTEXT_USAGE,
   type ContextUsage,
   type PermissionMode,
 } from '@agent-workbench/shared';
 import { agentStatusDir } from '../../paths.js';
 import type { AgentStatus, StatusSource } from '../adapter.js';
-import { ANTIGRAVITY_EFFORT_OPTIONS, CONVERSATION_ID_PATTERN } from './constants.js';
+import { CONVERSATION_ID_PATTERN } from './constants.js';
 import { fromCycleMode } from './mode-names.js';
 import { splitModelLabel } from './model-label.js';
 import type { FollowerStatusLine } from './session-follower.js';
@@ -219,12 +220,12 @@ export function usageFromRecord(record: StatusRecord, base: ContextUsage): Conte
 /**
  * El esfuerzo que publica la status line, en el acto (R27-5): el historial lo
  * dice recien con el mensaje siguiente. `model.effort` si es uno de los niveles
- * del combo; si no, el parentesis de la etiqueta, igual que `defaults`. null si
+ * que se conocen; si no, el parentesis de la etiqueta, igual que `defaults`. null si
  * ninguno lo dice: un modelo sin niveles no inventa uno.
  */
 function effortOfRecord(record: StatusRecord, label: string | null): string | null {
   const declared = record.model.effort?.trim().toLowerCase() ?? '';
-  if (ANTIGRAVITY_EFFORT_OPTIONS.some((option) => option.value === declared)) return declared;
+  if (EFFORT_OPTIONS.some((option) => option.value === declared)) return declared;
   return label === null ? null : splitModelLabel(label).effort;
 }
 

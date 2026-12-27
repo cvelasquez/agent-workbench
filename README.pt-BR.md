@@ -595,7 +595,7 @@ no [`ARCHITECTURE.md`](ARCHITECTURE.md#4-what-is-read-from-each-cli).
 <details>
 <summary>As letras miúdas: rastros, variáveis de ambiente e o que o app grava</summary>
 
-**Três rastros que vale a pena conhecer:**
+**Quatro rastros que vale a pena conhecer:**
 
 - **Ler o banco do OpenCode** faz o que o SQLite faz com qualquer leitor: cria os
   arquivos `-wal` e `-shm` dele se não existirem e atualiza a data do `-shm`. O
@@ -603,6 +603,13 @@ no [`ARCHITECTURE.md`](ARCHITECTURE.md#4-what-is-read-from-each-cli).
 - **Se o log próprio de uma aba do Antigravity não aparecer**, o app lê os
   arquivos `log/cli-*.log` da CLI, que contêm as suas mensagens e o e-mail da
   conta, só para encontrar o id da conversa, e sem guardar nenhuma linha.
+- **Ao abrir uma aba do Antigravity, o app pede à CLI os modelos da sua conta**
+  (`agy models`), para preencher o seletor de modelo: alguns segundos depois de
+  abri-la, na primeira vez desde que você inicia o app e, depois, no máximo uma
+  vez a cada seis horas. Como em toda execução da CLI, os servidores MCP que você
+  configurou nela também iniciam; tudo termina em poucos segundos. Nenhuma
+  mensagem é enviada e nada da sua cota é usado. O log dessa execução, que traz o
+  e-mail da conta, vai para a pasta temporária do app e é apagado logo em seguida.
 - **Com o OpenCode, o app roda um servidor local do OpenCode**
   (`opencode serve`): um só, desde que você abre a primeira aba do OpenCode até
   cinco minutos depois de fechar a última, ou até você fechar o app. Ele escuta

@@ -195,6 +195,14 @@ export function cliLogsTempDir(): string {
 }
 
 /**
+ * Desde donde se le pide a Antigravity CLI la lista de modelos (`agy models`):
+ * una carpeta vacia, y no la de un proyecto, que tiene su propia configuracion.
+ */
+export function cliModelsTempDir(): string {
+  return path.join(tmpdir(), 'agent-workbench', 'agy-models');
+}
+
+/**
  * Lo que la app instala para que una CLI le cuente algo: hoy, el script de la
  * status line de Antigravity CLI. Vive en la carpeta propia porque el usuario lo
  * nombra en la configuracion de la CLI, y tiene que estar ahi en cada arranque.

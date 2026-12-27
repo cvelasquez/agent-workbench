@@ -12,7 +12,7 @@
  */
 
 import { AGENT_IDS, type AgentId } from './agents.js';
-import { asArrayFiltered, asFiniteNumber, asLiteral, asRecord } from './validation.js';
+import { asArrayFiltered, asFiniteNumber, asLiteral, asRecord, asShortText } from './validation.js';
 
 /** Cuanto duran las ventanas que se conocen, en minutos. */
 export const PLAN_WINDOW_MINUTES = {
@@ -46,6 +46,11 @@ export interface PlanLimitWindow {
    * no puede pisar lo que otra acaba de medir.
    */
   observedAt: number;
+  /**
+   * De que cuota es, tal como se muestra, en una cuenta con mas de una: cada
+   * modelo gasta de la suya (`ModelOption.quotaGroup`). Ausente: hay una sola.
+   */
+  group?: string;
 }
 
 /** Lo que se sabe de los limites de una CLI. */
@@ -69,7 +74,8 @@ export function parsePlanLimitWindow(value: unknown): PlanLimitWindow | null {
   const rawResets = record['resetsAt'];
   const resetsAt = rawResets === null ? null : asFiniteNumber(rawResets);
   if (rawResets !== null && (resetsAt === null || resetsAt <= 0)) return null;
-  return { id, minutes, usedPercent, resetsAt, observedAt };
+  const group = asShortText(record['group']);
+  return { id, minutes, usedPercent, resetsAt, observedAt, ...(group === null ? {} : { group }) };
 }
 
 /** Las ventanas de una lista, sin las que no se entienden, con tope. null si no es una lista. */
@@ -148,6 +154,7 @@ export function samePlanWindows(a: readonly PlanLimitWindow[], b: readonly PlanL
     return (
       other !== undefined &&
       window.id === other.id &&
+      window.group === other.group &&
       window.minutes === other.minutes &&
       window.usedPercent === other.usedPercent &&
       window.resetsAt === other.resetsAt &&

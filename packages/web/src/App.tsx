@@ -16,6 +16,7 @@ import {
   effortInUse,
   effortShown,
   instructionsFileFor,
+  modelOptionIn,
   modelShown,
   queueReturnedText,
   stoppedEarlyText,
@@ -945,6 +946,9 @@ export function App(): JSX.Element {
   */
   // Hito 61: antes de la primera respuesta, el modelo con que la app empezo la conversacion gana a la configuracion.
   const currentModel = modelShown(observedModel, activeTerminal?.launchModel, conversation.defaults.model);
+  // De que cuota del plan gasta ese modelo, en la CLI que tiene mas de una (§6.37): es la que muestra el medidor.
+  const planGroup =
+    activeControls.models === null ? null : (modelOptionIn(activeControls.models, currentModel)?.quotaGroup ?? null);
   // Hito 60: antes de la primera respuesta, el esfuerzo con que la app lanzo la CLI gana a su configuracion.
   const currentEffort = effortShown(observedEffort, activeTerminal?.launchEffort, conversation.defaults.effort);
   // Con que esfuerzo abren las pestanas siguientes de esta CLI, si Ajustes eligio uno: lo dice el titulo del combo.
@@ -1857,6 +1861,7 @@ export function App(): JSX.Element {
           clock={activeTerminalId === null ? null : (threadSignals.clocks.get(activeTerminalId) ?? null)}
           takeNotice={sound.takeNotice}
           planWindows={activePlanWindows}
+          planGroup={planGroup}
           planSetupState={activePlanSetup?.state ?? null}
           onConfigurePlanLimits={activePlanSetup === null ? undefined : () => setPlanLimitsDialogVisible(true)}
           compactAction={compactAction}

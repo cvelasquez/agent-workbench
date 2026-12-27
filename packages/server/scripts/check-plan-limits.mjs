@@ -167,6 +167,12 @@ function runProcess(file, args, input, env = process.env) {
     livePlanWindows([win('a', 1, NOW, { resetsAt: NOW - 1 }), win('b', 1, NOW, { resetsAt: null }), win('c', 1, NOW)], NOW).map((w) => w.id).join() === 'b,c');
   check('1.7 samePlanWindows compara todo', samePlanWindows([good], [{ ...good }]) && !samePlanWindows([good], [{ ...good, observedAt: NOW + 1 }]));
 
+  // 26-12-2026 (§6.37): una CLI con mas de una cuota dice de cual es cada ventana.
+  check('1.10 la cuota de una ventana viaja, y una que no se entiende se va sola',
+    same(parsePlanLimitWindow({ ...good, group: 'Gemini' }), { ...good, group: 'Gemini' }) &&
+    ['', 7, null, 'x'.repeat(65), 'a\nb'].every((group) => same(parsePlanLimitWindow({ ...good, group }), good)));
+  check('1.10 y cambiar de cuota es un cambio', !samePlanWindows([good], [{ ...good, group: 'Gemini' }]) && samePlanWindows([{ ...good, group: 'Gemini' }], [{ ...good, group: 'Gemini' }]));
+
   const message = shared.parseServerMessage(JSON.stringify({ type: 'plan.limits', limits: [{ agent: 'codex', windows: [good] }, { agent: 'otra-cli', windows: [good] }] }));
   check('1.8 plan.limits: se lee, sin la CLI que no se conoce', message?.type === 'plan.limits' && message.limits.length === 1 && message.limits[0].agent === 'codex');
   check('1.8 plan.limits sin lista no dice nada', shared.parseServerMessage(JSON.stringify({ type: 'plan.limits' })) === null);
@@ -228,6 +234,15 @@ function runProcess(file, args, input, env = process.env) {
   check('2.4 un registro de hace mas de 8 dias no se lee', source.current().length === 0, show(source.current()));
   stopSource();
   source.dispose();
+
+  const quotaDir = path.join(root, 'quota-records');
+  await mkdir(quotaDir, { recursive: true });
+  await writeFile(path.join(quotaDir, `${id(1)}.json`), record([win('gemini-5h', 2, NOW, { minutes: 300 }), win('suelta', 9, NOW)]));
+  const grouped = new PlanLimitsRecordDir(() => quotaDir, { groupOf: (windowId) => (windowId.startsWith('gemini-') ? 'Gemini' : undefined) });
+  await grouped.tick();
+  check('2.8 el adaptador dice de que cuota es cada ventana; sin decirlo, ninguna',
+    same(grouped.current().map((w) => [w.id, 'group' in w ? w.group : '-']), [['gemini-5h', 'Gemini'], ['suelta', '-']]), show(grouped.current()));
+  grouped.dispose();
 
   check('2.5 planWindowsOfRecord: sin planLimits da [] y algo que no es un objeto, null',
     same(planWindowsOfRecord({ v: 1 }), []) && planWindowsOfRecord('x') === null);
@@ -547,6 +562,28 @@ const limits = (fiveHour, sevenDay) => ({
     planIdleState(null) === 'hidden' && planIdleState('active') === 'waiting' && planIdleState('missing') === 'configure' && planIdleState('other-command') === 'configure');
   check('6.10 los titulos sin ventanas', planSetupTitle('missing').includes('Configurar') && planSetupTitle('active').includes('primera respuesta'));
 
+  /*
+    26-12-2026: Antigravity tiene dos cuotas, la de los modelos de Google y la de los
+    demas, y el medidor mostraba la mas usada de las dos. Muestra la del modelo que corre.
+  */
+  const DAY = 24 * HOUR;
+  const google = [win('gemini-5h', 2, NOW, { minutes: 300, group: 'Gemini' }), win('gemini-weekly', 1, NOW, { minutes: 10080, resetsAt: NOW + 5 * DAY, group: 'Gemini' })];
+  const others = [win('3p-5h', 40, NOW, { minutes: 300, group: 'Claude / GPT' }), win('3p-weekly', 95, NOW, { minutes: 10080, resetsAt: NOW + 5 * DAY, group: 'Claude / GPT' })];
+  const quotaView = (group, windows = [...others, ...google]) => planMeterView(windows, NOW, group);
+  const drawn = (view) => (view === null ? null : [view.shown.map((w) => w.id), view.priorityId]);
+  check('6.19 con dos cuotas se dibuja la del modelo que corre, y solo esa avisa',
+    same(drawn(quotaView('Gemini')), [['gemini-5h', 'gemini-weekly'], 'gemini-5h']) && same(drawn(quotaView('Claude / GPT')), [['3p-5h', '3p-weekly'], '3p-weekly']), show([drawn(quotaView('Gemini')), drawn(quotaView('Claude / GPT'))]));
+  check('6.19 sin saber el modelo, o si su cuota no se publica, como siempre',
+    [undefined, null, 'Otra'].every((group) => same(quotaView(group), planMeterView([...others, ...google], NOW))) && same(drawn(quotaView(undefined)), [['3p-5h', '3p-weekly'], '3p-weekly']));
+  check('6.19 si la del modelo ya se reinicio, no se dibuja la otra en su lugar',
+    quotaView('Gemini', [...others, ...google.map((w) => ({ ...w, resetsAt: NOW - 1 }))]) === null &&
+    same(drawn(quotaView('Gemini', [...others, { ...google[0], resetsAt: NOW - 1 }, google[1]])), [['gemini-weekly'], 'gemini-weekly']));
+  check('6.19 una ventana sin cuota es de todos los modelos', same(drawn(quotaView('Gemini', [...others, google[1], five])), [['five_hour', 'gemini-weekly'], 'five_hour']));
+  const quotaTitle = planMeterTitle(quotaView('Gemini'), NOW).split('\n');
+  check('6.19 el titulo nombra las dos cuotas, primero la del modelo',
+    quotaTitle.length === 5 && ['Gemini · 5h: ', 'Gemini · Semana: ', 'Claude / GPT · 5h: ', 'Claude / GPT · Semana: ', 'Último dato'].every((start, index) => quotaTitle[index].startsWith(start)), show(quotaTitle));
+  check('6.19 con una sola cuota no la nombra', planMeterTitle(quotaView('Gemini', google), NOW).startsWith('5h: ') && !planMeterTitle(quotaView('Gemini', google), NOW).includes('Gemini'));
+
   // "Compactar": el comando de cada CLI y el umbral.
   check('6.11 las cinco CLIs compactan con /compact', Object.keys(AGENT_UI).every((agent) => compactCommandFor(agent) === '/compact') && compactCommandFor(null) === null);
   const meterSource = await readFile(path.join(WEB_SRC, 'ContextMeter.tsx'), 'utf8');
@@ -591,6 +628,17 @@ const limits = (fiveHour, sevenDay) => ({
     shared.parseContextUsage(JSON.parse(JSON.stringify(measuredUsage)))?.compacted === undefined &&
     shared.parseContextUsage({ ...measuredUsage, compacted: 'si' })?.compacted === undefined);
   const appSource = await readFile(path.join(WEB_SRC, 'App.tsx'), 'utf8');
+  const { PlanMeter } = await tsImport('../../web/src/PlanMeter.tsx', { parentURL: import.meta.url, tsconfig: path.join(WEB_SRC, '../tsconfig.json') });
+  const { createElement } = createRequire(path.join(WEB_SRC, 'PlanMeter.tsx'))('react');
+  const later = Date.now() + HOUR;
+  const live = [...others, ...google].map((w) => ({ ...w, resetsAt: later, observedAt: Date.now() }));
+  const renderPlan = (props) => renderToStaticMarkup(createElement(PlanMeter, { windows: live, setupState: 'active', ...props }));
+  const percents = (props) => [...renderPlan(props).matchAll(/>(\d+)\s?%</g)].map((match) => match[1]).join();
+  check('6.19 el medidor dibuja la cuota que le nombran', percents({ group: 'Gemini' }) === '2,1' && percents({ group: 'Claude / GPT' }) === '40,95' && percents({}) === '40,95', show([percents({ group: 'Gemini' }), percents({})]));
+  const threadSource = await readFile(path.join(WEB_SRC, 'ConversationView.tsx'), 'utf8');
+  check('6.19 la vista le pasa la del modelo a la vista en los dos lugares donde va',
+    /const planGroup =\s*activeControls\.models === null \? null : \(modelOptionIn\(activeControls\.models, currentModel\)\?\.quotaGroup \?\? null\);/.test(appSource) && /planGroup=\{planGroup\}/.test(appSource) &&
+    (threadSource.match(/<PlanMeter /g) ?? []).length === 2 && (threadSource.match(/<PlanMeter [^>]*group=\{planGroup\}/g) ?? []).length === 2);
   check('6.12 apagado sin CLI abierta, y con el agente trabajando o esperando; manda por sendCommand (sin tocar el borrador)',
     /!activeTerminal\.alive\s*\? t\('meter\.compactNoCli'\)/.test(appSource) &&
     /activeActivity === 'busy' \|\| activeActivity === 'waiting'/.test(appSource) &&

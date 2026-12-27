@@ -1,6 +1,6 @@
 /**
- * Datos de compatibilidad de Antigravity CLI: el comando, los modos, los
- * modelos y los nombres que usa esta app para lo suyo.
+ * Datos de compatibilidad de Antigravity CLI: el comando, los modos y los
+ * nombres que usa esta app para lo suyo. Los modelos, en `models.ts`.
  *
  * Son configuracion, no marca (regla 2.3). Todo medido el 14-09-2026 contra la
  * 1.2.2, con un home falso (hito 27, paso 0), y vuelto a medir con la 1.3.6 el
@@ -8,7 +8,7 @@
  * valor sale de la documentacion y no de una medicion, se dice.
  */
 
-import type { EffortOption, ModelOption, PermissionMode } from '@agent-workbench/shared';
+import type { PermissionMode } from '@agent-workbench/shared';
 
 /** Nombre del comando en el PATH. En Windows resuelve a un `agy.exe` real. */
 export const ANTIGRAVITY_COMMAND = 'agy';
@@ -47,54 +47,6 @@ export const ANTIGRAVITY_MODE_CYCLE: readonly PermissionMode[] = ['default', 'ac
  * ofrece se dice.
  */
 export const ANTIGRAVITY_AUTO_MODE_CYCLE: readonly PermissionMode[] = ['default', 'acceptEdits', 'auto', 'plan'];
-
-const model = (value: string, label: string): ModelOption => ({
-  value,
-  label,
-  family: label,
-  long: false,
-  window: null,
-});
-
-/**
- * Los modelos de `agy models`, tal cual y en su orden.
- *
- * `value` es el slug **con** el esfuerzo: medido, `/model gemini-3.8-flash`
- * falla pidiendo el esfuerzo ("available: low, medium, high") y
- * `/model gemini-3.8-flash-low` funciona. La familia es la etiqueta completa,
- * porque es lo que la CLI escribe de vuelta (en `settings.json`, en el aviso de
- * cambio de modelo del historial y en la status line): `Gemini Helium (Low)`.
- * Dos avisos: `/model` y `/effort` **guardan** el elegido como predeterminado de
- * la CLI, y la lista es la de una cuenta en una fecha. Sin ventana: la da la
- * status line.
- *
- * Re-medida con la 1.6.1 el 20-12-2026 (§12.21): de los 6 de la 1.3.6 no queda
- * ninguno, y elegirlos da `Invalid model "…" (available: …)` sin cambiar nada.
- * El slug de Hydrogen lleva un 4 que su etiqueta no dice. El binario conoce
- * otros (Gemini 4 Neon, Gemini 4 Carbon) que esta cuenta no ofrece.
- */
-export const ANTIGRAVITY_MODEL_OPTIONS: readonly ModelOption[] = [
-  model('gemini-helium-high', 'Gemini Helium (High)'),
-  model('gemini-helium-xhigh', 'Gemini Helium (XHigh)'),
-  model('gemini-helium-medium', 'Gemini Helium (Medium)'),
-  model('gemini-helium-low', 'Gemini Helium (Low)'),
-  model('gemini-4-hydrogen-high', 'Gemini Hydrogen (High)'),
-  model('gemini-4-hydrogen-xhigh', 'Gemini Hydrogen (XHigh)'),
-  model('gemini-4-hydrogen-medium', 'Gemini Hydrogen (Medium)'),
-  model('gemini-4-hydrogen-low', 'Gemini Hydrogen (Low)'),
-];
-
-/**
- * Lo que acepta `/effort`. `xhigh` desde que los modelos de la lista lo tienen
- * (medido con la 1.6.1 el 20-12-2026): con los de antes lo rechazaba. `max`,
- * que `--help` tambien anuncia, lo rechazan todos.
- */
-export const ANTIGRAVITY_EFFORT_OPTIONS: readonly EffortOption[] = [
-  { value: 'low', label: 'Bajo' },
-  { value: 'medium', label: 'Medio' },
-  { value: 'high', label: 'Alto' },
-  { value: 'xhigh', label: 'Muy alto' },
-];
 
 /**
  * El dialogo de confianza de una carpeta nueva, en la pantalla de la CLI.

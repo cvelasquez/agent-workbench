@@ -109,6 +109,8 @@ interface RecordSlot {
 export interface PlanLimitsRecordDirOptions {
   intervalMs?: number;
   maxAgeMs?: number;
+  /** De que cuota es una ventana, por su id, en la CLI que tiene mas de una (`PlanLimitWindow.group`). */
+  groupOf?: (windowId: string) => string | undefined;
   /** Para el chequeo. */
   now?: () => number;
 }
@@ -119,6 +121,7 @@ export class PlanLimitsRecordDir implements PlanLimitsSource {
   private readonly slots = new Map<string, RecordSlot>();
   private readonly intervalMs: number;
   private readonly maxAgeMs: number;
+  private readonly groupOf: (windowId: string) => string | undefined;
   private readonly now: () => number;
   private subscribers = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -132,6 +135,7 @@ export class PlanLimitsRecordDir implements PlanLimitsSource {
   ) {
     this.intervalMs = options.intervalMs ?? PLAN_LIMITS_POLL_INTERVAL_MS;
     this.maxAgeMs = options.maxAgeMs ?? PLAN_LIMITS_RECORD_MAX_AGE_MS;
+    this.groupOf = options.groupOf ?? (() => undefined);
     this.now = options.now ?? Date.now;
   }
 
@@ -218,10 +222,16 @@ export class PlanLimitsRecordDir implements PlanLimitsSource {
     try {
       const info = await stat(file);
       if (info.size === 0 || info.size > PLAN_LIMITS_RECORD_MAX_BYTES) return [];
-      return planWindowsOfRecord(JSON.parse(await readFile(file, 'utf8')));
+      const windows = planWindowsOfRecord(JSON.parse(await readFile(file, 'utf8')));
+      return windows?.map((window) => this.withGroup(window)) ?? null;
     } catch {
       return null;
     }
+  }
+
+  private withGroup(window: PlanLimitWindow): PlanLimitWindow {
+    const group = this.groupOf(window.id);
+    return group === undefined ? window : { ...window, group };
   }
 
   private start(): void {

@@ -634,7 +634,7 @@ fichier par fichier, se trouve dans
 <details>
 <summary>Les petits caractères : traces, variables d'environnement et ce que l'application écrit</summary>
 
-**Trois traces à connaître :**
+**Quatre traces à connaître :**
 
 - **Lire la base d'OpenCode** fait ce que fait SQLite avec n'importe quel
   lecteur : cela crée ses fichiers `-wal` et `-shm` s'ils manquent et met à
@@ -644,6 +644,15 @@ fichier par fichier, se trouve dans
   lit les fichiers `log/cli-*.log` de la CLI, qui contiennent vos messages et
   l'e-mail du compte, uniquement pour trouver l'identifiant de la conversation,
   et sans en garder aucune ligne.
+- **À l'ouverture d'un onglet Antigravity, l'application demande à la CLI les
+  modèles de votre compte** (`agy models`), pour remplir le sélecteur de modèle :
+  quelques secondes après l'ouverture, la première fois depuis le démarrage de
+  l'application, puis au plus une fois toutes les six heures. Comme à chaque
+  exécution de la CLI, les serveurs MCP que vous y avez configurés démarrent
+  aussi ; tout se termine en quelques secondes. Aucun message n'est envoyé et
+  votre quota n'est pas entamé. Le log de cette exécution, qui contient l'e-mail
+  du compte, va dans le dossier temporaire de l'application et est supprimé
+  aussitôt après.
 - **Avec OpenCode, l'application lance un serveur OpenCode local**
   (`opencode serve`) : un seul, depuis l'ouverture du premier onglet OpenCode
   jusqu'à cinq minutes après la fermeture du dernier, ou jusqu'à ce que vous

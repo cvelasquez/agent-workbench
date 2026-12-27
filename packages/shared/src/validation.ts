@@ -24,6 +24,11 @@ export function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
+/** Un nombre corto de una sola linea, para mostrarlo tal cual. */
+export function asShortText(value: unknown): string | null {
+  return typeof value === 'string' && /^[^\p{Cc}]{1,64}$/u.test(value) ? value : null;
+}
+
 export function asBoolean(value: unknown): boolean | null {
   return typeof value === 'boolean' ? value : null;
 }

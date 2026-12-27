@@ -464,6 +464,8 @@ interface ConversationViewProps {
   editSentByRewind?: boolean;
   /** Los limites del plan de la cuenta de la CLI de la pestana (hito 47, §6.37); [] si nada. */
   planWindows?: readonly PlanLimitWindow[];
+  /** De esos limites, los de la cuota del modelo que corre (`ModelOption.quotaGroup`); null si hay una sola. */
+  planGroup?: string | null;
   /** Como esta la status line que publica esos limites, o null si la CLI no tiene una aparte. */
   planSetupState?: StatusLineState | null;
   /** Abre el dialogo de esa status line desde el medidor del plan. */
@@ -577,6 +579,7 @@ export function ConversationView({
   queueEditAvailable = false,
   editSentByRewind = false,
   planWindows = [],
+  planGroup = null,
   planSetupState = null,
   onConfigurePlanLimits,
   compactAction = null,
@@ -1457,7 +1460,7 @@ export function ConversationView({
         */}
         {(bar.context || bar.plan === 'beside-context') && (
           <div className="thread-meters">
-            {bar.plan === 'beside-context' && <PlanMeter windows={planWindows} setupState={planSetupState} onConfigure={onConfigurePlanLimits} />}
+            {bar.plan === 'beside-context' && <PlanMeter windows={planWindows} group={planGroup} setupState={planSetupState} onConfigure={onConfigurePlanLimits} />}
             {bar.context && (
               <ContextMeter
                 usage={usage}
@@ -1475,7 +1478,7 @@ export function ConversationView({
         {narrow && toolButtons}
         {bar.plan === 'own-line' && (
           <div className="thread-plan-line">
-            <PlanMeter windows={planWindows} setupState={planSetupState} onConfigure={onConfigurePlanLimits} />
+            <PlanMeter windows={planWindows} group={planGroup} setupState={planSetupState} onConfigure={onConfigurePlanLimits} />
           </div>
         )}
       </div>
