@@ -3362,6 +3362,39 @@ const sizeOf = (screen) => `${screen.name} ${screen.cols}${screen.rows === undef
   check('163 el titulo de una conversacion que empezo hablando es lo que dijo el usuario', scanned?.summary.title === 'In one sentence, what does this project do?', show(scanned?.summary.title));
 }
 
+// ---------------------------------------------------------------------------
+// 164. La 1.6.4 con una cuenta Pro (§12.23, 26-12-2026)
+// ---------------------------------------------------------------------------
+
+// Con la conversacion larga, la CLI borra una fila escribiendole espacios. Las tarjetas no salian: 34 de 34.
+{
+  const { createPtyScreen } = await import('../src/pty-screen.ts');
+  const { overwrittenLines } = await import('./fixtures/overwritten-screen.mjs');
+  const { readAntigravityQuestion } = await import('../src/agents/antigravity/question-screen.ts');
+  const { readAntigravityQueueScreen } = await import('../src/agents/antigravity/queue-edit.ts');
+  const { readAntigravityMode } = await import('../src/agents/antigravity/mode-screen.ts');
+  const { antigravityReadyScreen } = await import('../src/agents/antigravity/ready-screen.ts');
+
+  const plain = await overwrittenLines(createPtyScreen, ['Question', '', '  1. Rojo\u00a0'], 20);
+  check('164 pantalla: los espacios con que la CLI borro una fila no son parte de ella', same(plain, ['Question', '', '  1. Rojo\u00a0']), show(plain));
+  const inverse = createPtyScreen(20, 2, `${' '.repeat(20)}\x1b[1;1Hhola \x1b[7mmundo\x1b[27m`);
+  const split = await inverse.splitByInverse();
+  inverse.dispose();
+  check('164 pantalla: tampoco en la lectura con lo que va en inverso', same(split, { lines: ['hola mundo', ''], inverse: ['     mundo', ''] }), show(split));
+
+  const measured = [
+    ...ANTIGRAVITY_MENUS.map((screen) => ({ ...screen, name: `${screen.name} ${screen.cols}x${screen.rows}` })),
+    ...ANTIGRAVITY_BOXES, ...ANTIGRAVITY_PANELS, ...ANTIGRAVITY_COMPLETIONS,
+  ].map(({ name, cols, lines }) => ({ name, lines, cols: Math.max(cols ?? 0, ...lines.map((line) => line.length)) }));
+  const redrawn = await Promise.all(measured.map(({ lines, cols }) => overwrittenLines(createPtyScreen, lines, cols)));
+  const readers = { 'el permiso o la pregunta': readAntigravityQuestion, 'la caja': readAntigravityQueueScreen, 'el modo': readAntigravityMode, 'si esta lista': antigravityReadyScreen };
+  for (const [what, read] of Object.entries(readers)) {
+    const says = measured.filter(({ lines }) => read(lines) !== null && read(lines) !== false).length;
+    const lost = measured.filter(({ lines }, index) => !same(read(redrawn[index]), read(lines))).map(({ name }) => name);
+    check(`164 pantalla borrada con espacios: ${what} se lee igual en las ${measured.length} medidas`, says >= 10 && lost.length === 0, `dicen algo ${says}; cambian ${lost.length}: ${lost.slice(0, 5).join(', ')}`);
+  }
+}
+
 await rm(root, { recursive: true, force: true });
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
 process.exit(failures === 0 ? 0 : 1);

@@ -21,7 +21,7 @@ export interface PtyScreen {
   resize?(cols: number, rows: number): void;
   /** Un trozo de salida de la pty. */
   feed(chunk: string): void;
-  /** Las lineas visibles, de arriba abajo, con lo recibido hasta ahora ya aplicado. */
+  /** Las lineas visibles, de arriba abajo, con lo recibido hasta ahora ya aplicado. Sin los espacios del final. */
   lines(): Promise<string[]>;
   /**
    * Las mismas, con el texto atenuado (SGR 2) en blanco: lo que la CLI dibuja en
@@ -133,6 +133,21 @@ function faintAt(line: BufferLine, x: number, cols: number): boolean {
   return cell !== undefined && cell.isDim() !== 0 && cell.isInverse() === 0;
 }
 
+/**
+ * El texto de una fila, sin los espacios del final. Solo las columnas de ahora: al
+ * achicar el ancho, xterm conserva el resto de la linea (texto de una pantalla
+ * anterior) pegado al final de la actual, y un pie como "Press enter to confirm or esc
+ * to cancel     something went wrong" ya no se reconoce (§10.23).
+ *
+ * Los espacios los saca la app: el emulador saca las celdas vacias, y una CLI que borra
+ * escribiendo espacios las deja escritas (Antigravity CLI con la pantalla ya llena,
+ * §12.23). Una fila en blanco dejaba de ser `` y ningun lector armaba su tarjeta. Solo
+ * los espacios: el que no se corta, detras de un `❯`, lo dibujo la CLI.
+ */
+function rowText(line: BufferLine, cols: number): string {
+  return line.translateToString(true, 0, cols).replace(/ +$/, '');
+}
+
 /** Una linea y lo que tiene en inverso, cada caracter en su columna, sin los espacios del final. */
 function inverseLine(line: BufferLine, cols: number, cell: BufferCell): [text: string, inverse: string] {
   let inverse = '';
@@ -143,7 +158,7 @@ function inverseLine(line: BufferLine, cols: number, cell: BufferCell): [text: s
     const chars = current.getChars() === '' ? ' ' : current.getChars();
     inverse += current.isInverse() !== 0 ? chars : ' ';
   }
-  return [line.translateToString(true, 0, cols), inverse.trimEnd()];
+  return [rowText(line, cols), inverse.trimEnd()];
 }
 
 export function createPtyScreen(cols: number, rows: number, replay: string): PtyScreen {
@@ -190,10 +205,7 @@ export function createPtyScreen(cols: number, rows: number, replay: string): Pty
       if (!disposed) term.write(chunk);
     },
     lines() {
-      // Solo las columnas de ahora: al achicar el ancho, xterm conserva el resto de la linea (texto de una
-      // pantalla anterior) pegado al final de la actual, y un pie como "Press enter to confirm or esc to
-      // cancel     something went wrong" ya no se reconoce (§10.23).
-      return read((line) => line.translateToString(true, 0, term.cols), '');
+      return read((line) => rowText(line, term.cols), '');
     },
     async linesWithoutFaint() {
       return (await read<SplitLine>((line, cell) => splitLine(line, term.cols, cell), ['', ''])).map(([clean]) => clean);
