@@ -308,7 +308,7 @@ const json = (value) => JSON.stringify(value);
   const touch = mediaBlock(TOUCH_MEDIA_QUERY);
   check('hay un solo bloque @media táctil', touch.count === 1 && touch.body.trim().length > 0);
   const touchSelectors = selectors(touch.body);
-  const ALLOWED_TOUCH = /^(\.session-action|\.session-continue|\.session-move|\.session-row|\.project-action|\.project-actions|\.tab-close|\.chip-remove|\.turn-actions|\.turn-reply|\.composer-quote|\.tree-action|\.md-code-copy|\.strip-tab-close|\.icon-button|\.tree-item|\.session-item|\.project-row|\.tab\b|\.question-option|\.side-panel-tab|\.strip-tab\b|\.link-button|\.narrow-)/;
+  const ALLOWED_TOUCH = /^(\.session-action|\.session-continue|\.session-move|\.session-scheduled|\.session-row|\.project-action|\.project-actions|\.tab-close|\.chip-remove|\.turn-actions|\.turn-reply|\.composer-quote|\.tree-action|\.md-code-copy|\.strip-tab-close|\.icon-button|\.tree-item|\.session-item|\.project-row|\.tab\b|\.question-option|\.side-panel-tab|\.strip-tab\b|\.link-button|\.sidebar-scheduled-line|\.scheduled-closed-actions|\.narrow-)/;
   const foreign = touchSelectors.filter((selector) => !ALLOWED_TOUCH.test(selector));
   check('el bloque táctil solo toca lo que aparecía con el mouse y los objetivos táctiles', foreign.length === 0, foreign.slice(0, 5).join(' | '));
   // En la regla que los muestra, no en cualquiera del bloque: un tamaño de dedo

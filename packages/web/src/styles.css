@@ -5539,6 +5539,62 @@ button.reply-quote-head:hover .reply-quote-text {
   color: var(--warning);
 }
 
+/*
+  Lo programado con la pestana cerrada (27-12-2026, §6.39): cada mensaje con su
+  conversacion, su texto, su hora y los dos botones. Un texto largo se lee con su
+  propio scroll, para que los botones queden a la vista.
+*/
+.scheduled-closed {
+  width: min(340px, calc(100vw - 16px));
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  outline: none;
+}
+
+.scheduled-closed-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+.scheduled-closed-item + .scheduled-closed-item {
+  border-top: 1px solid var(--border);
+}
+
+.scheduled-closed-item > p {
+  margin: 0;
+}
+
+.scheduled-closed-name {
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.scheduled-closed-text {
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.scheduled-closed-state {
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.scheduled-closed-state.is-failed {
+  color: var(--warning);
+}
+
+.scheduled-closed-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* El reloj chico de una pestana con algo programado (hito 51); en el color de aviso si alguno no se envio. */
 .tab-scheduled {
   display: inline-flex;
@@ -6061,6 +6117,11 @@ button.reply-quote-head:hover .reply-quote-text {
   margin-top: 4px;
 }
 
+/* Cerrar una pestana con algo programado son tres botones: si no entran en una linea, bajan enteros. */
+.close-tab-actions {
+  flex-wrap: wrap;
+}
+
 /* Las notas que vuelven: una línea, y la lista sólo si se pide (21-10-2026). */
 .worktree-notes-toggle {
   padding: 0 2px;
@@ -6550,6 +6611,19 @@ kbd {
   opacity: 0.35;
 }
 
+/* El reloj de una conversacion cerrada con algo programado (27-12-2026): siempre a la vista. */
+.session-scheduled {
+  flex: none;
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+}
+
+.session-scheduled > .tab-scheduled {
+  margin-right: 0;
+}
+
 /* Archivada y a la vista: se lee, pero no compite con las demas. */
 .session-archived > .session-item {
   opacity: 0.55;
@@ -6740,7 +6814,8 @@ kbd {
   La linea de estado de la barra. Solo encendida: apagada, lo unico que se ve
   de la copia es el boton de la cabecera (C9).
 */
-.sidebar-vault-line {
+.sidebar-vault-line,
+.sidebar-scheduled-line {
   flex: none;
   display: block;
   width: 100%;
@@ -6754,12 +6829,21 @@ kbd {
   white-space: nowrap;
 }
 
-.sidebar-vault-line:hover {
+/* La hora es lo que importa: con varios, la linea baja en vez de cortarse. */
+.sidebar-scheduled-line {
+  display: flex;
+  align-items: center;
+  white-space: normal;
+}
+
+.sidebar-vault-line:hover,
+.sidebar-scheduled-line:hover {
   color: var(--text);
   background: var(--hover);
 }
 
-.sidebar-vault-line.is-problem {
+.sidebar-vault-line.is-problem,
+.sidebar-scheduled-line.is-problem {
   color: var(--warning);
 }
 
@@ -8467,12 +8551,23 @@ kbd {
   .session-action,
   .session-continue,
   .session-move,
+  .session-scheduled,
   .project-action,
   .tree-action,
   .tab-close,
   .strip-tab-close {
     min-width: 32px;
     min-height: 32px;
+  }
+
+  .sidebar-scheduled-line {
+    min-height: 40px;
+  }
+
+  /* Uno manda ya y el otro cancela: con el dedo no pueden quedar pegados. */
+  .scheduled-closed-actions > .link-button {
+    min-height: 36px;
+    padding: 0 8px;
   }
 
   .tab-close {

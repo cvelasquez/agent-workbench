@@ -122,7 +122,7 @@ import { SectionHideButton } from './SectionHideButton.js';
 import { usePanelVisibility, type HideablePanel } from './panel-visibility.js';
 import { useAppSettings } from './useAppSettings.js';
 import { useScheduledMessages } from './useScheduledMessages.js';
-import { scheduledFor } from './scheduled-ui.js';
+import { scheduledClosed, scheduledFor, scheduledPending } from './scheduled-ui.js';
 import { closeTabWarnings } from './close-tab.js';
 import { CloseTabDialog } from './CloseTabDialog.js';
 import { ProjectLocationDialog } from './ProjectLocationDialog.js';
@@ -137,6 +137,7 @@ import {
   launchEffortFor,
   launchModelFor,
   normalizeCwdKey,
+  relativeUnder,
   tabStartsReadOnly,
   worktreeMoveBlock,
   type AgentId,
@@ -647,6 +648,8 @@ export function App(): JSX.Element {
     }
     return byTerminal;
   }, [scheduled.messages, terminals]);
+  // Los de una pestana que se cerro manteniendo el envio (27-12-2026): los muestra la barra de proyectos.
+  const closedScheduled = useMemo(() => scheduledClosed(scheduled.messages), [scheduled.messages]);
   const [settingsVisible, setSettingsVisible] = useState(false);
   const consoleShellName = appSettings.status !== null ? appSettings.status.shellName : shellName;
   /** La primera vez que se esconde algo desde su barra, se dice donde vuelve. */
@@ -1688,6 +1691,9 @@ export function App(): JSX.Element {
       platform={platform}
       onRefresh={refreshIndex}
       openSessionIds={openSessionIds}
+      closedScheduled={closedScheduled}
+      onCancelScheduled={scheduled.cancel}
+      onSendScheduledNow={schedulingOn ? scheduled.sendNow : undefined}
       openBlocked={(cwd) => openBlockedFor(pendingOpens, cwd, platform)}
       newSessionTargets={projectTargets}
       onArchive={archiveSessions}
@@ -2358,13 +2364,12 @@ export function App(): JSX.Element {
           onAskCommit={worktreeDialogs.askCommit}
           onRetry={worktreeDialogs.retryRemove}
           onClose={worktreeDialogs.closeRemove}
-          // Quitarla cierra sus pestanas, y cerrar una pestana cancela lo programado (hito 51).
-          scheduledCountFor={(terminalIds) =>
-            terminalIds.reduce(
-              (count, terminalId) =>
-                count + (scheduledByTerminal.get(terminalId) ?? []).filter((message) => message.state !== 'failed').length,
-              0,
-            )
+          // Quitarla cierra sus pestanas, y cerrar una pestana cancela lo programado (hito 51); tambien lo de las ya cerradas.
+          scheduledCountFor={(terminalIds, folder) =>
+            scheduledPending([
+              ...terminalIds.flatMap((terminalId) => scheduledByTerminal.get(terminalId) ?? []),
+              ...closedScheduled.filter(({ closedTab }) => closedTab !== undefined && relativeUnder(closedTab.cwd, folder, platform) !== null),
+            ])
           }
         />
       )}
@@ -2374,8 +2379,9 @@ export function App(): JSX.Element {
           sessionTitle={sessionTitles.get(closingTab.terminalId)}
           branch={tabBranch(closingTab, terminals, platform)}
           warnings={closeWarnings(closingTab.terminalId)}
-          onConfirm={() => {
-            closeTerminal(closingTab.terminalId);
+          scheduledCount={scheduledPending(scheduledByTerminal.get(closingTab.terminalId) ?? [])}
+          onConfirm={(keepScheduled) => {
+            closeTerminal(closingTab.terminalId, keepScheduled);
             setClosingTabId(null);
           }}
           onClose={() => setClosingTabId(null)}

@@ -218,7 +218,8 @@ export interface Workspace {
   openTerminal: (options: OpenTerminalRequest) => void;
   /** Abre una consola del sistema en ese directorio. */
   openShell: (cwd: string) => void;
-  closeTerminal: (terminalId: TerminalId) => void;
+  /** Con `keepScheduled`, lo programado en su conversacion no se cancela (§6.39). */
+  closeTerminal: (terminalId: TerminalId, keepScheduled?: boolean) => void;
   /**
    * Le da CLI a una pestana dormida, o revive una que murio.
    *
@@ -903,7 +904,8 @@ export function useWorkspace(): Workspace {
   );
 
   const closeTerminal = useCallback(
-    (terminalId: TerminalId) => connection.send({ type: 'terminal.close', terminalId }),
+    (terminalId: TerminalId, keepScheduled = false) =>
+      connection.send({ type: 'terminal.close', terminalId, ...(keepScheduled ? { keepScheduled: true } : {}) }),
     [connection],
   );
 

@@ -199,6 +199,8 @@ Your projects and their conversations, from every CLI, grouped by folder.
 - **Archive** hides a conversation or a whole project; nothing is deleted.
   **Show N archived** shows them again, and **Restore** brings one back.
   **Archive history…** hides a CLI's sessions from before today in one go.
+  One with an open tab or a [scheduled message](#scheduled-messages) can't be
+  archived.
 - **Hide the projects** folds the sidebar away.
 - A project whose folder is gone says **folder not found**, with **Locate
   folder…**; see [moved folders](#moved-folders-and-moving-to-another-computer).
@@ -229,9 +231,9 @@ Antigravity CLI publishes what it's doing only with its
 no working or waiting dot, and closing one doesn't ask first.
 
 - **Close** with the tab's × or Alt+W. You go back to the last tab you were in.
-  If the agent hasn't finished, or the tab has a scheduled message, the app asks
-  first: **Close anyway** stops the agent's work and cancels the message. The
-  conversation stays in the history either way.
+  If the agent hasn't finished, the app asks first: closing stops its work. If
+  the tab has a [scheduled message](#scheduled-messages), it asks whether to keep
+  it or cancel it. The conversation stays in the history either way.
 - **When it asks, that tab comes to the front**, in case you meant to read it:
   **Don't close** leaves you there, and closing it takes you back to the tab you
   were in. On a phone you stay in the list of tabs.
@@ -694,7 +696,8 @@ button, and closes by itself when everything went as planned.
   there: the app never connects to it. **Ask the agent to delete its copy on
   GitHub too**, unchecked by default, leaves that request in the box of the tab
   you're looking at, or of one in the main folder, for you to review and send.
-- Scheduled messages in its tabs are cancelled, and the dialog says so.
+- Scheduled messages in its conversations are cancelled, also the ones you kept
+  when you closed their tab, and the dialog says so.
 
 A conversation of a removed branch stays in the sidebar, crossed out and
 marked **removed**. **Reopen the branch** takes the branch out again (at the
@@ -850,8 +853,17 @@ turn it on in ⚙ Settings › Scheduled messages.
   working, it waits for it to finish. If the tab is asleep, it opens its CLI
   first.
 - **More than an hour late** (the app was closed, the computer asleep), it
-  isn't sent on its own: it shows **Not sent**, with **Send now**.
-- **Closing the tab cancels** its scheduled messages; the app asks first.
+  isn't sent on its own: it shows **Not sent**, with **Send now**. If you had
+  closed its tab, the tab comes back to show it.
+- **Closing the tab** asks what to do with its scheduled messages:
+  - **Close and keep it scheduled:** at that time, the app opens the conversation
+    in a tab on its own and sends the message, without taking you out of the tab
+    you're in. You can also close the app and open it again before that time.
+  - **Close and cancel sending:** it won't be sent.
+- **While its tab is closed**, a line at the top of the projects sidebar shows the
+  next message and its time, and the conversation's row shows a clock. Click
+  either one to read it, **Send now** or **Cancel sending**, which leaves the text
+  in that conversation's message box for when you open it.
 - **Turning the setting off** doesn't delete anything: what you scheduled stays
   paused until you turn it on again.
 - With Antigravity CLI, the clock shows up once you set up its
@@ -1305,11 +1317,19 @@ wasn't created by the app on this computer. More in
 
 ### A scheduled message wasn't sent
 
-Its bubble in the conversation says why:
+Its bubble in the conversation says why. If you had closed its tab, the tab
+comes back to show it; when it can't, the line at the top of the projects sidebar
+says it.
 
 - **"Not sent: the app wasn't open at that time."** It was more than an hour
   late (the app was closed, or the computer asleep). Click **Send now** if you
   still want it.
+- **"Not sent: this conversation's folder is gone."** Its tab was closed, and the
+  project was moved, renamed or deleted in the meantime. Click the line in the
+  sidebar to copy the text or cancel it.
+- **"Not sent: 24 tabs are already open."** Its tab was closed and there was no
+  room for another one. Close a tab, click the line in the sidebar, and then
+  **Send now**.
 - **"Not sent"** for another reason (the CLI couldn't be opened, didn't get
   ready, or had something typed in its own box): send it yourself when the CLI
   is ready.

@@ -201,6 +201,59 @@ const B = { agent: 'codex', sessionId: '0199aaaa-0000-7000-8000-000000000002' };
   check('y el archivo también', JSON.parse(await readFile(statePath, 'utf8')).drafts.length === MAX_STORED_DRAFTS);
 }
 
+// --- 5b. Un texto que se deja en una conversación sin pestaña (27-12-2026, §6.39) ---
+{
+  /*
+    Cancelar un mensaje programado con su pestaña cerrada devuelve el texto al
+    cuadro de esa conversación. Se pierde en silencio si el arranque siguiente lo
+    barre con los de las pestañas que ya no están, o si pisa lo que ya había ahí.
+  */
+  await rm(statePath, { force: true });
+  const store = new DraftStore({ statePath });
+  await store.load();
+  store.save(B, draft('de una pestaña que se cerró con otra build'));
+  store.leave(A, 'lo programado');
+  check('dejarlo lo pone en el cuadro de su conversación', store.get(A)?.text === 'lo programado');
+  await store.flush();
+  const restart = async () => {
+    const next = new DraftStore({ statePath });
+    await next.load();
+    next.retainOnly([]);
+    await next.flush();
+    return next;
+  };
+  const second = await restart();
+  check('el arranque siguiente no lo borra aunque no tenga pestaña; el de una que ya no está, sí',
+    second.get(A)?.text === 'lo programado' && second.get(B) === null);
+  const third = await restart();
+  check('ni el de después: hasta que se abra la conversación', third.get(A)?.text === 'lo programado');
+  third.save(A, draft('lo programado, cambiado en su pestaña'));
+  await third.flush();
+  const fourth = await restart();
+  check('abierta y tocada es un borrador como los demás: sin pestaña, se borra', fourth.get(A) === null);
+
+  store.save(A, draft('lo que ya estaba [Pasted text #1]', [{ number: 1, text: 'log' }]));
+  store.leave(A, 'lo programado\n');
+  check('con algo ya escrito van los dos, lo devuelto primero, y no se pierde lo pegado',
+    json(store.get(A)) === json({ text: 'lo programado\n\nlo que ya estaba [Pasted text #1]', pasted: [{ number: 1, text: 'log' }] }), json(store.get(A)));
+  store.save(A, draft('corto'));
+  store.leave(A, 'x'.repeat(MAX_COMPOSER_DRAFT_CHARS));
+  check('si los dos juntos no caben, queda el que estaba', store.get(A)?.text === 'corto');
+
+  const quote = 'La causa está en el caché.';
+  store.delete(A);
+  store.leave(A, withReplyQuote('Vacíalo', quote));
+  check('una respuesta vuelve con su cita en el recuadro y el texto solo en el cuadro',
+    store.get(A)?.text === 'Vacíalo' && store.get(A)?.quote === quote, json(store.get(A)));
+  store.save(A, { ...draft('otra'), quote });
+  store.leave(A, withReplyQuote('Segunda', 'Otra cita.'));
+  check('con otra cita puesta, la suya queda en el texto: hay un solo recuadro',
+    store.get(A)?.quote === quote && /^Segunda\n\n[\s\S]*> Otra cita\.\n\notra$/.test(store.get(A)?.text ?? ''), json(store.get(A)));
+  store.delete(A);
+  await store.flush();
+  check('mandado o descartado, no vuelve', (await restart()).get(A) === null);
+}
+
 // --- 6. Un archivo que no es de esta versión, o con basura -------------------------
 {
   await writeFile(statePath, json({ version: 99, drafts: [{ agent: 'x', sessionId: 'y', updatedAt: 1, draft: draft('z') }] }));

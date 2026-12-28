@@ -3,6 +3,9 @@
  * programado (hito 51, §6.39); desde el 26-12-2026 sale también si el agente no
  * terminó, y con la × de una pestaña angosta.
  *
+ * Con algo programado, cerrar es una de dos cosas (27-12-2026): mantener el envío,
+ * que es el botón principal, o cancelarlo.
+ *
  * Dice cuál es, porque en una angosta no se alcanza a leer, y qué se pierde, si se
  * pierde algo. Sin `confirm()` del navegador, que bloquea la página entera (§6.6).
  * `Escape` no cierra la pestaña: cierra la pregunta.
@@ -20,11 +23,21 @@ interface CloseTabDialogProps {
   branch: string | null;
   /** Lo que se pierde ahora (`closeTabWarnings`): si el agente termina con la pregunta abierta, su línea se va. */
   warnings: readonly string[];
-  onConfirm: () => void;
+  /** Cuántos mensajes programados tiene por mandar (`scheduledPending`). */
+  scheduledCount: number;
+  onConfirm: (keepScheduled: boolean) => void;
   onClose: () => void;
 }
 
-export function CloseTabDialog({ terminal, sessionTitle, branch, warnings, onConfirm, onClose }: CloseTabDialogProps): JSX.Element {
+export function CloseTabDialog({
+  terminal,
+  sessionTitle,
+  branch,
+  warnings,
+  scheduledCount,
+  onConfirm,
+  onClose,
+}: CloseTabDialogProps): JSX.Element {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
@@ -72,13 +85,24 @@ export function CloseTabDialog({ terminal, sessionTitle, branch, warnings, onCon
               {warning}
             </p>
           ))}
-          <div className="worktree-actions">
+          <div className="worktree-actions close-tab-actions">
             <button className="link-button" ref={keepRef} onClick={onClose}>
               {t('tabs.closing.keep')}
             </button>
-            <button className="primary-button" onClick={onConfirm}>
-              {warnings.length > 0 ? t('tabs.closing.confirm') : t('common.close')}
-            </button>
+            {scheduledCount > 0 ? (
+              <>
+                <button className="link-button" onClick={() => onConfirm(false)}>
+                  {t('scheduled.close.cancel', { count: scheduledCount })}
+                </button>
+                <button className="primary-button" onClick={() => onConfirm(true)}>
+                  {t('scheduled.close.keep', { count: scheduledCount })}
+                </button>
+              </>
+            ) : (
+              <button className="primary-button" onClick={() => onConfirm(false)}>
+                {warnings.length > 0 ? t('tabs.closing.confirm') : t('common.close')}
+              </button>
+            )}
           </div>
         </div>
       </div>

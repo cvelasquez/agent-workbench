@@ -34,6 +34,7 @@ import {
   asNonEmptyString,
   asRecord,
   composerDraftChars,
+  detachReplyQuote,
   isEmptyComposerDraft,
   parseComposerDraft,
   sameComposerDraft,
@@ -76,6 +77,8 @@ export interface DraftOwner {
 interface StoredDraft extends DraftOwner {
   draft: ComposerDraft;
   updatedAt: number;
+  /** Se dejo en una conversacion sin pestana (`leave`): el arranque no lo borra. */
+  kept?: true;
 }
 
 /** Que paso con un borrador que llego. */
@@ -187,7 +190,7 @@ function parseEntry(value: unknown): StoredDraft | null {
   if (agent === null || sessionId === null || draft === null || updatedAt === null) return null;
   // Lo que no se hubiera guardado tampoco se lee.
   if (isEmptyComposerDraft(draft) || composerDraftChars(draft) > MAX_COMPOSER_DRAFT_CHARS) return null;
-  return { agent, sessionId, draft, updatedAt };
+  return { agent, sessionId, draft, updatedAt, ...(record['kept'] === true ? { kept: true } : {}) };
 }
 
 /** Los borradores del archivo, por clave. Ilegible o de otra version, ninguno. */
@@ -270,6 +273,34 @@ export class DraftStore {
     return 'saved';
   }
 
+  /**
+   * Deja un texto en el cuadro de una conversacion que hoy no tiene pestana: el
+   * de un mensaje programado que se cancelo con la suya cerrada (§6.39). Aparece
+   * al abrirla, y hasta entonces ningun arranque lo borra (`retainOnly`).
+   *
+   * Va como el que vuelve a un cuadro abierto: antes de lo que ya hubiera, y con
+   * su cita en su recuadro (§6.42). Si los dos juntos no caben, queda el que estaba.
+   */
+  leave(owner: DraftOwner, text: string): void {
+    const key = keyOf(owner);
+    const current = this.drafts.get(key)?.draft ?? null;
+    const returned = current?.quote === undefined ? detachReplyQuote(text) : { text, quote: null };
+    const quote = current?.quote ?? returned.quote;
+    const draft: ComposerDraft = {
+      text:
+        current === null || current.text.trim().length === 0
+          ? returned.text
+          : `${returned.text.trimEnd()}\n\n${current.text}`,
+      pasted: current?.pasted ?? [],
+      ...(quote === null ? {} : { quote }),
+    };
+    if (isEmptyComposerDraft(draft) || composerDraftChars(draft) > MAX_COMPOSER_DRAFT_CHARS) return;
+    this.drafts.set(key, { agent: owner.agent, sessionId: owner.sessionId, draft, updatedAt: this.now(), kept: true });
+    this.changed.add(key);
+    for (const gone of trimOldest(this.drafts)) this.changed.add(gone);
+    this.schedule();
+  }
+
   /** Borra el de esa conversacion: se mando, o se cerro su pestana. false si no habia. */
   delete(owner: DraftOwner): boolean {
     const key = keyOf(owner);
@@ -294,14 +325,15 @@ export class DraftStore {
 
   /**
    * Deja solo los de estas conversaciones: las pestanas del archivo del
-   * arranque. Lo demas es de una pestana que ya no esta —se cerro con una build
-   * anterior, o su carpeta se borro— y nadie lo va a pedir.
+   * arranque. Lo demas es de una pestana que ya no esta (se cerro con una build
+   * anterior, o su carpeta se borro) y nadie lo va a pedir. Salvo lo que se dejo
+   * sin pestana a proposito (`leave`).
    */
   retainOnly(owners: Iterable<DraftOwner>): void {
     const keep = new Set([...owners].map(keyOf));
     let removed = false;
-    for (const key of [...this.drafts.keys()]) {
-      if (keep.has(key)) continue;
+    for (const [key, stored] of [...this.drafts]) {
+      if (keep.has(key) || stored.kept === true) continue;
       this.drafts.delete(key);
       this.changed.add(key);
       removed = true;
@@ -366,7 +398,13 @@ export class DraftStore {
       const temporary = path.join(path.dirname(this.statePath), `composer-drafts.${process.pid}.tmp`);
       const payload = {
         version: STATE_VERSION,
-        drafts: [...merged.values()].map(({ agent, sessionId, updatedAt, draft }) => ({ agent, sessionId, updatedAt, draft })),
+        drafts: [...merged.values()].map(({ agent, sessionId, updatedAt, draft, kept }) => ({
+          agent,
+          sessionId,
+          updatedAt,
+          draft,
+          ...(kept === true ? { kept: true } : {}),
+        })),
       };
       // Solo del usuario: lo escrito puede traer cualquier cosa.
       await writeFile(temporary, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });

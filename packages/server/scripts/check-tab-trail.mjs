@@ -28,6 +28,9 @@
  */
 
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { tsImport } from 'tsx/esm/api';
 
 const trailModule = await import('../../web/src/tab-trail.ts');
 const {
@@ -293,7 +296,7 @@ const without = (trail, ...closed) => withTabs(trail, trail.open.filter((id) => 
   const message = { id: 'm', agent: 'claude-code', sessionId: 's', terminalId: 't', text: 'hola', sendAt: Date.now() + 3_600_000, createdAt: 0, state: 'scheduled', note: null };
   const both = warnings({ activity: 'busy', scheduled: [message] });
   check('10.4 lo programado avisa solo, y con el agente trabajando va además, en su línea',
-    warnings({ scheduled: [message] }).length === 1 && both.length === 2 && unfinished(both.slice(0, 1)) && /no se envía/.test(both[1]), json(both));
+    warnings({ scheduled: [message] }).length === 1 && both.length === 2 && unfinished(both.slice(0, 1)) && /mensaje programado/.test(both[1]), json(both));
   check('10.5 angosta es menos de 80 px: desde ahí el centro queda lejos de la ×', isNarrowTab(44) && isNarrowTab(79) && !isNarrowTab(80));
 
   const webSrc = new URL('../../web/src/', import.meta.url);
@@ -334,6 +337,35 @@ const without = (trail, ...closed) => withTabs(trail, trail.open.filter((id) => 
     without(asked, 'b').active === 'd' && previousTab(asked) === 'd');
   check('10.16 la × no le quita el teclado al cuadro: después de "No cerrar", la barra espaciadora volvía a preguntar',
     /className="tab-close"\s*onMouseDown=\{\(event\) => event\.preventDefault\(\)\}/.test(bar));
+
+  // 27-12-2026: con algo programado, cerrar es una de dos cosas. Dibujada de verdad, con sus botones en orden.
+  const { CloseTabDialog } = await tsImport('../../web/src/CloseTabDialog.tsx', {
+    parentURL: import.meta.url,
+    tsconfig: fileURLToPath(new URL('../../web/tsconfig.json', import.meta.url)),
+  });
+  const webRequire = createRequire(new URL('../../web/src/CloseTabDialog.tsx', import.meta.url));
+  const { createElement } = webRequire('react');
+  const { renderToStaticMarkup } = webRequire('react-dom/server');
+  // Con `tsImport` tiene su propia copia de los textos, sin idioma elegido: van en inglés, que es el de respaldo.
+  const texts = JSON.parse(await readFile(new URL('i18n/locales/en.json', webSrc), 'utf8'));
+  const terminal = { terminalId: 't', label: '', cwd: 'D:\\demo\\tienda', worktree: null, resumed: false };
+  const buttonsOf = (props) => [...renderToStaticMarkup(createElement(CloseTabDialog, {
+    terminal, sessionTitle: 'Arreglar el pago', branch: null, warnings: [], scheduledCount: 0, onConfirm() {}, onClose() {}, ...props,
+  })).matchAll(/<button class="(link|primary)-button[^"]*"[^>]*>([^<]*)<\/button>/g)].map(([, kind, text]) => `${kind}:${text.replaceAll('&#x27;', "'")}`);
+  const expected = (...buttons) => json(buttons.map(([kind, key]) => `${kind}:${texts[key]}`));
+  check('10.17 sin nada programado, los dos botones de siempre',
+    json(buttonsOf({})) === expected(['link', 'tabs.closing.keep'], ['primary', 'common.close']) &&
+      json(buttonsOf({ warnings: ['algo'] })) === expected(['link', 'tabs.closing.keep'], ['primary', 'tabs.closing.confirm']), json(buttonsOf({})));
+  check('10.18 con algo programado se elige: mantener el envío es el principal, y cancelarlo está al lado',
+    [[1, 'one'], [2, 'other']].every(([scheduledCount, form]) => json(buttonsOf({ warnings: ['algo'], scheduledCount })) ===
+      expected(['link', 'tabs.closing.keep'], ['link', `scheduled.close.cancel_${form}`], ['primary', `scheduled.close.keep_${form}`])),
+    json(buttonsOf({ warnings: ['algo'], scheduledCount: 2 })));
+  check('10.19 cada botón hace lo que dice, y lo que se elige llega al servidor',
+    /onClick=\{\(\) => onConfirm\(false\)\}>\s*\{t\('scheduled\.close\.cancel'/.test(dialog) && /onClick=\{\(\) => onConfirm\(true\)\}>\s*\{t\('scheduled\.close\.keep'/.test(dialog) &&
+      (dialog.match(/onConfirm\(true\)/g) ?? []).length === 1 &&
+      /onConfirm=\{\(keepScheduled\) => \{\s*closeTerminal\(closingTab\.terminalId, keepScheduled\);/.test(app) &&
+      /scheduledCount=\{scheduledPending\(scheduledByTerminal\.get\(closingTab\.terminalId\) \?\? \[\]\)\}/.test(app) &&
+      /type: 'terminal\.close', terminalId, \.\.\.\(keepScheduled \? \{ keepScheduled: true \} : \{\}\)/.test(await source('useWorkspace.ts')));
 }
 
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);

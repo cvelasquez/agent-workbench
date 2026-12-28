@@ -725,7 +725,7 @@ async function main(): Promise<void> {
           Un borrador sin pestana en el archivo no lo va a pedir nadie: la cerro
           una build anterior, que no los borra, o su carpeta ya no existe (§6.29).
           Sin restaurar no se sabe cuales son, y no se toca ninguno. Lo mismo con
-          lo programado (hito 51).
+          lo programado (hito 51), salvo lo que se mantuvo al cerrar su pestana.
         */
         const owners = workspaceDraftOwners(state);
         drafts.retainOnly(owners);

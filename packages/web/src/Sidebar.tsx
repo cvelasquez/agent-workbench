@@ -24,6 +24,7 @@ import {
   type GlobalSearchHit,
   type IndexStatus,
   type ProjectSummary,
+  type ScheduledMessage,
   type SessionAgentId,
   type SessionSummary,
   type VaultStatus,
@@ -43,6 +44,7 @@ import {
   openBlockedTitle,
   sessionTitleText,
 } from './agent-ui.js';
+import { ClosedScheduledMenu } from './ClosedScheduledMenu.js';
 import { ContinueButton } from './ContinueButton.js';
 import {
   archiveCandidatesByAgent,
@@ -74,6 +76,9 @@ import {
 import { projectColor } from './project-color.js';
 import { helpProjectName, isHelpProject } from './help-ui.js';
 import { HelpRobotIcon } from './HelpRobotIcon.js';
+import { ScheduledClock } from './ScheduledClock.js';
+import { scheduledTabFailed, scheduledTabLine } from './scheduled-ui.js';
+import { defaultTabLabel } from './TabBar.js';
 import type { GlobalSearchApi } from './useGlobalSearch.js';
 import type { VaultExported } from './useVault.js';
 import {
@@ -99,6 +104,16 @@ interface SidebarProps {
   disabled: boolean;
   /** Sesiones con una pestana abierta. No se archivan: ver `canArchive`. */
   openSessionIds: Set<string>;
+  /**
+   * Lo programado en conversaciones que se cerraron manteniendo el envio
+   * (27-12-2026, §6.39), en orden de hora. La linea de arriba de la lista, que se
+   * ve con todo plegado y tambien de una que todavia no tiene fila, y el reloj de
+   * la fila. No se archivan: a su hora la app las abre.
+   */
+  closedScheduled: readonly ScheduledMessage[];
+  onCancelScheduled: (id: string) => void;
+  /** undefined con los mensajes programados apagados en Ajustes: estan en pausa. */
+  onSendScheduledNow: ((id: string) => void) | undefined;
   /**
    * Hito 31: las carpetas con una pestana pedida y todavia sin confirmar. Su
    * `+` queda apagado hasta que llegue, para que el segundo clic no abra una
@@ -303,6 +318,11 @@ function ProjectRelocationLine({
   );
 }
 
+/** La clave de la fila de una conversacion: la de sus mensajes programados es la misma. */
+function rowKeyOf({ agent, sessionId }: { agent: SessionAgentId; sessionId: string }): string {
+  return `${agent}:${sessionId}`;
+}
+
 /** Nombre corto para el encabezado del proyecto. El de la ayuda, en el idioma de la ventana (hito 66, E8). */
 function projectName(project: ProjectSummary): string {
   if (isHelpProject(project)) return helpProjectName();
@@ -497,6 +517,9 @@ export function Sidebar({
   indexStatus,
   disabled,
   openSessionIds,
+  closedScheduled,
+  onCancelScheduled,
+  onSendScheduledNow,
   openBlocked,
   newSessionTargets,
   onOpenProject,
@@ -641,9 +664,47 @@ export function Sidebar({
   }, [projects, filter, showArchived, searchMode]);
   const filtering = searchMode === 'titles' && filter.trim().length > 0;
 
-  /** Una sesion con pestana abierta no se esconde: ver el manejador del socket. */
+  /*
+    Lo programado de cada conversacion cerrada, por la clave de su fila, y el
+    panel que lo muestra: de que boton cuelga, y de cual es (null: de todas).
+  */
+  const scheduledByRow = useMemo(() => {
+    const byRow = new Map<string, ScheduledMessage[]>();
+    for (const message of closedScheduled) {
+      const key = rowKeyOf(message);
+      byRow.set(key, [...(byRow.get(key) ?? []), message]);
+    }
+    return byRow;
+  }, [closedScheduled]);
+  const [scheduledPanel, setScheduledPanel] = useState<{ anchor: HTMLElement; row: string | null } | null>(null);
+  const closeScheduledPanel = useCallback(() => setScheduledPanel(null), []);
+  const toggleScheduledPanel = (anchor: HTMLElement, row: string | null): void =>
+    setScheduledPanel((current) => (current?.anchor === anchor ? null : { anchor, row }));
+  const panelScheduled =
+    scheduledPanel === null ? [] : scheduledPanel.row === null ? closedScheduled : (scheduledByRow.get(scheduledPanel.row) ?? []);
+  // Se mando o se cancelo el ultimo: se cierra, y no vuelve solo cuando haya otro.
+  useEffect(() => {
+    if (panelScheduled.length === 0) setScheduledPanel(null);
+  }, [panelScheduled.length]);
+  /** De que conversacion es, como la nombraba su pestana. */
+  const closedNameOf = (message: ScheduledMessage): string => {
+    const session = projects.flatMap((project) => project.sessions).find((entry) => rowKeyOf(entry) === rowKeyOf(message));
+    return defaultTabLabel(
+      { label: message.closedTab?.label ?? '', cwd: message.closedTab?.cwd ?? '', worktree: null, resumed: false },
+      session === undefined ? undefined : sessionTitleText(session.title, session.titleSource),
+    );
+  };
+  const scheduledLine = scheduledTabLine(closedScheduled);
+
+  /** Las que no se archivan: con pestana abierta, o cerrada con algo por mandar. */
+  const busySessionIds = useMemo(
+    () => new Set([...openSessionIds, ...closedScheduled.map((message) => message.sessionId)]),
+    [openSessionIds, closedScheduled],
+  );
+
+  /** Una sesion en uso no se esconde: ver el manejador del socket. */
   const canArchive = (session: SessionSummary): boolean =>
-    session.archived || !openSessionIds.has(session.sessionId);
+    session.archived || !busySessionIds.has(session.sessionId);
 
   /*
     "Archivar historial". El corte se recalcula en cada render y no se fija al
@@ -659,8 +720,8 @@ export function Sidebar({
   const historyCutoff = startOfLocalDay(Date.now());
   const agentOrder = useMemo(() => agents.map((info) => info.id), [agents]);
   const historyCandidates = useMemo(
-    () => archiveCandidatesByAgent(projects, historyCutoff, openSessionIds, agentOrder),
-    [projects, historyCutoff, openSessionIds, agentOrder],
+    () => archiveCandidatesByAgent(projects, historyCutoff, busySessionIds, agentOrder),
+    [projects, historyCutoff, busySessionIds, agentOrder],
   );
 
   /*
@@ -686,7 +747,7 @@ export function Sidebar({
 
   /** Con la lista de ahora y no con la del render del panel: es la que se ve. */
   const archiveHistory = (agent: SessionAgentId): void => {
-    const ids = sessionsToArchiveBefore(projects, agent, historyCutoff, openSessionIds);
+    const ids = sessionsToArchiveBefore(projects, agent, historyCutoff, busySessionIds);
     if (ids.length > 0) {
       onArchive(ids, true);
       setLastHistoryArchive({ what: sessionAgentLabel(agent, agents), sessionIds: ids });
@@ -702,7 +763,7 @@ export function Sidebar({
   const [archivingProject, setArchivingProject] = useState<string | null>(null);
 
   const archiveProject = (project: ProjectSummary): void => {
-    const plan = projectArchivePlan(project, openSessionIds);
+    const plan = projectArchivePlan(project, busySessionIds);
     if (plan.sessionIds.length > 0) {
       onArchive(plan.sessionIds, true);
       setLastHistoryArchive({ what: projectName(project), sessionIds: plan.sessionIds });
@@ -928,6 +989,32 @@ export function Sidebar({
         </button>
       )}
 
+      {/* Lo programado con la pestana cerrada: aca, y no solo en su fila, que suele estar plegada (27-12-2026, §6.39). */}
+      {scheduledLine !== null && (
+        <button
+          className={`sidebar-scheduled-line${scheduledTabFailed(closedScheduled) ? ' is-problem' : ''}`}
+          onClick={(event) => toggleScheduledPanel(event.currentTarget, null)}
+          aria-haspopup="dialog"
+          aria-expanded={scheduledPanel !== null && scheduledPanel.row === null}
+          // Uno en pausa, o que ya no se envio, no se abre a su hora: lo dice el panel.
+          title={closedScheduled.some(({ state }) => state === 'paused' || state === 'failed') ? undefined : t('sidebar.scheduledLine.title')}
+        >
+          <ScheduledClock messages={closedScheduled} />
+          {scheduledLine}
+        </button>
+      )}
+
+      {scheduledPanel !== null && panelScheduled.length > 0 && (
+        <ClosedScheduledMenu
+          anchor={scheduledPanel.anchor}
+          messages={panelScheduled}
+          nameOf={closedNameOf}
+          onCancel={onCancelScheduled}
+          onSendNow={onSendScheduledNow}
+          onClose={closeScheduledPanel}
+        />
+      )}
+
       <div className="sidebar-scroll">
         {/*
           Los aciertos reemplazan a la lista, como la busqueda de archivos al
@@ -1127,7 +1214,7 @@ export function Sidebar({
               {archivingProject === project.key && (
                 <ProjectArchiveConfirm
                   project={project}
-                  openSessionIds={openSessionIds}
+                  openSessionIds={busySessionIds}
                   onConfirm={() => archiveProject(project)}
                   onCancel={() => setArchivingProject(null)}
                 />
@@ -1152,10 +1239,12 @@ export function Sidebar({
                     const continuation = rowContinuation(session);
                     const openable = vaultView.copy ? onOpenVaultSession !== null : canOpen && resumable && !branchGone && !movedAway;
                     const moveToBranch = moveToBranchOf(session);
+                    const rowKey = rowKeyOf(session);
+                    const rowScheduled = scheduledByRow.get(rowKey) ?? [];
 
                     return (
                       <li
-                        key={`${session.agent}:${session.sessionId}`}
+                        key={rowKey}
                         className={`session-row${session.archived ? ' session-archived' : ''}${
                           isSelected ? ' session-selected' : ''
                         }`}
@@ -1293,6 +1382,20 @@ export function Sidebar({
                           </button>
                         )}
 
+                        {/* Se cerro con algo programado: siempre a la vista, no solo al pasar el mouse. */}
+                        {rowScheduled.length > 0 && (
+                          <button
+                            className="icon-button session-scheduled"
+                            onClick={(event) => toggleScheduledPanel(event.currentTarget, rowKey)}
+                            aria-haspopup="dialog"
+                            aria-expanded={scheduledPanel?.row === rowKey}
+                            title={scheduledTabLine(rowScheduled) ?? undefined}
+                            aria-label={scheduledTabLine(rowScheduled) ?? undefined}
+                          >
+                            <ScheduledClock messages={rowScheduled} />
+                          </button>
+                        )}
+
                         <button
                           className="icon-button session-action"
                           onClick={() => onArchive([session.sessionId], !session.archived)}
@@ -1301,7 +1404,9 @@ export function Sidebar({
                             session.archived
                               ? t('sidebar.session.restore')
                               : blocked
-                                ? t('sidebar.session.blocked')
+                                ? openSessionIds.has(session.sessionId)
+                                  ? t('sidebar.session.blocked')
+                                  : t('sidebar.session.blockedScheduled')
                                 : t('sidebar.session.archive')
                           }
                         >

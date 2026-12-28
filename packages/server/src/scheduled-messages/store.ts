@@ -22,6 +22,10 @@
  *    en `writing`, no se sabe si llego, y no se reintenta nunca.
  *  - **Una version desconocida del archivo se lee como vacia** y se reescribe
  *    con el primer cambio, como las notas y los borradores.
+ *
+ * Desde el 27-12-2026 un mensaje puede quedar programado con su pestana cerrada
+ * (`keep`): lleva con que volver a abrirla. Una build anterior no lo mira: al
+ * arrancar borra los que no tienen pestana, tambien ese.
  */
 
 import {
@@ -58,6 +62,18 @@ export interface ScheduleOwner {
   sessionId: string;
 }
 
+/**
+ * La pestana que se cerro manteniendo el envio, con lo que hace falta para
+ * volver a abrirla a su hora. Es lo que `workspace.json` guarda de una abierta
+ * (`PersistedTab`); la CLI y la conversacion ya estan en el mensaje.
+ */
+export interface KeptTab {
+  cwd: string;
+  label: string;
+  /** Hito 49: la de revision vuelve como de revision, en solo lectura. */
+  review?: true;
+}
+
 export interface StoredScheduledMessage {
   id: string;
   agent: AgentId;
@@ -67,6 +83,12 @@ export interface StoredScheduledMessage {
   createdAt: number;
   /** Por que no se envio. Ausente mientras se puede mandar. */
   failure?: ServerText;
+  /**
+   * Su pestana se cerro manteniendo el envio: a la hora se vuelve a abrir con
+   * esto. Solo cuenta sin pestana: si la conversacion se abrio otra vez, manda
+   * la que hay, y cerrarla lo vuelve a decidir.
+   */
+  keep?: KeptTab;
 }
 
 /** En que paso va la instancia que lo reclamo. */
@@ -95,6 +117,15 @@ function sameOwner(a: ScheduleOwner, b: ScheduleOwner): boolean {
   return a.agent === b.agent && a.sessionId === b.sessionId;
 }
 
+/** Con que se reabre una pestana cerrada, o null si no se entiende: el mensaje sigue, como uno sin pestana. */
+function parseKept(value: unknown): KeptTab | null {
+  const record = asRecord(value);
+  const cwd = record === null ? null : asNonEmptyString(record['cwd']);
+  const label = record === null ? null : asString(record['label']);
+  if (record === null || cwd === null || label === null) return null;
+  return record['review'] === true ? { cwd, label, review: true } : { cwd, label };
+}
+
 function parseEntry(value: unknown): StoredScheduledMessage | null {
   const record = asRecord(value);
   if (record === null) return null;
@@ -113,6 +144,8 @@ function parseEntry(value: unknown): StoredScheduledMessage | null {
     // Una falla que no se entiende sigue siendo una falla: no se manda solo.
     message.failure = failure ?? { key: 'scheduledUncertain' };
   }
+  const keep = parseKept(record['keep']);
+  if (keep !== null) message.keep = keep;
   return message;
 }
 
@@ -138,7 +171,11 @@ export function parseScheduledState(raw: string): StoredScheduledMessage[] {
 }
 
 function copyOf(message: StoredScheduledMessage): StoredScheduledMessage {
-  return message.failure === undefined ? { ...message } : { ...message, failure: { ...message.failure } };
+  return {
+    ...message,
+    ...(message.failure === undefined ? {} : { failure: { ...message.failure } }),
+    ...(message.keep === undefined ? {} : { keep: { ...message.keep } }),
+  };
 }
 
 export interface ScheduledMessageStoreOptions {
@@ -234,6 +271,32 @@ export class ScheduledMessageStore {
   }
 
   /**
+   * Se cierra la pestana manteniendo el envio: los de su conversacion se quedan
+   * con que volver a abrirla. Los que ya habian fallado se van con ella, como al
+   * cerrarla sin mas: no hay nada que mantener. Devuelve los que saco.
+   */
+  keepOwner(owner: ScheduleOwner, tab: KeptTab): Promise<StoredScheduledMessage[]> {
+    return this.mutate((messages) => {
+      const removed = messages.filter((message) => sameOwner(message, owner) && message.failure !== undefined);
+      const rest = messages.filter((message) => !removed.includes(message));
+      for (const message of rest) {
+        if (sameOwner(message, owner)) message.keep = { ...tab };
+      }
+      if (removed.length > 0) messages.splice(0, messages.length, ...rest);
+      return removed.map(copyOf);
+    });
+  }
+
+  /** Saca estos. Devuelve los que saco: uno pudo irse mientras tanto. */
+  removeAll(ids: ReadonlySet<string>): Promise<StoredScheduledMessage[]> {
+    return this.mutate((messages) => {
+      const removed = messages.filter((message) => ids.has(message.id));
+      if (removed.length > 0) messages.splice(0, messages.length, ...messages.filter((message) => !ids.has(message.id)));
+      return removed.map(copyOf);
+    });
+  }
+
+  /**
    * La pestana cambio de conversacion (`/clear`): sus mensajes van con ella,
    * como el borrador (§6.29). Solo pasa entre CLIs iguales: el id es de una.
    */
@@ -251,14 +314,15 @@ export class ScheduledMessageStore {
   }
 
   /**
-   * Deja solo los de estas conversaciones: las pestanas del archivo del
-   * arranque. Lo demas es de una pestana que se cerro con una build anterior,
-   * que no los borra, y no lo va a mostrar nadie.
+   * Deja solo los de estas conversaciones, las pestanas del archivo del
+   * arranque, y los que se mantuvieron al cerrar la suya. Lo demas es de una
+   * pestana que se cerro con una build anterior, que no los borra, y no lo va a
+   * mostrar nadie.
    */
   retainOnly(owners: Iterable<ScheduleOwner>): Promise<number> {
-    const keep = [...owners];
+    const present = [...owners];
     return this.mutate((messages) => {
-      const kept = messages.filter((message) => keep.some((owner) => sameOwner(message, owner)));
+      const kept = messages.filter((message) => message.keep !== undefined || present.some((owner) => sameOwner(message, owner)));
       const dropped = messages.length - kept.length;
       if (dropped > 0) messages.splice(0, messages.length, ...kept);
       return dropped;

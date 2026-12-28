@@ -132,6 +132,11 @@
  * la web no ofrece las casillas; uno nuevo sin `returnTabs` cierra todo, como
  * antes.
  *
+ * Y cerrar una pestana manteniendo lo programado (27-12-2026, §6.39), sin subir
+ * la version: `keepScheduled` en `terminal.close` y `closedTab` en cada mensaje
+ * de `schedule.list`. Un servidor anterior ignora el primero y cancela, como
+ * hacia; la pagina que lo ofrece la sirve siempre uno nuevo.
+ *
  * Reglas:
  *  - Sin `any`. Lo que entra de la red es `unknown` hasta que un parser lo
  *    estrecha.
@@ -704,6 +709,11 @@ export interface ClientWakeTerminalMessage {
 export interface ClientCloseTerminalMessage {
   type: 'terminal.close';
   terminalId: TerminalId;
+  /**
+   * Lo programado en su conversacion se mantiene (27-12-2026, §6.39): a la hora
+   * la app vuelve a abrirla y lo manda. Ausente: se cancela, como siempre.
+   */
+  keepScheduled?: true;
 }
 
 /**
@@ -3513,7 +3523,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case 'terminal.close': {
       const terminalId = asNonEmptyString(record['terminalId']);
-      return terminalId === null ? null : { type: 'terminal.close', terminalId };
+      if (terminalId === null) return null;
+      return { type: 'terminal.close', terminalId, ...(record['keepScheduled'] === true ? { keepScheduled: true } : {}) };
     }
     case 'terminal.wake': {
       const terminalId = asNonEmptyString(record['terminalId']);

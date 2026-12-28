@@ -23,6 +23,7 @@ import {
   launchModeFor,
   tabStartsReadOnly,
   parseClientMessage,
+  relativeUnder,
   sameComposerDraft,
   serverText,
   type AgentDefaults,
@@ -123,7 +124,7 @@ import type { RepoHub } from './repo-hub.js';
 import { revealPath, showInFolder } from './reveal.js';
 import type { SessionIndex } from './session-index.js';
 import { AppSettingsChangeError, type AppSettingsService } from './app-settings-service.js';
-import { TerminalOpenError, type OutputListener, type TerminalRegistry } from './terminal-registry.js';
+import { MAX_TERMINALS, TerminalOpenError, type OutputListener, type TerminalRegistry } from './terminal-registry.js';
 import { chooseHelpAgent, type HelpProject } from './help-project.js';
 import { TerminalWriteQueue, type PieceWriter } from './terminal-write-queue.js';
 import { NativeVoiceController, type CommandVoice } from './native-voice.js';
@@ -994,8 +995,11 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
    * Cierra una pestana y suelta todo lo que la seguia, para todos: el hub, git,
    * la memoria y lo que se pego en ella. Lo usan `terminal.close` y una
    * continuacion que abrio su pestana y no llego a servir. false si ya no estaba.
+   *
+   * Con `keepScheduled`, lo programado en su conversacion queda: quien lo pide
+   * ya guardo con que volver a abrirla (`keepOwner`).
    */
-  const dropTab = (terminalId: TerminalId): boolean => {
+  const dropTab = (terminalId: TerminalId, keepScheduled = false): boolean => {
     const draftOwner = draftOwnerOf(registry.get(terminalId));
     nativeVoice.releaseTerminal(terminalId);
     if (!registry.close(terminalId)) return false;
@@ -1003,7 +1007,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
     if (draftOwner !== null) drafts.delete(draftOwner);
     turnProbes.delete(terminalId);
     // Y lo que tenia programado (hito 51): la web lo pregunto antes de cerrar.
-    if (draftOwner !== null) {
+    if (draftOwner !== null && !keepScheduled) {
       void scheduler.dropOwner(draftOwner).catch((error: unknown) => {
         console.warn('[scheduled] couldn\'t cancel the messages of a closed tab:', error);
       });
@@ -1642,6 +1646,18 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
       };
     },
     isOpenElsewhere: async (agent, sessionId) => (await agents.get(agent)?.adapter.status?.isOpen?.(sessionId)) === true,
+    // La que se cerro manteniendo el envio (27-12-2026): vuelve dormida, y el reloj la despierta como a cualquiera.
+    reopen: async ({ agent, sessionId, tab }) => {
+      try {
+        const { terminal, opened } = await registry.reopen({ agent, sessionId, ...tab });
+        return opened ? { kind: 'opened', terminalId: terminal.terminalId } : { kind: 'present' };
+      } catch (error) {
+        const code = error instanceof TerminalOpenError ? error.code : null;
+        if (code === 'invalid-cwd') return { kind: 'failed', note: serverText('scheduledFolderGone') };
+        if (code === 'too-many-terminals') return { kind: 'failed', note: serverText('scheduledTooManyTabs', { max: MAX_TERMINALS }) };
+        throw error;
+      }
+    },
     wake: async (terminalId) => (await registry.wake(terminalId)) !== null,
     deliver: (terminalId, text) => {
       /*
@@ -2769,10 +2785,13 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           que tiene delante, y no resuelve nada: lo que estorba es el historial
           viejo. Restaurar si se permite siempre — devolver algo a la vista
           nunca esconde nada.
+
+          Tampoco una con algo programado y la pestana cerrada (27-12-2026): a su
+          hora la app la abre.
         */
         case 'session.archive': {
           const open = new Set(
-            registry.list().map((terminal) => terminal.sessionId).filter((id) => id.length > 0),
+            [...registry.list(), ...scheduled.list()].map(({ sessionId }) => sessionId).filter((id) => id.length > 0),
           );
           const targets = message.archived
             ? message.sessionIds.filter((id) => !open.has(id))
@@ -3168,15 +3187,38 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           break;
         }
 
-        case 'terminal.close':
-          if (!dropTab(message.terminalId)) {
-            sendError(socket, 'unknown-terminal', serverText('terminalGone'));
-          } else {
-            subscriptions.delete(message.terminalId);
-            gitSubscriptions.delete(message.terminalId);
-            memorySubscriptions.delete(message.terminalId);
+        case 'terminal.close': {
+          const { terminalId } = message;
+          const close = (keepScheduled: boolean): void => {
+            if (!dropTab(terminalId, keepScheduled)) {
+              sendError(socket, 'unknown-terminal', serverText('terminalGone'));
+            } else {
+              subscriptions.delete(terminalId);
+              gitSubscriptions.delete(terminalId);
+              memorySubscriptions.delete(terminalId);
+            }
+          };
+          const tab = registry.get(terminalId);
+          const owner = draftOwnerOf(tab);
+          if (message.keepScheduled !== true || tab === null || owner === null) {
+            close(false);
+            break;
           }
+          /*
+            Manteniendo lo programado (27-12-2026, §6.39): primero se guarda con
+            que volver a abrirla, y despues se cierra. Si no se pudo guardar, no se
+            cierra: se perderia el mensaje sin que nadie lo viera.
+          */
+          void scheduler.keepOwner(owner, { cwd: tab.cwd, label: tab.label, ...(tab.review ? { review: true } : {}) }).then(
+            () => close(true),
+            (error: unknown) => {
+              const detail = error instanceof Error ? error.message : String(error);
+              console.warn('[scheduled] couldn\'t keep the messages of a tab, it stays open:', detail);
+              sendError(socket, 'schedule-failed', serverText('scheduleSaveFailed'), detail);
+            },
+          );
           break;
+        }
 
         case 'terminal.attach': {
           const attached = registry.attach(message.terminalId, listener);
@@ -4382,6 +4424,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           const { requestId, worktreeId, discardConflicts } = message;
           // Las pestanas de la rama se cierran como desde la barra, soltando todo lo que las seguia.
           const closeTab = (terminalId: TerminalId): void => void dropTab(terminalId);
+          const folder = worktrees.folderOf(worktreeId);
           /*
             Hito 62: las marcadas siguen en la carpeta de la base, y su aviso
             queda en el cuadro sin mandar, aunque quitar falle despues: ya estan
@@ -4396,7 +4439,14 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
                     send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId }),
                 };
           void worktrees.remove(worktreeId, discardConflicts, closeTab, message.discardUntracked ?? null, returning).then(
-            (outcome) => send(socket, { type: 'worktree.removed', requestId, worktreeId, outcome }),
+            (outcome) => {
+              send(socket, { type: 'worktree.removed', requestId, worktreeId, outcome });
+              // Y lo programado de una que ya estaba cerrada: no hay carpeta donde abrirla. El dialogo lo dijo.
+              if (folder === null) return;
+              void scheduler.dropKept((cwd) => relativeUnder(cwd, folder, process.platform) !== null).catch((error: unknown) => {
+                console.warn('[scheduled] couldn\'t cancel the messages of a removed branch:', error);
+              });
+            },
             // Otro programa tiene la carpeta: el plan otra vez, que dice cuál (23-10-2026).
             (error: unknown) =>
               error instanceof WorktreeInUseError
@@ -4615,7 +4665,7 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           break;
         }
 
-        /* Sacarlo: su texto vuelve al cuadro de su pestana, en esta ventana. */
+        /* Sacarlo: su texto vuelve al cuadro de su pestana, en esta ventana. Con la pestana cerrada, queda para cuando se abra. */
         case 'schedule.cancel': {
           void (async () => {
             const outcome = await scheduler.cancel(message.id);
@@ -4627,11 +4677,28 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
               sendError(socket, 'schedule-failed', serverText('scheduleSending'));
               return;
             }
-            const { agent, sessionId, text } = outcome.message;
+            const { agent, sessionId, text, keep } = outcome.message;
             const tab = registry
               .list()
               .find((entry) => entry.kind === 'agent' && entry.agent === agent && entry.sessionId === sessionId);
-            if (tab !== undefined) send(socket, { type: 'composer.prefill', terminalId: tab.terminalId, text, reason: 'unscheduled' });
+            if (tab !== undefined) {
+              send(socket, { type: 'composer.prefill', terminalId: tab.terminalId, text, reason: 'unscheduled' });
+              return;
+            }
+            /*
+              Una que se cerro sin haber empezado no tiene fila en la barra desde
+              donde abrirla, y ahi el texto no lo encontraria nadie: vuelve su
+              pestana, dormida, con el texto en el cuadro.
+            */
+            const history = agents.get(agent)?.adapter.history;
+            if (keep !== undefined && history !== undefined && !(await history.exists(keep.cwd, sessionId))) {
+              const back = await registry.reopen({ agent, sessionId, ...keep }).catch(() => null);
+              if (back !== null) {
+                send(socket, { type: 'composer.prefill', terminalId: back.terminal.terminalId, text, reason: 'unscheduled' });
+                return;
+              }
+            }
+            drafts.leave({ agent, sessionId }, text);
           })().catch((error: unknown) => {
             const detail = error instanceof Error ? error.message : String(error);
             sendError(socket, 'schedule-failed', serverText('scheduleSaveFailed'), detail);

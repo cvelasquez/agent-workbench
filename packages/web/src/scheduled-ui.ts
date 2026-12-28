@@ -139,12 +139,28 @@ export function scheduledTabFailed(messages: readonly ScheduledMessage[]): boole
   return messages.some((message) => message.state === 'failed');
 }
 
+/** Cuantos faltan mandar: los que se cancelan o se mantienen al cerrar su pestana. Uno que ya no se envio, no. */
+export function scheduledPending(messages: readonly ScheduledMessage[]): number {
+  return messages.filter((message) => message.state !== 'failed').length;
+}
+
 /** Lo que pregunta la × de una pestana con algo programado antes de cerrarla, o null si no hay nada que avisar. */
 export function scheduledCloseWarning(messages: readonly ScheduledMessage[]): string | null {
-  const pending = messages.filter((message) => message.state !== 'failed');
-  const first = pending[0];
+  const first = messages.find((message) => message.state !== 'failed');
   if (first === undefined) return null;
-  return t('scheduled.close.warning', { count: pending.length, when: formatDayTime(first.sendAt) });
+  const count = scheduledPending(messages);
+  // Apagados en Ajustes no se promete la hora: a esa hora no sale nada.
+  if (first.state === 'paused') return t('scheduled.close.paused', { count });
+  return t('scheduled.close.warning', { count, when: formatDayTime(first.sendAt) });
+}
+
+/**
+ * Los que se mantuvieron al cerrar su pestana (27-12-2026), en orden de hora: los
+ * muestra la barra de proyectos. Si la conversacion se abrio otra vez, los muestra
+ * su pestana, y aca no estan.
+ */
+export function scheduledClosed(messages: readonly ScheduledMessage[] | null): ScheduledMessage[] {
+  return (messages ?? []).filter((message) => message.closedTab !== undefined).sort((a, b) => a.sendAt - b.sendAt);
 }
 
 /** true si se puede sacar o mandar ya: mientras se manda, no. */

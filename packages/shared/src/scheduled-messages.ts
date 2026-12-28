@@ -70,6 +70,18 @@ export interface ScheduledMessage {
   state: ScheduledMessageState;
   /** Por que espera o por que no se envio. null en `scheduled`, `sending` y `paused`. */
   note: ServerText | null;
+  /**
+   * Su pestana se cerro manteniendo el envio (27-12-2026): a la hora la app la
+   * vuelve a abrir. Lo que hace falta para nombrarla mientras tanto, tambien si
+   * su conversacion todavia no tiene fila en la barra. Ausente con pestana.
+   */
+  closedTab?: ScheduledClosedTab;
+}
+
+/** La pestana cerrada de un mensaje que se mantuvo: su carpeta, y el nombre que tenia (vacio: ninguno). */
+export interface ScheduledClosedTab {
+  cwd: string;
+  label: string;
 }
 
 /** Por que no se acepta una hora: ya paso, o esta mas lejos que `MAX_SCHEDULE_AHEAD_MS`. */
@@ -80,6 +92,14 @@ export function scheduleTimeProblem(sendAt: number, now: number): ScheduleTimePr
   if (!Number.isFinite(sendAt) || sendAt <= now) return 'past';
   if (sendAt - now > MAX_SCHEDULE_AHEAD_MS) return 'too-far';
   return null;
+}
+
+/** null si no tiene la forma: el mensaje se lee igual, sin ese nombre. */
+function parseClosedTab(value: unknown): ScheduledClosedTab | null {
+  const record = asRecord(value);
+  const cwd = record === null ? null : asNonEmptyString(record['cwd']);
+  const label = record === null ? null : asString(record['label']);
+  return cwd === null || label === null ? null : { cwd, label };
 }
 
 /** Un mensaje programado tal como llega por la red, o null si no tiene la forma. */
@@ -102,5 +122,6 @@ export function parseScheduledMessage(value: unknown): ScheduledMessage | null {
   }
   if (state === null || (rawTerminal !== null && terminalId === null)) return null;
   if (rawNote !== null && rawNote !== undefined && note === null) return null;
-  return { id, agent, sessionId, terminalId, text, sendAt, createdAt, state, note };
+  const closedTab = parseClosedTab(record['closedTab']);
+  return { id, agent, sessionId, terminalId, text, sendAt, createdAt, state, note, ...(closedTab !== null ? { closedTab } : {}) };
 }

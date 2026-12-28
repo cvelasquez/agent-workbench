@@ -926,6 +926,7 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
   }
 
   const closed = [];
+  const folderBefore = service.folderOf(record.id);
   const outcome = await service.remove(record.id, false, (terminalId) => closed.push(terminalId));
   check('Q13 quitada: la carpeta no está y git no la tiene', !existsSync(folder) && !git(repo, 'worktree', 'list', '--porcelain').includes('feat-notas'));
   check('Q14 las notas volvieron a la principal',
@@ -934,6 +935,9 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
   check('Q16 el enlace hacia afuera no se siguió: el testigo sigue', existsSync(path.join(outside, 'testigo.txt')));
   check('Q17 la carpeta <proyecto>.worktrees vacía también se fue', !existsSync(path.dirname(folder)));
   check('Q18 el registro la da por quitada', store.get(record.id)?.removedAt !== null);
+  // Con ella se cancela lo programado que se iba a abrir ahi (§6.39), y solo si se quito ahora.
+  check('Q18b la carpeta de una rama se dice mientras está, y no después ni de una que no existe',
+    folderBefore === record.path && service.folderOf(record.id) === null && service.folderOf('no-existe') === null, `${folderBefore}`);
 }
 
 // ---------------------------------------------------------------------------

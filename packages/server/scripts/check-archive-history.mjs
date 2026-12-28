@@ -262,7 +262,7 @@ check('sin proyectos, vacio', sessionsToArchiveBefore([], 'opencode', cutoff, op
   check(
     'y el texto lo dice',
     projectArchiveText(withOpen) ===
-      '\u00bfArchivar las 2 conversaciones? Otra tiene una pesta\u00f1a abierta y se queda.',
+      '\u00bfArchivar las 2 conversaciones? Otra tiene una pesta\u00f1a abierta o un mensaje programado, y se queda.',
     projectArchiveText(withOpen),
   );
 
@@ -289,14 +289,14 @@ check('sin proyectos, vacio', sessionsToArchiveBefore([], 'opencode', cutoff, op
   check(
     'y el texto explica por que, en vez de ofrecer archivar cero',
     projectArchiveText(allOpen) ===
-      'Sus 3 conversaciones tienen una pesta\u00f1a abierta. Ci\u00e9rralas primero.',
+      'Sus 3 conversaciones tienen una pesta\u00f1a abierta o un mensaje programado. Ci\u00e9rralas o canc\u00e9lalos primero.',
     projectArchiveText(allOpen),
   );
   check(
     'con una sola abierta, en singular',
     projectArchiveText(
       projectArchivePlan(project('/r', [session('a', 'codex', now)]), new Set(['a'])),
-    ) === 'Su \u00fanica conversaci\u00f3n tiene una pesta\u00f1a abierta. Ci\u00e9rrala primero.',
+    ) === 'Su \u00fanica conversaci\u00f3n tiene una pesta\u00f1a abierta o un mensaje programado. Ci\u00e9rrala o canc\u00e9lalo primero.',
   );
 
   const already = projectArchivePlan(

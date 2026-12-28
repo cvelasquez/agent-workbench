@@ -81,9 +81,11 @@ interface WorktreeRemoveDialogProps {
   onClose: () => void;
   /**
    * Cuantos mensajes programados tienen esas pestanas (hito 51): quitar la rama
-   * las cierra, y cerrar una pestana cancela lo suyo. Ausente: no se dice nada.
+   * las cierra, y cerrar una pestana cancela lo suyo. Y los de las que ya se
+   * cerraron manteniendo el envio (27-12-2026): se iban a abrir en esa carpeta.
+   * Ausente: no se dice nada.
    */
-  scheduledCountFor?: (terminalIds: string[]) => number;
+  scheduledCountFor?: (terminalIds: string[], folder: string) => number;
 }
 
 export function WorktreeRemoveDialog({
@@ -122,7 +124,8 @@ export function WorktreeRemoveDialog({
   const returnable = plan === null ? [] : returnableTabs(plan);
   const closing = plan === null ? [] : closingTabs(plan, returnChoices);
   const waitText = plan === null || returnBlockOf === undefined ? null : returnWaitText(plan, returnChoices, returnBlockOf);
-  const scheduledCount = scheduledCountFor === undefined ? 0 : scheduledCountFor(closing.map((tab) => tab.terminalId));
+  const scheduledCount =
+    plan === null || scheduledCountFor === undefined ? 0 : scheduledCountFor(closing.map((tab) => tab.terminalId), plan.path);
   // Recién integrada en esta ventana: sigue siendo la de integrar, con un solo "Quitar la rama aparte".
   const { merged } = dialog;
   const title =

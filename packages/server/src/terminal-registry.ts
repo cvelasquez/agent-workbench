@@ -50,12 +50,13 @@ import {
   orderedTabs,
   persistableTabs,
   type ForeignTab,
+  type PersistedTab,
   type PlacedTab,
   type WorkspaceState,
 } from './workspace-store.js';
 
 /** Tope defensivo: cada pestana es un proceso real. */
-const MAX_TERMINALS = 24;
+export const MAX_TERMINALS = 24;
 
 /** Cuanto se espera a que termine la CLI de una pestana que se relanza. */
 const RESTART_EXIT_TIMEOUT_MS = 10_000;
@@ -217,6 +218,8 @@ export class TerminalRegistry extends EventEmitter {
   private unavailableTabs: PlacedTab[] = [];
   /** Pestanas guardadas de una CLI que esta build no conoce. Idem, crudas. */
   private foreignTabs: ForeignTab[] = [];
+  /** La app se esta cerrando: ya no se guarda nada (ver `persist`). */
+  private disposed = false;
 
   constructor(
     private readonly agents: AgentRegistry,
@@ -1029,48 +1032,78 @@ export class TerminalRegistry extends EventEmitter {
         continue;
       }
 
-      const terminalId = randomUUID();
       // Se lee al restaurar y no se guarda: la rama de una carpeta cambia sin la app.
-      const worktree = await this.worktreeFor('agent', tab.cwd);
-      const descriptor: TerminalDescriptor = {
-        terminalId,
-        kind: 'agent',
-        agent: tab.agent,
-        cwd: tab.cwd,
-        sessionId: tab.sessionId,
-        label: tab.label,
-        // Cuando despierte va a ser un `--resume` de verdad; decirlo desde ya
-        // es lo que hace que la pestana se dibuje con su flecha de reanudada.
-        resumed: true,
-        createdAt: Date.now(),
-        alive: false,
-        exitCode: null,
-        sleeping: true,
-        launchedAt: null,
-        worktree,
-        // Hito 49: la de revision vuelve como de revision, y despierta en su modo.
-        review: tab.review === true,
-        // Hito 66: la de la ayuda, por su carpeta.
-        ...this.helpFieldFor('agent', tab.cwd),
-      };
-
-      this.terminals.set(terminalId, {
-        descriptor,
-        session: null,
-        buffer: new OutputBuffer(),
-        listeners: new Set(),
-        size: { cols: DEFAULT_COLS, rows: DEFAULT_ROWS },
-        launchHook: new LaunchHookSlot(),
-        launchedAt: null,
-        launchProblem: null,
-        stopWatchingActivity: null,
-        launching: false,
-      });
-      this.insertInOrder(terminalId, descriptor);
+      this.addAsleep(tab, await this.worktreeFor('agent', tab.cwd));
     }
 
     this.persist();
     this.emit('changed');
+  }
+
+  /**
+   * Vuelve a poner una pestana que se cerro, **dormida** y junto a las de su
+   * proyecto: la de una conversacion cuyo envio programado se mantuvo (§6.39).
+   * No lanza nada: eso es de `wake`.
+   *
+   * Si la conversacion ya tiene pestana, es esa (`opened` en false): dos serian
+   * dos procesos escribiendo el mismo historial. Se mira al final, sin ninguna
+   * espera entre mirar y poner.
+   */
+  async reopen(tab: PersistedTab): Promise<{ terminal: TerminalDescriptor; opened: boolean }> {
+    this.launcherFor('agent', tab.agent);
+    await this.assertDirectory(tab.cwd);
+    const worktree = await this.worktreeFor('agent', tab.cwd);
+    if (this.disposed) throw new TerminalOpenError('spawn-failed', serverText('tabClosedWhileOpening'));
+    const present = this.list().find((open) => open.agent === tab.agent && open.sessionId === tab.sessionId);
+    if (present !== undefined) return { terminal: present, opened: false };
+    if (this.terminals.size >= MAX_TERMINALS) {
+      throw new TerminalOpenError('too-many-terminals', serverText('tooManyTabs', { max: MAX_TERMINALS }));
+    }
+    const terminal = this.addAsleep(tab, worktree);
+    this.persist();
+    this.emit('changed');
+    return { terminal, opened: true };
+  }
+
+  /** Pone una pestana guardada en la barra, dormida. */
+  private addAsleep(tab: PersistedTab, worktree: TabWorktree | null): TerminalDescriptor {
+    const terminalId = randomUUID();
+    const descriptor: TerminalDescriptor = {
+      terminalId,
+      kind: 'agent',
+      agent: tab.agent,
+      cwd: tab.cwd,
+      sessionId: tab.sessionId,
+      label: tab.label,
+      // Cuando despierte va a ser un `--resume` de verdad; decirlo desde ya
+      // es lo que hace que la pestana se dibuje con su flecha de reanudada.
+      resumed: true,
+      createdAt: Date.now(),
+      alive: false,
+      exitCode: null,
+      sleeping: true,
+      launchedAt: null,
+      worktree,
+      // Hito 49: la de revision vuelve como de revision, y despierta en su modo.
+      review: tab.review === true,
+      // Hito 66: la de la ayuda, por su carpeta.
+      ...this.helpFieldFor('agent', tab.cwd),
+    };
+
+    this.terminals.set(terminalId, {
+      descriptor,
+      session: null,
+      buffer: new OutputBuffer(),
+      listeners: new Set(),
+      size: { cols: DEFAULT_COLS, rows: DEFAULT_ROWS },
+      launchHook: new LaunchHookSlot(),
+      launchedAt: null,
+      launchProblem: null,
+      stopWatchingActivity: null,
+      launching: false,
+    });
+    this.insertInOrder(terminalId, descriptor);
+    return descriptor;
   }
 
   /**
@@ -1239,6 +1272,7 @@ export class TerminalRegistry extends EventEmitter {
    * va a la copia propia (§13.5).
    */
   async disposeAll(): Promise<void> {
+    this.disposed = true;
     const exits: Promise<void>[] = [];
     for (const entry of this.terminals.values()) {
       entry.listeners.clear();
@@ -1264,8 +1298,12 @@ export class TerminalRegistry extends EventEmitter {
   /**
    * Guarda las pestanas de una CLI y **solo** esas (ver `persistableTabs`), mas
    * las que no se muestran pero no se pueden perder, cada una en su lugar.
+   *
+   * Cerrandose, nada: la lista ya esta vacia, y algo que se abria en ese momento
+   * guardaria su pestana sola encima de todas las demas.
    */
   private persist(): void {
+    if (this.disposed) return;
     this.store.save(
       mergePersistedTabs(persistableTabs(this.list()), this.unavailableTabs, this.foreignTabs),
     );

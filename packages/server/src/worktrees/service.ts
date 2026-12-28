@@ -1195,6 +1195,12 @@ export class WorktreeService extends EventEmitter {
     return { name: copy.name, host: copy.host, base: record.base, basePushed };
   }
 
+  /** La carpeta de una rama aparte que no se quitó, o null. */
+  folderOf(id: string): string | null {
+    const record = this.deps.store.get(id);
+    return record === null || record.removedAt !== null ? null : record.path;
+  }
+
   /** El plan de quitar una rama aparte. No cambia nada. */
   planRemove(id: string): Promise<WorktreeRemovePlan> {
     return this.planFor(this.recordOrThrow(id));

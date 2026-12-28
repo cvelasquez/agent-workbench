@@ -10,6 +10,7 @@
  * | tiene al agente trabajando o esperando una respuesta | se espera: no se mete en la cola, para no cambiarle la tarea a mitad |
  * | esta dormida o terminada | se abre la CLI, que retoma la conversacion, y se manda cuando esta lista |
  * | tiene la conversacion abierta en otro proceso | se espera; pasada la hora de margen, no se manda |
+ * | se cerro manteniendo el envio | se vuelve a abrir, y sigue como una dormida |
  *
  * **No nombra ninguna CLI** (§3.2): pregunta por las dependencias si la CLI
  * declara `scheduledSend`, si otro proceso tiene la conversacion y como se le
@@ -29,6 +30,11 @@
  * este proceso vio el mensaje vencido: si fue mucho despues de su hora (la app
  * estaba cerrada, la PC suspendida), no lo manda solo. Un mensaje que vencio
  * mientras el agente trabajaba no se vence nunca: espera lo que haga falta.
+ *
+ * Desde el 27-12-2026 cerrar la pestana puede mantener el envio (`keep`). A la
+ * hora se reabre **despues** de reclamarlo: con dos instancias, la abre una sola.
+ * Y lo que no se envio con la pestana cerrada no puede quedar sin verse: la
+ * pestana vuelve dormida, con el motivo y "Enviar ahora" (`bringBack`).
  */
 
 import { randomUUID } from 'node:crypto';
@@ -48,7 +54,7 @@ import {
 } from '@agent-workbench/shared';
 import type { DeliverOutcome } from '../deliver-when-ready.js';
 import type { ScheduledDeliveryOutcome } from './delivery.js';
-import type { ScheduleOwner, ScheduledMessageStore, StoredScheduledMessage } from './store.js';
+import type { KeptTab, ScheduleOwner, ScheduledMessageStore, StoredScheduledMessage } from './store.js';
 
 /** Cada cuanto se revisa, como mucho. Un mensaje se manda a su hora: el reloj tambien apunta a la siguiente. */
 export const SCHEDULER_TICK_MS = 30_000;
@@ -87,6 +93,25 @@ export interface SchedulerTab {
   alive: boolean;
 }
 
+/** Una conversacion cuya pestana se cerro manteniendo el envio. */
+export interface ClosedConversation {
+  agent: AgentId;
+  sessionId: string;
+  tab: KeptTab;
+}
+
+/**
+ * Como termino volver a abrir su pestana:
+ *
+ *  - `opened`: esta otra vez, dormida.
+ *  - `present`: ya tenia una; la abrieron mientras tanto.
+ *  - `failed`: no se pudo, y `note` dice por que.
+ */
+export type ReopenOutcome =
+  | { kind: 'opened'; terminalId: TerminalId }
+  | { kind: 'present' }
+  | { kind: 'failed'; note: ServerText };
+
 export interface SchedulerDeps {
   store: ScheduledMessageStore;
   now: () => number;
@@ -111,6 +136,8 @@ export interface SchedulerDeps {
   agentOf: (agent: AgentId) => { label: string; scheduledSend: boolean } | null;
   /** Si algun otro proceso tiene esa conversacion abierta ahora. */
   isOpenElsewhere: (agent: AgentId, sessionId: string) => Promise<boolean>;
+  /** Vuelve a poner, dormida, la pestana de una conversacion que se cerro manteniendo el envio. */
+  reopen: (closed: ClosedConversation) => Promise<ReopenOutcome>;
   /** Abre la CLI de una pestana dormida. false si la pestana ya no esta; lanza si no se pudo abrir. */
   wake: (terminalId: TerminalId) => Promise<boolean>;
   /** Le manda el texto cuando la CLI esta lista, y dice si llego (`delivery.ts`). */
@@ -183,6 +210,14 @@ export function scheduledFailureFor(outcome: DeliverOutcome | { kind: 'unconfirm
   }
 }
 
+/** Las fallas en las que es seguro que a la CLI no se le escribio nada: volver a intentarlo no lo manda dos veces. */
+const NOTHING_WRITTEN: ReadonlySet<ServerText['key']> = new Set<ServerText['key']>(['scheduledNoTab', 'scheduledCliNotReady']);
+
+/** Una conversacion como clave. */
+function ownerKey(owner: ScheduleOwner): string {
+  return JSON.stringify([owner.agent, owner.sessionId]);
+}
+
 export type ScheduleCancelOutcome =
   | { kind: 'removed'; message: StoredScheduledMessage }
   | { kind: 'gone' }
@@ -210,6 +245,10 @@ export class MessageScheduler {
   private readonly inFlight = new Set<string>();
   /** La pestana de cada uno que se esta mandando: de a uno por pestana. */
   private readonly inFlightTabs = new Map<string, TerminalId>();
+  /** Las conversaciones cuya pestana se esta volviendo a abrir: otro mensaje suyo no abre una segunda. */
+  private readonly reopening = new Set<string>();
+  /** Los fallados cuya pestana ya se quiso traer de vuelta: una vez, no en cada vuelta. */
+  private readonly broughtBack = new Set<string>();
   /** Hasta cuando no se le manda otro a cada pestana (`SCHEDULED_COOLDOWN_MS`). */
   private readonly cooldownUntil = new Map<TerminalId, number>();
   /** Hito 52. Hasta cuando espera cada mensaje a la otra instancia (`SCHEDULED_OTHER_INSTANCE_GRACE_MS`). */
@@ -250,14 +289,14 @@ export class MessageScheduler {
 
   /** La lista tal como va a las ventanas, con la pestana de hoy de cada conversacion. */
   snapshot(): ScheduledMessage[] {
-    const tabs = this.deps.tabs();
     const now = this.deps.now();
     const enabled = this.deps.enabled();
     return this.deps.store
       .list()
       .sort((a, b) => a.sendAt - b.sendAt || a.createdAt - b.createdAt)
       .map((message) => {
-        const tab = tabs.find((entry) => entry.agent === message.agent && entry.sessionId === message.sessionId);
+        const tab = this.tabOf(message);
+        const { keep } = message;
         const running = this.runtime.get(message.id);
         let state: ScheduledMessageState;
         let note: ServerText | null = null;
@@ -284,6 +323,7 @@ export class MessageScheduler {
           createdAt: message.createdAt,
           state,
           note,
+          ...(tab === null && keep !== undefined ? { closedTab: { cwd: keep.cwd, label: keep.label } } : {}),
         };
       });
   }
@@ -346,7 +386,32 @@ export class MessageScheduler {
 
   /** Se cerro la pestana: lo de su conversacion se cancela (la web lo pregunto antes). */
   async dropOwner(owner: ScheduleOwner): Promise<void> {
-    const removed = await this.deps.store.removeOwner(owner);
+    await this.dropped(await this.deps.store.removeOwner(owner));
+  }
+
+  /**
+   * Se va a cerrar la pestana manteniendo el envio. Quien la cierra espera a que
+   * esto quede en disco: si no se pudo guardar, no la cierra.
+   */
+  async keepOwner(owner: ScheduleOwner, tab: KeptTab): Promise<void> {
+    await this.dropped(await this.deps.store.keepOwner(owner, tab));
+  }
+
+  /**
+   * Se cancela lo que se mantuvo al cerrar una pestana de estas carpetas: se
+   * quito la rama donde se iba a reabrir (la web lo dijo antes). Lo de una
+   * conversacion que tiene pestana no se toca: esa puede haber pasado a otra.
+   */
+  async dropKept(inFolder: (cwd: string) => boolean): Promise<void> {
+    await this.deps.store.refresh();
+    const ids = this.deps.store
+      .list()
+      .filter((message) => message.keep !== undefined && inFolder(message.keep.cwd) && this.tabOf(message) === null)
+      .map((message) => message.id);
+    if (ids.length > 0) await this.dropped(await this.deps.store.removeAll(new Set(ids)));
+  }
+
+  private async dropped(removed: readonly StoredScheduledMessage[]): Promise<void> {
     for (const message of removed) {
       if (!this.inFlight.has(message.id)) await this.deps.store.release(message.id);
       this.forget(message.id);
@@ -392,6 +457,12 @@ export class MessageScheduler {
     this.runtime.delete(id);
     this.firstDue.delete(id);
     this.graceUntil.delete(id);
+    this.broughtBack.delete(id);
+  }
+
+  /** La pestana de hoy de su conversacion, o null. */
+  private tabOf(owner: ScheduleOwner): SchedulerTab | null {
+    return this.deps.tabs().find((entry) => entry.agent === owner.agent && entry.sessionId === owner.sessionId) ?? null;
   }
 
   private set(id: string, state: ScheduledMessageState, note: ServerText | null): void {
@@ -408,10 +479,31 @@ export class MessageScheduler {
   }
 
   private async fail(id: string, note: ServerText): Promise<void> {
-    await this.deps.store.update(id, { failure: note });
+    const failed = await this.deps.store.update(id, { failure: note });
     await this.deps.store.release(id);
     this.set(id, 'failed', note);
     this.firstDue.delete(id);
+    if (failed !== null) this.bringBack(failed);
+  }
+
+  /**
+   * No se envio y su pestana estaba cerrada: vuelve, dormida, con el mensaje y
+   * el motivo. Tambien al arrancar, si la app se cerro antes de llegar a esto.
+   * Si no se puede (la carpeta ya no esta), queda el reloj de la barra. Fuera de
+   * la vuelta: mirar una carpeta de red caida puede tardar.
+   */
+  private bringBack(message: StoredScheduledMessage): void {
+    const { id, agent, sessionId, keep } = message;
+    if (keep === undefined || this.stopped || this.broughtBack.has(id) || this.tabOf(message) !== null) return;
+    this.broughtBack.add(id);
+    void this.deps
+      .reopen({ agent, sessionId, tab: keep })
+      .then((outcome) => {
+        if (outcome.kind === 'failed') this.deps.log?.(`[scheduled] the tab of ${id.slice(0, 8)} couldn't be brought back: ${outcome.note.key}`);
+      })
+      .catch((error: unknown) => {
+        this.deps.log?.(`[scheduled] the tab of ${id.slice(0, 8)} couldn't be brought back: ${error instanceof Error ? error.message : String(error)}`);
+      });
   }
 
   /** Una vuelta dentro de `ms`, salvo que ya haya una antes. */
@@ -464,21 +556,21 @@ export class MessageScheduler {
       await store.release(id);
       await store.discardOrphan(id);
     }
-    const tabs = this.deps.tabs();
     for (const message of messages) {
       if (this.stopped) return;
       if (this.inFlight.has(message.id)) continue;
-      await this.consider(message, tabs);
+      await this.consider(message);
     }
   }
 
-  private async consider(message: StoredScheduledMessage, tabs: SchedulerTab[]): Promise<void> {
+  private async consider(message: StoredScheduledMessage): Promise<void> {
     const { store } = this.deps;
     const { id } = message;
     const now = this.deps.now();
 
     if (message.failure !== undefined) {
       this.set(id, 'failed', message.failure);
+      this.bringBack(message);
       return;
     }
     if (!this.deps.enabled()) {
@@ -516,20 +608,26 @@ export class MessageScheduler {
     }
     const overdue = now - message.sendAt > SCHEDULE_LATE_LIMIT_MS;
 
-    const tab = tabs.find((entry) => entry.agent === message.agent && entry.sessionId === message.sessionId) ?? null;
-    if (tab === null) {
+    // Otro de la misma conversacion esta volviendo a abrir su pestana: este va despues, en esa.
+    if (this.reopening.has(ownerKey(message))) {
+      this.set(id, 'waiting', serverText('scheduledWaitBusy'));
+      return;
+    }
+    // Ahora y no al empezar la vuelta: la pudo abrir el mensaje anterior.
+    const tab = this.tabOf(message);
+    if (tab === null && message.keep === undefined) {
       if (mine) await store.release(id);
       if (overdue) await this.fail(id, serverText('scheduledNoTab'));
       else this.set(id, 'waiting', serverText('scheduledWaitNoTab'));
       return;
     }
-    const agent = this.deps.agentOf(tab.agent);
+    const agent = this.deps.agentOf(message.agent);
     if (agent === null || !agent.scheduledSend) {
-      await this.fail(id, serverText('scheduleUnsupported', { label: agent?.label ?? tab.agent }));
+      await this.fail(id, serverText('scheduleUnsupported', { label: agent?.label ?? message.agent }));
       return;
     }
 
-    if (tab.alive) {
+    if (tab?.alive === true) {
       // Se reserva ya, aunque haya que esperar: otra instancia con la pestana dormida no la abre.
       if ((await store.claim(id)) !== 'mine') {
         this.set(id, 'waiting', serverText('scheduledWaitOtherInstance'));
@@ -545,7 +643,7 @@ export class MessageScheduler {
     }
 
     // Otro de la misma pestana la esta abriendo: este espera su turno.
-    if (this.tabCooling(tab.terminalId, now)) {
+    if (tab !== null && this.tabCooling(tab.terminalId, now)) {
       this.set(id, 'waiting', serverText('scheduledWaitBusy'));
       return;
     }
@@ -555,7 +653,7 @@ export class MessageScheduler {
       otra instancia de la app corriendo: un minuto de espera, por si la tiene
       abierta la otra, que lo reserva en cuanto vence.
     */
-    if (!mine && this.deps.tellsOpenElsewhere?.(tab.agent) === false && (await this.deps.othersRunning?.()) === true) {
+    if (!mine && this.deps.tellsOpenElsewhere?.(message.agent) === false && (await this.deps.othersRunning?.()) === true) {
       const graceEnd = firstDue + SCHEDULED_OTHER_INSTANCE_GRACE_MS;
       if (now < graceEnd) {
         this.graceUntil.set(id, graceEnd);
@@ -565,8 +663,8 @@ export class MessageScheduler {
     }
     this.graceUntil.delete(id);
 
-    // Dormida o terminada. Si otro proceso tiene la conversacion, abrirla serian dos.
-    if (await this.deps.isOpenElsewhere(tab.agent, tab.sessionId)) {
+    // Dormida, terminada o cerrada. Si otro proceso tiene la conversacion, abrirla serian dos.
+    if (await this.deps.isOpenElsewhere(message.agent, message.sessionId)) {
       if (mine) await store.release(id);
       if (overdue) await this.fail(id, serverText('scheduledElsewhereTimeout'));
       else this.set(id, 'waiting', serverText('scheduledWaitElsewhere'));
@@ -613,40 +711,65 @@ export class MessageScheduler {
     }
   }
 
-  private startDelivery(message: StoredScheduledMessage, tab: SchedulerTab, wake: boolean): void {
+  /** `tab` null: se cerro manteniendo el envio, y lo primero es volver a abrirla. */
+  private startDelivery(message: StoredScheduledMessage, tab: SchedulerTab | null, wake: boolean): void {
     const { store } = this.deps;
-    const { id } = message;
+    const { id, agent, sessionId, keep } = message;
+    const owner = ownerKey(message);
+    let terminalId = tab?.terminalId ?? null;
     this.inFlight.add(id);
-    this.inFlightTabs.set(id, tab.terminalId);
+    if (terminalId === null) this.reopening.add(owner);
+    else this.inFlightTabs.set(id, terminalId);
     this.runtime.delete(id);
     this.publish();
     void (async () => {
       let failure: ServerText | null = null;
       let delivered = false;
       let cancelled = false;
-      // Hito 52: la CLI siguio trabajando todo el plazo; no se escribio nada y se vuelve a intentar.
-      let stillBusy = false;
+      // No se escribio nada y se vuelve a intentar: la CLI siguio trabajando todo el plazo (hito 52), o la pestana cambio en el medio.
+      let again = false;
       try {
         // Lo pudieron cancelar desde otra ventana o desde la otra instancia en el medio.
         await store.refresh();
         if (store.get(id) === null) {
           cancelled = true;
-        } else if (await this.markWriting(id)) {
-          // Desde aca, si este proceso se muere, no se sabe si llego: no se reintenta.
-          if (wake && !(await this.deps.wake(tab.terminalId))) failure = serverText('scheduledNoTab');
-          if (failure === null) {
-            const outcome = await this.deps.deliver(tab.terminalId, message.text);
-            if (outcome.kind === 'busy') {
-              stillBusy = true;
+        } else {
+          // Antes de anotar que se escribe: reabrirla no le manda nada a nadie.
+          if (terminalId === null && keep !== undefined) {
+            const reopened = await this.deps.reopen({ agent, sessionId, tab: keep });
+            if (reopened.kind === 'opened') {
+              terminalId = reopened.terminalId;
+              this.inFlightTabs.set(id, terminalId);
+              this.reopening.delete(owner);
+            } else if (reopened.kind === 'present') {
+              // La abrieron en el medio: quizas ya le escriben. Va en la vuelta siguiente, como con cualquier abierta.
+              again = true;
             } else {
-              failure = scheduledFailureFor(outcome);
-              delivered = failure === null;
+              failure = reopened.note;
+            }
+          }
+          if (terminalId !== null && (await this.markWriting(id))) {
+            // Desde aca, si este proceso se muere, no se sabe si llego: no se reintenta.
+            if (wake && !(await this.deps.wake(terminalId))) failure = serverText('scheduledNoTab');
+            if (failure === null) {
+              const outcome = await this.deps.deliver(terminalId, message.text);
+              if (outcome.kind === 'busy') {
+                again = true;
+              } else {
+                failure = scheduledFailureFor(outcome);
+                delivered = failure === null;
+              }
             }
           }
         }
       } catch (error) {
         this.deps.log?.(`[scheduled] couldn't open the CLI for ${id.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`);
         failure = serverText('scheduledCliOpenFailed');
+      }
+      // La cerraron manteniendo el envio, o se apago la app, antes de escribirle nada: no es una falla.
+      if (failure !== null && NOTHING_WRITTEN.has(failure.key) && (this.stopped || this.closedKeeping(id, terminalId))) {
+        failure = null;
+        again = true;
       }
       try {
         if (delivered) await store.remove(id);
@@ -657,12 +780,21 @@ export class MessageScheduler {
         await store.release(id).catch(() => undefined);
         this.inFlight.delete(id);
         this.inFlightTabs.delete(id);
-        if (!cancelled) this.cooldownUntil.set(tab.terminalId, this.deps.now() + SCHEDULED_COOLDOWN_MS);
+        this.reopening.delete(owner);
+        if (!cancelled && terminalId !== null) this.cooldownUntil.set(terminalId, this.deps.now() + SCHEDULED_COOLDOWN_MS);
         this.forget(id);
-        if (stillBusy) this.set(id, 'waiting', serverText('scheduledWaitBusy'));
+        // Sin pestana porque no se pudo abrir: intentarlo otra vez ahora daria lo mismo.
+        if (failure !== null && terminalId === null) this.broughtBack.add(id);
+        if (again) this.set(id, 'waiting', serverText('scheduledWaitBusy'));
         this.publish();
         this.nudge();
       }
     })();
+  }
+
+  /** true si la pestana a la que se le mandaba se cerro en el medio, manteniendo el envio. */
+  private closedKeeping(id: string, terminalId: TerminalId | null): boolean {
+    if (terminalId === null || this.deps.tabs().some((tab) => tab.terminalId === terminalId)) return false;
+    return this.deps.store.get(id)?.keep !== undefined;
   }
 }
