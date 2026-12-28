@@ -490,7 +490,10 @@ const stateOf = (scheduler, messageId) => scheduler.snapshot().find((entry) => e
   });
   await waitFor(() => !a.scheduler.ticking);
   await a.scheduler.tick();
-  check('4.20 escribiendo, el reclamo dice `writing`', await waitFor(async () => (await a.store.claimOf(id(70)))?.phase === 'writing'));
+  // Mirar el reclamo mientras espera lo tiene abierto, y en Windows choca con el `rename` que lo pasa a `writing`: con
+  // la PC ocupada chocaban los tres reintentos, y quedaba para la vuelta siguiente. Se mira recien cuando ya lo manda.
+  await waitFor(() => state.delivered.length === 1);
+  check('4.20 escribiendo, el reclamo dice `writing`', (await a.store.claimOf(id(70)))?.phase === 'writing');
   alivePids.delete(4001);
   state.holdDelivery = null;
   const c = make(4002);
