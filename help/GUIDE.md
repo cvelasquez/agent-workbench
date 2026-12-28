@@ -557,6 +557,12 @@ touched until you confirm. Setting it up imports the memory Claude Code
 already had for that project. The app doesn't edit each CLI's global settings:
 it gives you the snippet to paste yourself.
 
+**If the tab says a file has an outdated block,** the app changed the text it
+writes there to point each CLI to the memory, and this project still has the
+older one. The memory keeps working. **Update the bridge** replaces only that
+block, after you preview the change: it doesn't copy the rest of one file into
+the other, and your notes aren't touched.
+
 With no saved preference, the Memory tab is visible when more than one CLI is
 available; otherwise, show it from ⚙ Settings › Panels and console.
 
