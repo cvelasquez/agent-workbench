@@ -34,7 +34,6 @@
  * la app no es la salida que se le sugiere al usuario.
  */
 
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import {
   WORKTREE_HOLDERS_MAX,
@@ -45,6 +44,7 @@ import {
   type WorktreeHolder,
 } from '@agent-workbench/shared';
 import { debugLog } from '../debug.js';
+import { runPowerShell } from '../powershell.js';
 
 /** Hasta dónde recorre. Con un `node_modules` puede no llegar a los archivos del final: no se nombran. */
 const SCAN_MAX_ENTRIES = 200_000;
@@ -342,46 +342,6 @@ export function parseHoldersOutput(output: string, selfPid: number): HoldersScan
   return { holders, complete: record['complete'], self };
 }
 
-function powershellPath(): string {
-  const systemRoot = process.env['SystemRoot'] ?? process.env['windir'] ?? 'C:\\Windows';
-  return path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-}
-
-/** La salida de PowerShell con el guion por la entrada, o null si no arrancó, se pasó de tiempo o habló de más. */
-function runPowerShell(script: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const child = spawn(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', '-'], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-      windowsHide: true,
-    });
-    let output = '';
-    let settled = false;
-    const finish = (value: string | null): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    };
-    const timer = setTimeout(() => {
-      child.kill();
-      finish(null);
-    }, HOLDERS_TIMEOUT_MS);
-    timer.unref();
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      output += chunk;
-      if (output.length <= OUTPUT_MAX_CHARS) return;
-      child.kill();
-      finish(null);
-    });
-    child.on('error', () => finish(null));
-    child.on('close', () => finish(output));
-    // Si PowerShell no arrancó, escribirle falla: lo dice `error`.
-    child.stdin.on('error', () => undefined);
-    child.stdin.end(script);
-  });
-}
-
 /**
  * Los programas que tienen abierta `folder`, sin este servidor. Vacío fuera
  * de Windows, si no encuentra a nadie o si algo falla: el diálogo dice
@@ -389,7 +349,7 @@ function runPowerShell(script: string): Promise<string | null> {
  */
 export async function folderHolders(folder: string): Promise<WorktreeHolder[]> {
   if (process.platform !== 'win32') return [];
-  const output = await runPowerShell(holdersScript(folder));
+  const output = await runPowerShell(holdersScript(folder), { timeoutMs: HOLDERS_TIMEOUT_MS, maxChars: OUTPUT_MAX_CHARS });
   const parsed = output === null ? null : parseHoldersOutput(output, process.pid);
   if (parsed === null) {
     console.warn(`[worktrees] couldn't tell which programs have ${folder} open`);

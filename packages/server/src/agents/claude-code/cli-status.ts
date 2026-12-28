@@ -33,6 +33,11 @@
  * pty no siempre es el de la CLI: cuando el binario resuelve a un shim `.cmd`
  * se lanza via `cmd.exe /c` (CLAUDE.md 3.1) y el pid seria el del `cmd`.
  *
+ * **Una conversacion puede tener dos archivos** (28-12-2026, §4.13). Una CLI que
+ * se cierra a la fuerza deja el suyo, y cerrar la app las cierra asi. Cuenta solo
+ * el de un proceso que sigue vivo (`process-owner.ts`, que ve si su numero paso
+ * a otro programa), y si quedan dos, manda el de la CLI que arranco ultima.
+ *
  * Se sondea en vez de mirar el directorio con un watcher: son dos o tres
  * archivos de medio KB, y lo que hace falta es el **contenido**, no el aviso de
  * que algo cambio. El sondeo solo corre mientras alguien esta suscrito.
@@ -40,7 +45,7 @@
 
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { processAlive } from '../../process-alive.js';
+import { ProcessOwners, type ProcessMark } from '../../process-owner.js';
 import { cliSessionsStateRoot } from './paths.js';
 
 /**
@@ -97,9 +102,7 @@ export function isIdleStatus(status: string): boolean {
   return status === 'idle' || status === 'shell';
 }
 
-function readStatus(value: unknown): CliSessionStatus | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const record = value as Record<string, unknown>;
+function readStatus(record: Record<string, unknown>): CliSessionStatus | null {
   const status = record['status'];
   if (typeof status !== 'string' || status.length === 0) return null;
 
@@ -114,18 +117,29 @@ function readStatus(value: unknown): CliSessionStatus | null {
   };
 }
 
-/**
- * Si el archivo de un proceso cuenta: el que trae `pid` cuenta solo si ese
- * proceso vive (hito 51). Medido con la 2.1.310: una CLI matada a la fuerza
- * (`taskkill /F`) deja su archivo, con el ultimo estado que escribio, hasta que
- * la proxima CLI que arranca lo borra. Sin esto, una pestana que se abre justo
- * despues de un cierre abrupto se daba por lista con el "idle" del proceso
- * muerto. Un archivo sin `pid` cuenta: las versiones medidas antes no lo
- * nombran en el registro, y no hay con que mirarlo.
- */
-function fileCounts(record: Record<string, unknown>, isAlive: (pid: number) => boolean): boolean {
+/** Lo que se usa de un `<pid>.json`. */
+interface StateFile extends ProcessMark {
+  sessionId: string;
+  /** null: el proceso ya se registro y todavia no dice que hace. */
+  status: CliSessionStatus | null;
+}
+
+/** Un `startedAt` menor no son ms desde 1970: no sirve para comparar. */
+const PLAUSIBLE_EPOCH_MS = 1_000_000_000_000;
+
+function readStateFile(value: unknown): StateFile | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const sessionId = record['sessionId'];
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
   const pid = record['pid'];
-  return typeof pid !== 'number' || isAlive(pid);
+  const startedAt = record['startedAt'];
+  return {
+    sessionId,
+    pid: typeof pid === 'number' ? pid : null,
+    startedAt: typeof startedAt === 'number' && startedAt > PLAUSIBLE_EPOCH_MS ? startedAt : null,
+    status: readStatus(record),
+  };
 }
 
 /**
@@ -135,8 +149,13 @@ function fileCounts(record: Record<string, unknown>, isAlive: (pid: number) => b
  * leer los archivos, y eso no crece con la cantidad de suscriptores.
  */
 export class CliStatusWatcher {
-  /** Inyectable para el chequeo, que no puede inventar procesos vivos. */
-  constructor(private readonly isAlive: (pid: number) => boolean = processAlive) {}
+  /**
+   * Quien sigue vivo. El archivo de una CLI cerrada a la fuerza queda, con el
+   * ultimo estado que escribio, hasta que otra CLI que arranca lo borra (hito 51,
+   * medido con la 2.1.310), y ella tampoco lo borra si su numero lo tiene otro
+   * programa (2.1.358). Inyectable para el chequeo.
+   */
+  constructor(private readonly owners: ProcessOwners = new ProcessOwners()) {}
 
   private readonly subscriptions = new Set<Subscription>();
   private timer: NodeJS.Timeout | null = null;
@@ -199,26 +218,8 @@ export class CliStatusWatcher {
    * ya tiene la conversacion abierta.
    */
   async isOpen(sessionId: string): Promise<boolean> {
-    const root = cliSessionsStateRoot();
-    let names: string[];
-    try {
-      names = await readdir(root);
-    } catch {
-      return false;
-    }
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(await readFile(path.join(root, name), 'utf8'));
-      } catch {
-        continue;
-      }
-      if (typeof parsed !== 'object' || parsed === null) continue;
-      const record = parsed as Record<string, unknown>;
-      if (record['sessionId'] === sessionId && fileCounts(record, this.isAlive)) return true;
-    }
-    return false;
+    const files = (await this.readFiles()).filter((file) => file.sessionId === sessionId);
+    return (await this.owners.living(files)).length > 0;
   }
 
   dispose(): void {
@@ -240,40 +241,43 @@ export class CliStatusWatcher {
   }
 
   /**
-   * Todos los estados, indexados por `sessionId`.
+   * Lo que hay en la carpeta, del proceso que sea.
    *
    * Un archivo ilegible —o a medio escribir, que pasa porque la CLI lo
    * reescribe entero— se saltea sin ruido: el proximo sondeo lo agarra bien.
    */
-  private async readAll(): Promise<Map<string, CliSessionStatus>> {
-    const found = new Map<string, CliSessionStatus>();
+  private async readFiles(): Promise<StateFile[]> {
     const root = cliSessionsStateRoot();
-
     let names: string[];
     try {
       names = await readdir(root);
     } catch {
-      return found;
+      return [];
     }
 
+    const files: StateFile[] = [];
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
-      let parsed: unknown;
       try {
-        parsed = JSON.parse(await readFile(path.join(root, name), 'utf8'));
+        const file = readStateFile(JSON.parse(await readFile(path.join(root, name), 'utf8')));
+        if (file !== null) files.push(file);
       } catch {
         continue;
       }
-      if (typeof parsed !== 'object' || parsed === null) continue;
-      const record = parsed as Record<string, unknown>;
-      const sessionId = record['sessionId'];
-      if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
-      // El de un proceso que ya no esta no dice nada de ahora (hito 51).
-      if (!fileCounts(record, this.isAlive)) continue;
-      const status = readStatus(parsed);
-      if (status !== null) found.set(sessionId, status);
     }
+    return files;
+  }
 
+  /** El estado de cada conversacion, por `sessionId`: el de la CLI viva que arranco ultima. */
+  private async readAll(): Promise<Map<string, CliSessionStatus>> {
+    const found = new Map<string, CliSessionStatus>();
+    const newest = new Map<string, number>();
+    for (const file of await this.owners.living(await this.readFiles())) {
+      const startedAt = file.startedAt ?? 0;
+      if (file.status === null || startedAt < (newest.get(file.sessionId) ?? 0)) continue;
+      newest.set(file.sessionId, startedAt);
+      found.set(file.sessionId, file.status);
+    }
     return found;
   }
 

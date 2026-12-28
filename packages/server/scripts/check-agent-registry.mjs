@@ -2124,6 +2124,153 @@ await adapter.locate();
   statusAdapter.dispose();
 }
 
+/*
+  28-12-2026 (§4.13): Windows vuelve a repartir los numeros de proceso. La CLI que
+  se cerro con la app a la noche dejo su archivo en "libre"; a la manana su numero
+  era de otro programa, y tapaba al de la CLI de hoy, que trabajaba en la misma
+  conversacion: la pestana se veia detenida.
+*/
+{
+  const { CliStatusWatcher } = await import('../src/agents/claude-code/cli-status.ts');
+  const { ProcessOwners, processBirths } = await import('../src/process-owner.ts');
+  const stateDir = path.join(home, '.claude', 'sessions');
+  const talk = 'cccccccc-3333-4333-8333-333333333333';
+  const HOUR = 3_600_000;
+  const morning = Date.now();
+
+  /** Una carpeta con esos archivos, y unos procesos de mentira: el que nacio, y a que hora. */
+  const scene = async (files, born) => {
+    await rm(stateDir, { recursive: true, force: true });
+    await mkdir(stateDir, { recursive: true });
+    for (const [pid, state] of Object.entries(files)) {
+      await writeFile(path.join(stateDir, `${pid}.json`), JSON.stringify({ pid: Number(pid), sessionId: talk, ...state }));
+    }
+    const world = { now: morning, born: new Map(Object.entries(born).map(([pid, at]) => [Number(pid), at])), asked: [], silent: false };
+    const owners = new ProcessOwners({
+      isAlive: (pid) => world.born.has(pid),
+      births: async (pids) => {
+        world.asked.push([...pids]);
+        // Windows tarda: sin esto, una segunda lectura nunca llega con la primera esperando.
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return new Map(world.silent ? [] : pids.filter((pid) => world.born.has(pid)).map((pid) => [pid, world.born.get(pid)]));
+      },
+      now: () => world.now,
+    });
+    return { world, watcher: new CliStatusWatcher(owners) };
+  };
+  const lastNight = { startedAt: morning - 12 * HOUR, status: 'idle' };
+  const today = { startedAt: morning - 2_000, status: 'busy' };
+
+  // El caso del usuario: el numero de anoche nacio de nuevo a la manana, con otro programa.
+  const reported = await scene({ 21748: today, 33744: lastNight }, { 21748: morning - 3_000, 33744: morning - 90_000 });
+  const seen = [];
+  const stop = reported.watcher.subscribe(talk, (status) => seen.push(status?.status ?? null));
+  check('4.13 con el numero de la CLI de anoche en otro programa, la pestana sigue a la de hoy: trabajando',
+    await waitFor(() => seen.length > 0) && seen[0] === 'busy', JSON.stringify(seen));
+  stop();
+
+  // Lo mismo sin poder distinguirlas: Windows no contesta, o las dos viven. El orden de la carpeta no decide.
+  for (const [older, newer] of [[1111, 9999], [9999, 1111]]) {
+    const both = await scene({ [older]: lastNight, [newer]: today }, { [older]: morning - 13 * HOUR, [newer]: morning - 3_000 });
+    check(`4.13 con dos CLIs vivas en la misma conversacion manda la ultima en arrancar (${older} y ${newer})`,
+      (await both.watcher.read(talk))?.status === 'busy');
+  }
+
+  const inherited = await scene({ 33744: lastNight }, { 33744: morning - 90_000 });
+  check('4.13 el archivo cuyo numero es de otro programa no dice nada', (await inherited.watcher.read(talk)) === null);
+  check('4.13 ni deja la conversacion por abierta: lo programado puede salir', (await inherited.watcher.isOpen(talk)) === false);
+  check('4.13 ni la da por lista antes de que arranque la CLI', (await inherited.watcher.waitUntilIdle(talk, 0)) === false);
+  check('4.13 y con una pregunta alcanza para siempre', inherited.world.asked.length === 1, JSON.stringify(inherited.world.asked));
+
+  const terminal = await scene({ 33744: lastNight }, { 33744: lastNight.startedAt + 1_500 });
+  check('4.13 (control) una CLI viva de antes de abrir la app cuenta, aunque las dos horas difieran un poco',
+    (await terminal.watcher.read(talk))?.status === 'idle' && (await terminal.watcher.isOpen(talk)) === true);
+  await Promise.all([terminal.watcher.read(talk), terminal.watcher.read(talk), terminal.watcher.isOpen(talk)]);
+  terminal.world.now += 50_000;
+  await terminal.watcher.read(talk);
+  terminal.world.now += 50_000;
+  await terminal.watcher.read(talk);
+  check('4.13 y mientras se la mira no se vuelve a preguntar', terminal.world.asked.length === 1, JSON.stringify(terminal.world.asked));
+  terminal.world.now += 8 * HOUR;
+  terminal.world.born.set(33744, terminal.world.now - HOUR);
+  check('4.13 despues de horas sin mirar (la PC suspendida) se pregunta otra vez, y si ya es otro no cuenta',
+    (await terminal.watcher.read(talk)) === null && terminal.world.asked.length === 2, JSON.stringify(terminal.world.asked));
+
+  const together = await scene({ 33744: lastNight }, { 33744: lastNight.startedAt - 500 });
+  await Promise.all([together.watcher.read(talk), together.watcher.isOpen(talk), together.watcher.read(talk)]);
+  check('4.13 tres lecturas a la vez hacen una sola pregunta', together.world.asked.length === 1, JSON.stringify(together.world.asked));
+
+  const opened = await scene({ 21748: today }, { 21748: morning - 3_000 });
+  await opened.watcher.read(talk);
+  opened.world.now += 50_000;
+  await opened.watcher.read(talk);
+  opened.world.now += 50_000;
+  check('4.13 por una CLI que se acaba de abrir no se le pregunta nada a Windows',
+    (await opened.watcher.read(talk))?.status === 'busy' && opened.world.asked.length === 0, JSON.stringify(opened.world.asked));
+  opened.world.born.delete(21748);
+  check('4.13 al cerrarse deja de contar', (await opened.watcher.read(talk)) === null);
+  opened.world.born.set(21748, opened.world.now);
+  check('4.13 y si otro programa toma su numero enseguida, tampoco, sin preguntar',
+    (await opened.watcher.read(talk)) === null && (await opened.watcher.isOpen(talk)) === false && opened.world.asked.length === 0);
+
+  const silent = await scene({ 33744: lastNight }, { 33744: morning - 90_000 });
+  silent.world.silent = true;
+  check('4.13 si Windows no contesta, cuenta como antes', (await silent.watcher.read(talk))?.status === 'idle');
+  await silent.watcher.read(talk);
+  check('4.13 y no se le insiste en cada vuelta', silent.world.asked.length === 1, JSON.stringify(silent.world.asked));
+
+  for (const startedAt of [undefined, '2026-12-27', 1_798_416_706]) {
+    const undated = await scene({ 33744: { status: 'idle', startedAt } }, { 33744: morning - 90_000 });
+    check(`4.13 sin una hora de arranque que se entienda (${startedAt}) cuenta mientras su numero viva, sin preguntar`,
+      (await undated.watcher.read(talk))?.status === 'idle' && undated.world.asked.length === 0);
+  }
+
+  // Contra el sistema de verdad: este proceso, y un numero que no existe.
+  const births = await processBirths([process.pid, 0x7ffffff0]);
+  if (process.platform === 'win32') {
+    check('4.13 Windows dice cuando nacio este proceso', Math.abs((births.get(process.pid) ?? 0) - performance.timeOrigin) < 10_000,
+      `${births.get(process.pid)} contra ${performance.timeOrigin}`);
+    check('4.13 y de uno que no existe no dice nada', births.size === 1);
+    // Los numeros van de a 4. El 4 es el del sistema, que no nace como los demas.
+    const locked = [];
+    for (let pid = 8; pid < 40_000 && locked.length < 5; pid += 4) {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        if (error.code === 'EPERM') locked.push(pid);
+      }
+    }
+    if (locked.length === 0) console.log('SALTO los procesos del sistema: esta cuenta los abre todos');
+    else {
+      check('4.13 tambien de los que esta cuenta no puede abrir, los del sistema: tambien heredan numeros',
+        (await processBirths(locked)).size > 0, locked.join(' '));
+    }
+    // Sin PowerShell, y con uno que Windows no deja arrancar: Node no avisa igual (el segundo lo lanza en el acto).
+    const systemRoot = process.env['SystemRoot'];
+    process.env['SystemRoot'] = path.join(root, 'sin-powershell');
+    const fake = path.join(process.env['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    check('4.13 sin PowerShell no se sabe, y no falla', (await processBirths([process.pid])).size === 0);
+    await mkdir(path.dirname(fake), { recursive: true });
+    await writeFile(fake, 'no es un programa');
+    check('4.13 y con uno que no puede arrancar, tampoco', (await processBirths([process.pid])).size === 0);
+    process.env['SystemRoot'] = systemRoot;
+  } else {
+    check('4.13 fuera de Windows no se pregunta', births.size === 0);
+  }
+
+  // De punta a punta, con el adaptador: el numero de este chequeo, en el archivo de una CLI de ayer.
+  await scene({ [process.pid]: lastNight }, {});
+  const realAdapter = createClaudeCodeAdapter();
+  const counts = process.platform !== 'win32';
+  check('4.13 el adaptador, con procesos de verdad: el archivo de ayer con el numero de este proceso no cuenta (en Windows)',
+    (await realAdapter.status.isOpen?.(talk)) === counts && (await realAdapter.status.waitUntilReady(talk, 0)) === counts);
+  await scene({ [process.pid]: { ...lastNight, startedAt: Math.round(performance.timeOrigin) + 300 } }, {});
+  check('4.13 (control) y el de este proceso, si',
+    (await realAdapter.status.isOpen?.(talk)) === true && (await realAdapter.status.waitUntilReady(talk, 0)) === true);
+  realAdapter.dispose();
+  await rm(stateDir, { recursive: true, force: true });
+}
+
 // ---------------------------------------------------------------------------
 // El hub de conversaciones sobre el adaptador (paso 6)
 // ---------------------------------------------------------------------------
