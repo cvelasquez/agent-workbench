@@ -568,6 +568,12 @@ and the agent has to resolve it. In a repository that already ignores the
 memory, **Track it** changes nothing until you remove that rule from
 `.gitignore`.
 
+Cloud sessions, like Claude Code on the web or Codex in the cloud, run outside
+the app, on their provider's machines and from a new clone of the repository:
+what git ignores, such as these notes or a `.env`, isn't there. To work from
+somewhere else on your own computer, with all its files, use
+[remote access](#remote-access-over-ssh).
+
 **If the tab says a file has an outdated block,** the app changed the text it
 writes there to point each CLI to the memory, and this project still has the
 older one. The memory keeps working. **Update the bridge** replaces only that
