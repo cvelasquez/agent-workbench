@@ -557,11 +557,23 @@ touched until you confirm. Setting it up imports the memory Claude Code
 already had for that project. The app doesn't edit each CLI's global settings:
 it gives you the snippet to paste yourself.
 
+**Ignore the memory or Track it?** Ignoring is recommended, also in a private
+repository: the notes stay out of git, the app's backup copies them too, and
+when two separate branches add notes, the app combines them. With **Track it**
+they're committed like any other file: whoever can open the repository reads
+them, and they stay in its history even after you delete them. Choose it only
+in a private repository, when other people, or agents that work from a clone,
+need the notes. Two branches that each add a note then conflict in `MEMORY.md`,
+and the agent has to resolve it. In a repository that already ignores the
+memory, **Track it** changes nothing until you remove that rule from
+`.gitignore`.
+
 **If the tab says a file has an outdated block,** the app changed the text it
 writes there to point each CLI to the memory, and this project still has the
 older one. The memory keeps working. **Update the bridge** replaces only that
 block, after you preview the change: it doesn't copy the rest of one file into
-the other, and your notes aren't touched.
+the other, and your notes aren't touched. If git tracks that file, the change
+shows in the Changes tab, for you to commit.
 
 With no saved preference, the Memory tab is visible when more than one CLI is
 available; otherwise, show it from ⚙ Settings › Panels and console.
