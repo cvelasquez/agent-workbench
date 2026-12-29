@@ -509,6 +509,19 @@ The pickers in the conversation bar depend on the CLI:
 - **Pi**: the model and the thinking level. Pi has no permission modes.
 - **OpenCode**: none in the app; use the CLI's own commands.
 
+**Auto** mode doesn't skip every permission prompt. Antigravity CLI opens new
+tabs in **Accept edits**, and even when switched to **Auto** it still asks
+before commands it considers risky, external (such as network tools), or
+outside its terminal sandbox. On an approval card, **Persist to settings.json**
+saves the full prefix of that specific command (including IDs or flags), so
+running it again with different arguments asks again. To allow a whole family
+of commands permanently, configure broader rules inside the CLI itself (type
+`/permissions` in the **CLI** tab, or add `permissions.allow` entries in
+`~/.gemini/antigravity-cli/settings.json`; on Windows PowerShell, use
+`command(regex:...)` rules so arguments match) or enable `enableTerminalSandbox`
+via `/config`. Agent Workbench never edits any CLI's `settings.json` and
+doesn't pass `--dangerously-skip-permissions`.
+
 To start every new conversation with a given model or effort, use ⚙ Settings ›
 CLIs: **Model when opening …** (Claude Code 2.1.335 or later, Antigravity CLI
 1.6.4 or later) and **Effort when opening …** (Claude Code 2.1.332 or later,
