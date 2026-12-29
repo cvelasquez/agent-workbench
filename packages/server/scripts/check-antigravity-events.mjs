@@ -1437,6 +1437,12 @@ const discoveryModule = await import('../src/agents/antigravity/discovery.ts');
 const { LogWatcher, LogLineReader, CONVERSATION_LINE, PID_LINE, ACCOUNT_CHECK_FAILED_LINE } = discoveryModule;
 const adapterModule = await import('../src/agents/antigravity/index.ts');
 const {
+  readAntigravityRewindScreen,
+  runAntigravityRewind,
+  readAntigravityPromptText,
+  shownMatches: agyRewindMatches,
+} = await import('../src/agents/antigravity/rewind.ts');
+const {
   createAntigravityAdapter,
   cliLogPathFor,
   removeStaleCliLogs,
@@ -3715,7 +3721,183 @@ const { AGY_MODELS } = await import('./fixtures/antigravity-models.mjs');
   check('164 launch: defaults refleja el modelo elegido al abrir', defLaunch.model === 'Gemini Helium', show(defLaunch));
   const oldCaps = antigravityCapabilitiesForVersion('1.6.3', true);
   check('164 launch: antes de 1.6.4 no ofrece modelo ni esfuerzo al abrir', oldCaps.launchModels === undefined && oldCaps.launchEfforts === undefined);
+  check('164 rewind: solo con 1.6.4+ y status line activa',
+    antigravityCapabilitiesForVersion('1.6.4', true).rewind === true &&
+      antigravityCapabilitiesForVersion('1.6.4', true).rewindKeepsFiles === true &&
+      antigravityCapabilitiesForVersion('1.6.4', false).rewind === false &&
+      oldCaps.rewind === false);
   launchAdapter.dispose();
+
+  // --- Rewind (28-12-2026, medido con 1.6.4) ------------------------------------------------
+  const RULE120 = '─'.repeat(120);
+  const RULE45 = '─'.repeat(45);
+  const rewindScreenCurrent = [
+    RULE120,
+    '>',
+    RULE120,
+    'Rewind Conversation (chat only)',
+    'Workspace and artifact files are left untouched.',
+    '',
+    '  no hagas nada, responde exactamente UNO',
+    '    (just now)',
+    '',
+    '  Crea el archivo nota.txt en este directorio con el contenido hola. No hagas n...',
+    '    (just now) · 1 file changed +1 -0',
+    '',
+    '> (current)',
+    '',
+    'Keyboard: ↑/↓ Navigate  enter Select  esc Cancel',
+  ];
+  const rewindScreenDos = rewindScreenCurrent.map((l) =>
+    l === '> (current)' ? '  (current)' : l.startsWith('  Crea el archivo') ? '> ' + l.slice(2) : l,
+  );
+  const rewindScreenUno = rewindScreenCurrent.map((l) =>
+    l === '> (current)' ? '  (current)' : l.startsWith('  no hagas nada') ? '> ' + l.slice(2) : l,
+  );
+  const rewindScreen45 = [
+    RULE45,
+    '>',
+    RULE45,
+    'Rewind Conversation',
+    '',
+    '> no hagas nada, responde exactamente UNO',
+    '    (just now)',
+    '',
+    '  (current)',
+    '',
+    'Keyboard: ↑/↓ Navigate  enter Select  esc Can',
+  ];
+  const parsedCurr = readAntigravityRewindScreen(rewindScreenCurrent);
+  const parsedDos = readAntigravityRewindScreen(rewindScreenDos);
+  const parsed45 = readAntigravityRewindScreen(rewindScreen45);
+  check('164 rewind screen: reconoce (current), mensaje seleccionado y pantalla angosta a 45 cols',
+    parsedCurr.kind === 'list' && parsedCurr.selected === null &&
+      parsedDos.kind === 'list' && agyRewindMatches(parsedDos.selected, 'Crea el archivo nota.txt en este directorio con el contenido hola. No hagas nada mas.') &&
+      parsed45.kind === 'list' && parsed45.selected === 'no hagas nada, responde exactamente UNO',
+    show([parsedCurr, parsedDos, parsed45]));
+
+  // Flujo completo del driver con pantallas simuladas: Esc Esc -> UP -> UP -> Enter -> CLEAR_LINE.
+  const editorHolding = [
+    RULE120,
+    '> no hagas nada, responde exactamente UNO',
+    RULE120,
+    'accept-edits · Gemini Helium · low',
+  ];
+  const editorEmpty = [
+    RULE120,
+    '> Accept-edits mode: file edits auto-approved (shift+tab to cycle)',
+    RULE120,
+    '? for shortcuts                                          accept-edits · Gemini Helium · low',
+  ];
+  let state = 'idle';
+  const keys = [];
+  let fakeNow = 0;
+  const fakeIo = {
+    write(data) {
+      keys.push(data);
+      if (data === '\x1b') {
+        if (state === 'idle') state = 'esc1';
+        else if (state === 'esc1') state = 'list-curr';
+        else if (state.startsWith('list-')) state = 'idle';
+      } else if (data === '\x1b[A') {
+        if (state === 'list-curr') state = 'list-dos';
+        else if (state === 'list-dos') state = 'list-uno';
+      } else if (data === '\r' && state === 'list-uno') {
+        state = 'holding';
+      } else if (data.includes('\x15\x0b') && state === 'holding') {
+        state = 'idle';
+      }
+      return true;
+    },
+    async screen() {
+      if (state === 'list-curr') return rewindScreenCurrent;
+      if (state === 'list-dos') return rewindScreenDos;
+      if (state === 'list-uno') return rewindScreenUno;
+      if (state === 'holding') return editorHolding;
+      return editorEmpty;
+    },
+    async wait(ms) { fakeNow += ms; },
+    now() { return fakeNow; },
+  };
+  const rwOut = await runAntigravityRewind(
+    fakeIo,
+    { firstLine: 'no hagas nada, responde exactamente UNO', occurrence: 1, maxSteps: 10, restoreCode: false },
+    { keyGapMs: 10, stepTimeoutMs: 200, pollMs: 10 },
+  );
+  check('164 rewind driver: vuelve al mensaje, deja archivos intactos y vacia la caja',
+    rwOut.kind === 'done' && rwOut.codeRestored === false && rwOut.editorCleared === true && state === 'idle',
+    show([rwOut, state, keys]));
+
+  // Si el mensaje no existe, cierra el panel con Esc y falla limpio.
+  state = 'idle';
+  const missOut = await runAntigravityRewind(
+    fakeIo,
+    { firstLine: 'este mensaje no existe', occurrence: 1, maxSteps: 5, restoreCode: false },
+    { keyGapMs: 10, stepTimeoutMs: 120, pollMs: 10 },
+  );
+  check('164 rewind driver: mensaje ausente cierra el panel con Esc',
+    missOut.kind === 'failed' && missOut.reason === 'message-not-found' && state === 'idle',
+    show([missOut, state]));
+
+  // Seguidor + TranscriptMapper: withdrawFrom oculta al instante y un step_index menor descarta la rama vieja.
+  const { transcriptPaths } = await import('../src/agents/antigravity/paths.ts');
+  const rwId = U(984);
+  const rwPaths = transcriptPaths(rwId);
+  await mkdir(path.dirname(rwPaths.full), { recursive: true });
+  const stepLine = (idx, source, type, content) =>
+    JSON.stringify({ step_index: idx, source, type, status: 'DONE', created_at: '2026-12-28T22:00:00Z', content }) + '\n';
+  await writeFile(
+    rwPaths.full,
+    stepLine(0, 'USER_EXPLICIT', 'USER_INPUT', '<USER_REQUEST>\nUNO\n</USER_REQUEST>') +
+      stepLine(1, 'MODEL', 'PLANNER_RESPONSE', 'resp uno') +
+      stepLine(2, 'USER_EXPLICIT', 'USER_INPUT', '<USER_REQUEST>\nDOS viejo\n</USER_REQUEST>') +
+      stepLine(3, 'MODEL', 'PLANNER_RESPONSE', 'resp dos viejo') +
+      stepLine(4, 'MODEL', 'PLANNER_RESPONSE', 'paso cuatro viejo'),
+  );
+  const rwFollower = new AntigravitySessionFollower(rwId);
+  await rwFollower.poll();
+  check('164 rewind seguidor: lee los 5 pasos iniciales', rwFollower.getTail(20).events.length === 5 && rwFollower.getUsage().assistantMessages === 3);
+  const withdrew = rwFollower.withdrawFrom('s2');
+  check('164 rewind seguidor: withdrawFrom oculta s2..s4 al instante',
+    withdrew === true && rwFollower.withdrawnFrom() === 's2' && same(rwFollower.getTail(20).events.map((e) => e.eventId), ['s0', 's1']));
+  // Ahora agy escribe un nuevo USER_INPUT en step_index 2 y su respuesta en 3.
+  await writeFile(
+    rwPaths.full,
+    (await readFile(rwPaths.full, 'utf8')) +
+      stepLine(2, 'USER_EXPLICIT', 'USER_INPUT', '<USER_REQUEST>\nDOS nuevo\n</USER_REQUEST>') +
+      stepLine(3, 'MODEL', 'PLANNER_RESPONSE', 'resp dos nuevo'),
+  );
+  const afterRw = await rwFollower.poll();
+  const tailAfter = rwFollower.getTail(20).events;
+  check('164 rewind seguidor: step_index repetido descarta s4 viejo, emite reset y muestra rama nueva',
+    afterRw.reset === true &&
+      rwFollower.withdrawnFrom() === null &&
+      same(tailAfter.map((e) => `${e.eventId}:${e.parts[0]?.text}`), ['s0:UNO', 's1:resp uno', 's2:DOS nuevo', 's3:resp dos nuevo']) &&
+      rwFollower.getUsage().assistantMessages === 2,
+    show([afterRw.reset, tailAfter.map((e) => `${e.eventId}:${e.parts[0]?.text}`), rwFollower.getUsage().assistantMessages]));
+  // Releido desde cero (al reiniciar la app), entrega la misma rama limpia.
+  const freshFollower = new AntigravitySessionFollower(rwId);
+  await freshFollower.poll();
+  check('164 rewind seguidor: releido desde cero muestra solo la rama activa',
+    same(freshFollower.getTail(20).events.map((e) => `${e.eventId}:${e.parts[0]?.text}`), ['s0:UNO', 's1:resp uno', 's2:DOS nuevo', 's3:resp dos nuevo']) &&
+      freshFollower.getUsage().assistantMessages === 2);
+  // Si el usuario vuelve a s2 y manda exactamente el mismo texto con fecha posterior, tambien corta la rama anterior.
+  const stepLineAt = (idx, source, type, content, atIso) =>
+    JSON.stringify({ step_index: idx, source, type, status: 'DONE', created_at: atIso, content }) + '\n';
+  await writeFile(
+    rwPaths.full,
+    (await readFile(rwPaths.full, 'utf8')) +
+      stepLineAt(2, 'USER_EXPLICIT', 'USER_INPUT', '<USER_REQUEST>\nDOS nuevo\n</USER_REQUEST>', '2026-12-28T22:05:00Z'),
+  );
+  const sameTextRw = await rwFollower.poll();
+  check('164 rewind seguidor: reenviar el mismo texto con fecha nueva tambien trunca s3',
+    sameTextRw.reset === true &&
+      same(rwFollower.getTail(20).events.map((e) => `${e.eventId}:${e.parts[0]?.text}`), ['s0:UNO', 's1:resp uno', 's2:DOS nuevo']) &&
+      rwFollower.getUsage().assistantMessages === 1,
+    show([sameTextRw.reset, rwFollower.getTail(20).events.map((e) => e.eventId), rwFollower.getUsage().assistantMessages]));
+  // readAntigravityPromptText devuelve la ultima aparicion de s2 (la nueva).
+  const fullPrompt = await readAntigravityPromptText(rwId, 's2');
+  check('164 rewind fullText: devuelve el texto completo del ultimo s2', fullPrompt === 'DOS nuevo', show(fullPrompt));
 }
 
 await rm(root, { recursive: true, force: true });

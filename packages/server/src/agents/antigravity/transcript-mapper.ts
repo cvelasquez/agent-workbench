@@ -296,6 +296,13 @@ export class TranscriptMapper implements JsonlLineSink {
   /** Subagentes en ejecucion lanzados por `invoke_subagent`. */
   private readonly subagents = new Map<string, ConversationSubagent>();
 
+  /** Mayor `step_index` visto en la rama activa: si un `USER_INPUT` llega debajo, hubo rewind (§12.25). */
+  private highestStep = -1;
+  /** Referencia directa a los eventos emitidos por `step_index`, para ocultarlos si un rewind descarta su rama. */
+  private readonly emitted = new Map<number, ConversationEvent>();
+  /** true si una linea de esta lectura descarto pasos previos por un rewind. */
+  private rewoundFlag = false;
+
   constructor(options: TranscriptMapperOptions = {}) {
     this.compact = options.compact === true;
     this.limits = options.limits ?? TRANSPORT_LIMITS;
@@ -335,6 +342,13 @@ export class TranscriptMapper implements JsonlLineSink {
     const dirty = this.tokensDirty;
     this.tokensDirty = false;
     return dirty;
+  }
+
+  /** true si esta lectura descarto pasos por un rewind: el seguidor emite `reset: true`. */
+  takeRewound(): boolean {
+    const rewound = this.rewoundFlag;
+    this.rewoundFlag = false;
+    return rewound;
   }
 
   /**
@@ -410,6 +424,45 @@ export class TranscriptMapper implements JsonlLineSink {
     this.tokensDirty = false;
     this.planFiles.clear();
     this.subagents.clear();
+    this.highestStep = -1;
+    this.emitted.clear();
+    this.rewoundFlag = false;
+  }
+
+  /**
+   * Descarta los pasos `>= fromStep` cuando `agy` escribe un `USER_INPUT` nuevo
+   * despues de un rewind (§12.25): la CLI agrega la linea al final con el
+   * `step_index` al que volvio sin truncar las viejas.
+   */
+  private truncateFrom(fromStep: number): void {
+    this.rewoundFlag = true;
+    for (const [idx, ev] of this.emitted) {
+      if (idx < fromStep) continue;
+      const isNotice = ev.parts.length === 1 && ev.parts[0]?.kind === 'notice';
+      if (ev.role === 'assistant' && ev.parts.length > 0 && !isNotice) {
+        this.assistantCount = Math.max(0, this.assistantCount - 1);
+      }
+      ev.parts = [];
+      this.steps.delete(idx);
+      this.spokenBefore.delete(idx);
+      this.imageTargets.delete(`s${idx}`);
+      this.partUpdates.delete(`s${idx}`);
+    }
+    for (const key of [...this.steps.keys()]) {
+      if (key >= fromStep) this.steps.delete(key);
+    }
+    if (this.plannerStep !== null && this.plannerStep >= fromStep) {
+      this.plannerStep = null;
+      this.pending = [];
+      this.plannerCalls = new Map();
+    }
+    if (this.checkpointStep !== null && this.checkpointStep >= fromStep) this.checkpointStep = null;
+    if (this.failureStep !== null && this.failureStep >= fromStep) this.failureStep = null;
+    for (const toolUseId of [...this.subagents.keys()]) {
+      const m = /^s(\d+):/.exec(toolUseId);
+      if (m !== null && Number(m[1]) >= fromStep) this.subagents.delete(toolUseId);
+    }
+    this.highestStep = fromStep - 1;
   }
 
   consume(
@@ -450,21 +503,6 @@ export class TranscriptMapper implements JsonlLineSink {
     const content = typeof record['content'] === 'string' ? record['content'] : '';
     const { text: rawText, spoken, settingsChanges } = unwrapUserInput(content);
 
-    // Un aviso de modelo cuenta una sola vez: releerlo despues de otros lo
-    // volveria a poner como vigente.
-    if (memo === undefined) {
-      for (const change of settingsChanges) {
-        const label = parseSettingsChange(change);
-        if (label === null) continue;
-        this.model = label;
-        this.effort = splitModelLabel(label).effort;
-      }
-      this.steps.set(stepIndex, { kind: 'user' });
-      // Lo que fallo antes se quedo sin respuesta: su aviso no se toca mas.
-      this.failureStep = null;
-      this.spoken = spoken;
-    }
-
     const pastedPaths = pastedImagePaths(rawText);
     const text = withoutPastedImageLines(rawText).trim();
 
@@ -480,9 +518,6 @@ export class TranscriptMapper implements JsonlLineSink {
         }
       }
     }
-
-    const eventId = `s${stepIndex}`;
-    this.imageTargets.set(eventId, { pastedPaths, contentMedia });
 
     const parts: ConversationPart[] = [];
     for (const [index, p] of pastedPaths.entries()) {
@@ -506,7 +541,41 @@ export class TranscriptMapper implements JsonlLineSink {
       parts.push({ kind: 'text', ...cut(text, this.limits.textMaxChars) });
     }
 
+    // Un `USER_INPUT` con contenido real por debajo del paso mas alto es una
+    // nueva rama tras un rewind (§12.25) si trae contenido distinto o marca de
+    // tiempo posterior. Si es la misma reescritura de un paso viejo (o viene
+    // vacio), conserva lo anterior y no re-aplica avisos viejos de modelo.
+    const prev = this.emitted.get(stepIndex);
+    const isRewind =
+      parts.length > 0 &&
+      stepIndex < this.highestStep &&
+      (prev === undefined ||
+        (at > 0 && prev.at > 0 && at > prev.at) ||
+        JSON.stringify(prev.parts) !== JSON.stringify(parts));
+    let activeMemo = memo;
+    if (isRewind) {
+      this.truncateFrom(stepIndex);
+      activeMemo = undefined;
+    }
+
+    // Un aviso de modelo cuenta una sola vez: releerlo despues de otros lo
+    // volveria a poner como vigente.
+    if (activeMemo === undefined) {
+      for (const change of settingsChanges) {
+        const label = parseSettingsChange(change);
+        if (label === null) continue;
+        this.model = label;
+        this.effort = splitModelLabel(label).effort;
+      }
+      this.steps.set(stepIndex, { kind: 'user' });
+      // Lo que fallo antes se quedo sin respuesta: su aviso no se toca mas.
+      this.failureStep = null;
+      this.spoken = spoken;
+    }
+
     if (parts.length === 0) return null;
+    const eventId = `s${stepIndex}`;
+    this.imageTargets.set(eventId, { pastedPaths, contentMedia });
     return this.emit(stepIndex, 'user', at, parts, events);
   }
 
@@ -719,15 +788,27 @@ export class TranscriptMapper implements JsonlLineSink {
     parts: ConversationPart[],
     events: EventLookup,
   ): ConversationEvent | null {
+    if (stepIndex > this.highestStep) this.highestStep = stepIndex;
     const eventId = `s${stepIndex}`;
     const existing = events.find(eventId);
     if (existing !== undefined) {
+      if (existing.parts.length === 0) {
+        // Paso que quedo vaciado por un rewind: reutiliza el hueco con su nueva rama.
+        existing.role = role;
+        existing.at = at;
+        existing.model = role === 'assistant' ? this.model : null;
+        existing.effort = role === 'assistant' ? this.effort : null;
+        existing.parts = parts;
+        if (role === 'assistant') this.assistantCount += 1;
+        this.emitted.set(stepIndex, existing);
+        return null;
+      }
       if (existing.role === role) this.setParts(eventId, parts, events);
       return null;
     }
 
     if (role === 'assistant') this.assistantCount += 1;
-    return {
+    const created: ConversationEvent = {
       eventId,
       role,
       at,
@@ -738,5 +819,7 @@ export class TranscriptMapper implements JsonlLineSink {
       durationMs: null,
       queued: false,
     };
+    this.emitted.set(stepIndex, created);
+    return created;
   }
 }

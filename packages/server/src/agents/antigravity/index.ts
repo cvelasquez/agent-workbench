@@ -75,6 +75,7 @@ import { geminiHome, reachesCli, settingsPath } from './paths.js';
 import { createAntigravityQuestionScreen } from './question-screen.js';
 import { CLEAR_LINE, createAntigravityQueueEdit, readAntigravityQueueScreen } from './queue-edit.js';
 import { antigravityReadyScreen } from './ready-screen.js';
+import { createAntigravityRewind } from './rewind.js';
 import { readAntigravitySettings } from './settings.js';
 import { AntigravityStatusSource, AntigravityStatusStore, createFollowerStatusLine } from './status.js';
 import { installStatusLineScript, statusLineFragment, statusLineScriptPath } from './statusline-script.js';
@@ -214,7 +215,12 @@ function withLaunchControls(capabilities: AgentCapabilities): AgentCapabilities 
 }
 
 const BASE_WITH_LAUNCH = withLaunchControls(BASE_WITH_AUTO_AND_VOICE);
-const STATUS_LINE_WITH_LAUNCH = withLaunchControls(STATUS_LINE_WITH_AUTO_AND_VOICE);
+/** Con status line activa desde 1.6.4: tambien volver atras (`rewind`, solo conversacion, §12.25). */
+const STATUS_LINE_WITH_LAUNCH: AgentCapabilities = {
+  ...withLaunchControls(STATUS_LINE_WITH_AUTO_AND_VOICE),
+  rewind: true,
+  rewindKeepsFiles: true,
+};
 
 /**
  * Como se recoge su dictado de la caja (§5.3.3). Medido con la 1.5.x:
@@ -591,6 +597,9 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
 
     // Sacar la cola para editarla en el cuadro (§6.35.1): vuelve lo que la app le mando.
     queueEdit: createAntigravityQueueEdit(),
+
+    // Volver atras antes de un mensaje (§12.25): solo conversacion, los archivos quedan intactos.
+    rewind: createAntigravityRewind(),
 
     /**
      * El modelo de `settings.json`, provisional hasta la primera respuesta. La

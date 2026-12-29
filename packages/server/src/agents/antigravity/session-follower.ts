@@ -120,6 +120,8 @@ export class AntigravitySessionFollower implements SessionFollower {
   private legacyHistory = false;
   /** El uso tal como quedo en la lectura anterior; null antes de la primera. */
   private announcedUsage: string | null = null;
+  /** Paso desde el que se oculto tras un rewind antes de que llegue el mensaje nuevo (§12.25). */
+  private withdrawnStep: number | null = null;
 
   constructor(
     private readonly sessionId: string,
@@ -161,9 +163,15 @@ export class AntigravitySessionFollower implements SessionFollower {
     if (jsonl !== null && mapper !== null) {
       // Lo que haya quedado de una lectura que lanzo a mitad ya no es de nadie.
       mapper.takeParts(new Set());
-      const { reset, added } = await jsonl.poll();
+      const polled = await jsonl.poll();
+      const rewound = mapper.takeRewound();
+      const reset = polled.reset || rewound;
+      const added = polled.added;
       if (reset) {
         this.planRefs.clear();
+        this.withdrawnStep = null;
+      } else if (this.withdrawnStep !== null && added.length > 0) {
+        this.withdrawnStep = null;
       }
       const fresh = new Set(added.map((event) => event.eventId));
       const newlyDiscoveredPlans: string[] = [];
@@ -218,9 +226,27 @@ export class AntigravitySessionFollower implements SessionFollower {
     this.jsonl = new JsonlFollower(file, this.mapper, {
       fingerprintBytes: TRANSCRIPT_FINGERPRINT_BYTES,
       maxEvents: this.maxEvents,
-      // El aviso de un fallo del que el modelo se recupero queda sin partes (§12.21).
-      isVisible: (event) => event.parts.length > 0,
+      // El aviso de un fallo recuperado o un paso descartado por rewind queda sin partes (§12.21, §12.25).
+      isVisible: (event) => {
+        if (event.parts.length === 0) return false;
+        if (this.withdrawnStep === null) return true;
+        const m = /^s(\d+)$/.exec(event.eventId);
+        return m === null || Number(m[1]) < this.withdrawnStep;
+      },
     });
+  }
+
+  withdrawFrom(eventId: string): boolean {
+    const match = /^s(\d+)$/.exec(eventId);
+    if (match === null || this.jsonl?.find(eventId) === undefined) return false;
+    const step = Number(match[1]);
+    if (this.withdrawnStep === step) return false;
+    this.withdrawnStep = step;
+    return true;
+  }
+
+  withdrawnFrom(): string | null {
+    return this.withdrawnStep === null ? null : `s${this.withdrawnStep}`;
   }
 
   getState(): ConversationState {

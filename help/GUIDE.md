@@ -479,6 +479,8 @@ stops the agent and brings the message back to the box.
     only**. Changes made by hand or with console commands are not undone.
   - **Codex** (0.172 or newer) undoes only the conversation: the files stay as
     they are.
+  - **Antigravity CLI** (1.6.4 or newer, with its status line) undoes only the
+    conversation: workspace and artifact files stay as they are.
 
 ### Images and files
 
@@ -507,13 +509,15 @@ The pickers in the conversation bar depend on the CLI:
 - **Pi**: the model and the thinking level. Pi has no permission modes.
 - **OpenCode**: none in the app; use the CLI's own commands.
 
-To start every new Claude Code conversation with a given model or effort, use
-⚙ Settings › CLIs: **Model when opening Claude Code** (Claude Code 2.1.335 or
-later) and **Effort when opening Claude Code** (2.1.332 or later). **Its own
-setting** leaves the choice to the CLI. The model applies to conversations
-that start from then on; one that resumes keeps the model it was using. The
-effort applies to tabs that open or wake from then on; Max takes longer and
-uses more of your quota.
+To start every new conversation with a given model or effort, use ⚙ Settings ›
+CLIs: **Model when opening …** (Claude Code 2.1.335 or later, Antigravity CLI
+1.6.4 or later) and **Effort when opening …** (Claude Code 2.1.332 or later,
+Antigravity CLI 1.6.4 or later). **Its own setting** leaves the choice to the
+CLI. The model applies to conversations that start from then on; one that
+resumes keeps the model it was using. The effort applies to tabs that open or
+wake from then on (on Claude Code, Max takes longer and uses more of your
+quota; on Antigravity CLI, it uses the levels of the chosen model or the
+closest one if the model changes).
 
 ### Continue with another CLI
 
@@ -1166,8 +1170,8 @@ The app's own theme (light, dark or the system's) is the button in the header.
   folders, in tabs when no other CLI is open in that project, and in the help
   project. **Automatic** uses the first installed one in order. Applies right
   away.
-- **Model when opening Claude Code** and **Effort when opening Claude Code**;
-  see [modes, model and effort](#modes-model-and-effort).
+- **Model when opening …** and **Effort when opening …** (Claude Code and
+  Antigravity CLI 1.6.4+); see [modes, model and effort](#modes-model-and-effort).
 
 ### Scheduled messages
 
@@ -1454,7 +1458,7 @@ rest: questions, for example, are answered in it.
 | Paste images | yes | yes | yes | yes | yes (3) |
 | Plans tab | yes | yes | no | yes | no |
 | Send a note to a new conversation | yes | yes | no | yes | no |
-| Go back to before a message (↩) | yes | yes (4) | no | no | no |
+| Go back to before a message (↩) | yes | yes (4) | no | yes (6) | no |
 | Plan usage limits | yes (5) | yes | no | yes (2) | no |
 | Move a conversation to a separate branch | yes | yes | yes | no | no |
 
@@ -1468,6 +1472,8 @@ rest: questions, for example, are answered in it.
    0.166 or newer, and going back needs 0.172 or newer and undoes only the
    conversation.
 5. Through its status line, and only with a subscription plan.
+6. With its [status line](#antigravity-cli-status-line) and version 1.6.4 or
+   newer; undoes only the conversation.
 
 With Codex, the conversation also shows cards for command approvals, file
 edits, terminal input, MCP tools, plan choices and questions. With Antigravity
