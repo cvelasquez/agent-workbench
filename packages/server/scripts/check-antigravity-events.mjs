@@ -225,6 +225,12 @@ const { ANTIGRAVITY_EFFORT_OPTIONS, ANTIGRAVITY_MODEL_OPTIONS } = agyModels;
   check('14 cada etiqueta de la lista casa con su propia opcion',
     options.every((option) => modelOptionFor(option.label, options) === option),
     show(options.map((o) => [o.label, modelOptionFor(o.label, options)?.value])));
+  check('14 cada slug de arranque (value y valueByEffort) casa con su propia opcion',
+    options.every((option) =>
+      modelOptionFor(option.value, options) === option &&
+      Object.values(option.valueByEffort ?? {}).every((slug) => modelOptionFor(slug, options) === option)),
+    show(options.map((o) => [o.value, modelOptionFor(o.value, options)?.label])));
+  check('14 default en MODEL_OPTIONS sigue en null', modelOptionFor('default', MODEL_OPTIONS) === null);
   check('14 con la lista de claude-code, una etiqueta de Gemini no casa', modelOptionFor('Gemini Helium (High)') === null);
   check('14 una etiqueta que no esta en la lista -> null', modelOptionFor('Gemini 3.5 Flash (Medium)', options) === null);
 

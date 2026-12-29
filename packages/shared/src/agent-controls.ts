@@ -186,6 +186,16 @@ export function modelFamilyOf(
   options: readonly ModelOption[] = MODEL_OPTIONS,
 ): string | null {
   if (value === null || value.length === 0) return null;
+  // Un slug de arranque (`launchModel`, ej. `gemini-4-neon-medium`) no siempre
+  // contiene la etiqueta de `family` (`Gemini Neon`): casar antes por `value`
+  // o `valueByEffort` evita mostrar el slug crudo mientras llega la primera respuesta.
+  const byValue = options.find(
+    (option) =>
+      option.family.length > 0 &&
+      (option.value === value ||
+        (option.valueByEffort !== undefined && Object.values(option.valueByEffort).includes(value))),
+  );
+  if (byValue !== undefined) return byValue.family;
   // `sort` es estable: a igual largo manda el orden de la lista, como antes.
   const candidates = options
     .filter((option) => option.family.length > 0)
