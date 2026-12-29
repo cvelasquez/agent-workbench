@@ -1735,7 +1735,7 @@ const agentsWith = (agent, history) => ({
   const REMOTE_OFF = { enabled: false, port: 24837 };
   // Y desde el hito 41 la consola de las nuevas y las CLIs apagadas, desde el 60 el esfuerzo al abrir y desde el 61 el modelo: lo cubre `check-settings.mjs`.
   const CONSOLE_AUTO = { shell: 'auto' };
-  const NONE_DISABLED = { disabled: [], default: null, launchEffort: {}, launchModel: {} };
+  const NONE_DISABLED = { disabled: [], default: null, launchEffort: {}, launchModel: {}, launchMode: {} };
   // Y desde el hito 51 los mensajes programados, apagados: tambien en `check-settings.mjs`.
   const SCHEDULED_OFF = { enabled: false };
   // Y desde el hito 66 la oferta de la ayuda, sin descartar: tambien en `check-settings.mjs` y `check-help-project.mjs`.
