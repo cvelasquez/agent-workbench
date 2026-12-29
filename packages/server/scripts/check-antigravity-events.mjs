@@ -318,7 +318,7 @@ const { ANTIGRAVITY_EFFORT_OPTIONS, ANTIGRAVITY_MODEL_OPTIONS } = agyModels;
 
   const { toCliMode, fromCycleMode } = await import('../src/agents/antigravity/mode-names.ts');
   check('modos: toCliMode', toCliMode('acceptEdits') === 'accept-edits' && toCliMode('plan') === 'plan' &&
-    toCliMode('default') === null && toCliMode('auto') === null);
+    toCliMode('auto') === 'auto' && toCliMode('default') === null && toCliMode('bypassPermissions') === null);
   const observed = [
     ['accept-edits', 'idle', 'acceptEdits'],
     ['accept-edits', null, 'acceptEdits'],

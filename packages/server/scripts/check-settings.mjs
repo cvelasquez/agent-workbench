@@ -97,7 +97,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
     }
   })());
   // Desde el hito 60 las CLIs traen tambien el esfuerzo al abrir, desde el 61 el modelo, y desde el 28-12 la CLI por defecto.
-  check('1.8 los de por defecto', json(defaultAppSettings().console) === '{"shell":"auto"}' && json(defaultAppSettings().agents) === '{"disabled":[],"default":null,"launchEffort":{},"launchModel":{}}');
+  check('1.8 los de por defecto', json(defaultAppSettings().console) === '{"shell":"auto"}' && json(defaultAppSettings().agents) === '{"disabled":[],"default":null,"launchEffort":{},"launchModel":{},"launchMode":{}}');
 
   // Hito 51: los mensajes programados, apagados si no se dice otra cosa.
   check('1.9 un settings.json de antes: los mensajes programados apagados',
@@ -202,7 +202,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   const emitted = [];
   service.on('status', (status) => emitted.push(status));
   check('4.1 el estado: la automatica, las instaladas y la apagada del arranque',
-    json(service.status()) === json({ consoleShell: 'auto', consoleShells: [{ id: 'pwsh', label: 'PowerShell 7' }, { id: 'git-bash', label: 'Git Bash' }], shellName: 'PowerShell', disabledAgents: [], disabledAtStart: ['opencode'], scheduledMessages: false, launchEffort: {}, launchModel: {}, helpOfferDismissed: false, defaultAgent: null }),
+    json(service.status()) === json({ consoleShell: 'auto', consoleShells: [{ id: 'pwsh', label: 'PowerShell 7' }, { id: 'git-bash', label: 'Git Bash' }], shellName: 'PowerShell', disabledAgents: [], disabledAtStart: ['opencode'], scheduledMessages: false, launchEffort: {}, launchModel: {}, launchMode: {}, helpOfferDismissed: false, defaultAgent: null }),
     json(service.status()));
   await service.update({ consoleShell: 'git-bash' });
   check('4.2 elegir Git Bash avisa al registro y a todas las ventanas',
@@ -446,7 +446,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   let saved = JSON.parse(await readFile(file, 'utf8'));
   // Desde el hito 61 el archivo lleva tambien el modelo al abrir, y desde el 28-12 la CLI por defecto.
   check('10.6 elegirlo se escribe, sin pisar la consola ni las CLIs apagadas',
-    json(saved.agents) === '{"disabled":["codex"],"default":null,"launchEffort":{"claude-code":"max"},"launchModel":{}}' && saved.console.shell === 'cmd', json(saved));
+    json(saved.agents) === '{"disabled":["codex"],"default":null,"launchEffort":{"claude-code":"max"},"launchModel":{},"launchMode":{}}' && saved.console.shell === 'cmd', json(saved));
   await store.update({ agents: { disabled: [] } });
   check('10.7 cambiar las apagadas no lo borra', json(store.get().agents.launchEffort) === '{"claude-code":"max"}');
   const badLevel = await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: 'max&calc' } } }).then(() => null, (error) => error);
@@ -561,7 +561,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   await store.update({ agents: { launchModel: { agent: 'claude-code', model: 'opus[1m]' } } });
   let saved = JSON.parse(await readFile(file, 'utf8'));
   check('11.6 elegirlo se escribe, sin pisar la consola, las CLIs apagadas ni el esfuerzo',
-    json(saved.agents) === '{"disabled":["codex"],"default":null,"launchEffort":{"claude-code":"max"},"launchModel":{"claude-code":"opus[1m]"}}' &&
+    json(saved.agents) === '{"disabled":["codex"],"default":null,"launchEffort":{"claude-code":"max"},"launchModel":{"claude-code":"opus[1m]"},"launchMode":{}}' &&
       saved.console.shell === 'cmd', json(saved));
   await store.update({ agents: { disabled: [] } });
   await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: null } } });

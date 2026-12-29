@@ -2662,7 +2662,8 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           pidio, que es peor que no hacer nada.
         */
         case 'agent.mode': {
-          if (registry.get(message.terminalId) === null) {
+          const descriptor = registry.get(message.terminalId);
+          if (descriptor === null) {
             sendError(socket, 'unknown-terminal', serverText('terminalGone'));
             break;
           }
@@ -2675,6 +2676,34 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           const cycle = adapterOf(message.terminalId)?.capabilities.permissionCycle ?? null;
           if (cycle === null) {
             sendError(socket, 'agent-unsupported', serverText('modesUnsupported'));
+            break;
+          }
+          // Hito 68: entrar o salir de `bypassPermissions` relanza la CLI en la misma conversacion.
+          const wantsBypass = message.mode === 'bypassPermissions';
+          const isBypass = descriptor.launchMode === 'bypassPermissions';
+          if (wantsBypass || isBypass) {
+            if (wantsBypass && cycle.bypassOption !== true) {
+              sendError(socket, 'agent-unsupported', serverText('modesUnsupported'));
+              break;
+            }
+            if (wantsBypass && isBypass) break;
+            if (tabStartsReadOnly(descriptor)) {
+              sendError(socket, 'agent-unsupported', serverText('modesUnsupported'));
+              break;
+            }
+            if (
+              conversations.getWaitingFor(message.terminalId) !== null ||
+              registry.activityOf(message.terminalId) === 'busy'
+            ) {
+              sendError(socket, 'mode-failed', serverText('modeBusy'));
+              break;
+            }
+            const targetId = message.terminalId;
+            const targetMode = message.mode;
+            void registry.relaunchWithMode(targetId, targetMode).catch((error: unknown) => {
+              const detail = error instanceof TerminalOpenError ? error.text : serverText('relaunchCloseFailed');
+              sendError(socket, 'mode-failed', detail);
+            });
             break;
           }
           /*

@@ -22,12 +22,14 @@
  * mira la pantalla despues de cada una (§5.4.2).
  */
 
+import { useEffect, useState } from 'react';
 import {
   isPermissionMode,
   type PermissionCycleCapability,
   type PermissionMode,
 } from '@agent-workbench/shared';
 import { modeChangeBlocked, modeControlTitle, modeLabel, shownMode } from './agent-ui.js';
+import { t } from './i18n/index.js';
 
 interface ModeControlProps {
   /** Modo observado en el archivo, o null si todavia no lo dijo. */
@@ -39,6 +41,8 @@ interface ModeControlProps {
    */
   cycle: PermissionCycleCapability;
   disabled: boolean;
+  /** true en una pestana de solo lectura (revision o ayuda): no ofrece `bypassPermissions`. */
+  readOnly?: boolean;
   /**
    * Lo que la CLI esta esperando, segun su estado, o null. Con una CLI cuya
    * tecla de ciclo aprueba lo pendiente (hito 27) el combo se apaga mientras
@@ -52,6 +56,7 @@ export function ModeControl({
   mode,
   cycle,
   disabled,
+  readOnly = false,
   waitingFor = null,
   onChange,
 }: ModeControlProps): JSX.Element {
@@ -63,22 +68,94 @@ export function ModeControl({
     la CLI y puede no existir, aca es nuestro.
   */
   const current = shownMode(mode, cycle);
+  const showBypass = cycle.bypassOption === true && !readOnly;
+  const isBypass = current === 'bypassPermissions';
+  const [pendingRelaunch, setPendingRelaunch] = useState<PermissionMode | null>(null);
+
+  useEffect(() => {
+    if (pendingRelaunch === null) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingRelaunch(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [pendingRelaunch]);
+
+  const handleSelect = (next: PermissionMode): void => {
+    if (next === current) return;
+    if (next === 'bypassPermissions' || isBypass) {
+      setPendingRelaunch(next);
+      return;
+    }
+    onChange(next);
+  };
 
   return (
-    <select
-      className="agent-select agent-select-mode"
-      value={current}
-      disabled={disabled || modeChangeBlocked(cycle, waitingFor)}
-      onChange={(event) => {
-        if (isPermissionMode(event.target.value)) onChange(event.target.value);
-      }}
-      title={modeControlTitle(current, cycle, waitingFor)}
-    >
-      {cycle.modes.map((entry) => (
-        <option key={entry} value={entry}>
-          {modeLabel(entry)}
-        </option>
-      ))}
-    </select>
+    <>
+      <select
+        className={`agent-select agent-select-mode${isBypass ? ' agent-select-mode-danger' : ''}`}
+        value={current}
+        disabled={disabled || modeChangeBlocked(cycle, waitingFor)}
+        onChange={(event) => {
+          if (isPermissionMode(event.target.value)) handleSelect(event.target.value);
+        }}
+        title={modeControlTitle(current, cycle, waitingFor)}
+      >
+        {cycle.modes.map((entry) => (
+          <option key={entry} value={entry}>
+            {modeLabel(entry)}
+          </option>
+        ))}
+        {showBypass && (
+          <option value="bypassPermissions" className="agent-select-danger">
+            {modeLabel('bypassPermissions')}
+          </option>
+        )}
+      </select>
+      {pendingRelaunch !== null && (
+        <div className="modal-backdrop" onClick={() => setPendingRelaunch(null)}>
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('mode.bypassConfirm.title')}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 className="modal-title">
+              {pendingRelaunch === 'bypassPermissions'
+                ? t('mode.bypassConfirm.title')
+                : t('mode.bypassLeave.title')}
+            </h2>
+            <p className="modal-body">
+              {pendingRelaunch === 'bypassPermissions'
+                ? t('mode.bypassConfirm.body')
+                : t('mode.bypassLeave.body', { mode: modeLabel(pendingRelaunch) })}
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => setPendingRelaunch(null)}>
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                className={pendingRelaunch === 'bypassPermissions' ? 'btn btn-danger' : 'btn btn-primary'}
+                onClick={() => {
+                  const chosen = pendingRelaunch;
+                  setPendingRelaunch(null);
+                  onChange(chosen);
+                }}
+              >
+                {pendingRelaunch === 'bypassPermissions'
+                  ? t('mode.bypassConfirm.confirm')
+                  : t('mode.bypassLeave.confirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

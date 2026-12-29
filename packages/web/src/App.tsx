@@ -1978,9 +1978,14 @@ export function App(): JSX.Element {
                 )}
                 {activeControls.modeCycle !== null && (
                   <ModeControl
-                    mode={conversation.permissionMode}
+                    mode={
+                      activeTerminal.launchMode === 'bypassPermissions'
+                        ? 'bypassPermissions'
+                        : conversation.permissionMode
+                    }
                     cycle={activeControls.modeCycle}
                     disabled={!activeTerminal.alive}
+                    readOnly={tabStartsReadOnly(activeTerminal)}
                     waitingFor={conversation.waitingFor}
                     onChange={(mode) => {
                       // El aviso del intento anterior ("la CLI tiene un menú abierto") ya no vale.

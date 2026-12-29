@@ -185,6 +185,7 @@ export const SERVER_TEXTS = {
   queueEditWaiting: [],
   raw: ['text'],
   relaunchCloseFailed: [],
+  modeBusy: [],
   remoteDeviceGone: [],
   remoteFailed: [],
   remoteHostOnly: [],

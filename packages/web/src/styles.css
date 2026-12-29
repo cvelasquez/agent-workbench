@@ -1422,6 +1422,15 @@ button.reply-quote-head:hover .reply-quote-text {
   font-weight: 500;
 }
 
+.agent-select-mode-danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.agent-select-danger {
+  color: var(--danger);
+}
+
 .agent-select-permission {
   font-weight: 500;
 }

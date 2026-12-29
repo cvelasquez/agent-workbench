@@ -39,13 +39,17 @@ import {
   isAgentId,
   isEffortLevel,
   isModelAlias,
+  isPermissionMode,
   isRemotePort,
   parseLaunchEffortSettings,
+  parseLaunchModeSettings,
   parseLaunchModelSettings,
   type AgentId,
   type ConsoleShellId,
   type LaunchEffortSettings,
+  type LaunchModeSettings,
   type LaunchModelSettings,
+  type PermissionMode,
 } from '@agent-workbench/shared';
 import { appSettingsPath } from './paths.js';
 import { writeFileAtomic } from './vault/write.js';
@@ -117,6 +121,8 @@ export interface AgentsSettings {
    * al lanzar.
    */
   launchModel: LaunchModelSettings;
+  /** Hito 68: modo de permiso al abrir cada CLI que lo soporta. */
+  launchMode: LaunchModeSettings;
 }
 
 /** Hito 60: el esfuerzo al abrir de una CLI; `effort` null lo quita. */
@@ -129,6 +135,12 @@ export interface LaunchEffortPatch {
 export interface LaunchModelPatch {
   agent: AgentId;
   model: string | null;
+}
+
+/** Hito 68: el modo de permiso al abrir de una CLI; `mode` null lo quita. */
+export interface LaunchModePatch {
+  agent: AgentId;
+  mode: PermissionMode | null;
 }
 
 /**
@@ -162,9 +174,10 @@ export interface SettingsPatch {
   vault?: Partial<VaultSettings>;
   remote?: Partial<RemoteSettings>;
   console?: Partial<ConsoleSettings>;
-  agents?: Partial<Omit<AgentsSettings, 'launchEffort' | 'launchModel'>> & {
+  agents?: Partial<Omit<AgentsSettings, 'launchEffort' | 'launchModel' | 'launchMode'>> & {
     launchEffort?: LaunchEffortPatch;
     launchModel?: LaunchModelPatch;
+    launchMode?: LaunchModePatch;
   };
   scheduledMessages?: Partial<ScheduledMessagesSettings>;
   help?: Partial<HelpSettings>;
@@ -176,7 +189,7 @@ export function defaultAppSettings(): AppSettings {
     vault: { enabled: false, dir: null, toolResultMaxChars: VAULT_TOOL_RESULT_DEFAULT_CHARS, notes: true },
     remote: { enabled: false, port: REMOTE_DEFAULT_PORT },
     console: { shell: 'auto' },
-    agents: { disabled: [], default: null, launchEffort: {}, launchModel: {} },
+    agents: { disabled: [], default: null, launchEffort: {}, launchModel: {}, launchMode: {} },
     scheduledMessages: { enabled: false },
     help: { offerDismissed: false },
   };
@@ -251,6 +264,17 @@ export function parseAppSettings(
       warn(`[settings] ignoring the launch model of ${named}: unknown CLI or model`);
     }
   }
+  // Hito 68. Lo mismo con el modo al abrir.
+  const rawModes = agentsRecord === null ? undefined : agentsRecord['launchMode'];
+  const launchMode = parseLaunchModeSettings(rawModes);
+  if (launchMode !== null) {
+    settings.agents.launchMode = launchMode;
+    const dropped = Object.keys(asRecord(rawModes) ?? {}).filter((agent) => !(agent in launchMode));
+    if (dropped.length > 0) {
+      const named = dropped.map((agent) => JSON.stringify(agent.slice(0, 40))).join(', ');
+      warn(`[settings] ignoring the launch mode of ${named}: unknown CLI or mode`);
+    }
+  }
   // Hito 51, tambien antes de la copia.
   const scheduledRecord = asRecord(record['scheduledMessages']);
   settings.scheduledMessages.enabled = (scheduledRecord === null ? null : asBoolean(scheduledRecord['enabled'])) ?? false;
@@ -291,6 +315,7 @@ function frozen(settings: AppSettings): AppSettings {
       default: settings.agents.default,
       launchEffort: Object.freeze({ ...settings.agents.launchEffort }),
       launchModel: Object.freeze({ ...settings.agents.launchModel }),
+      launchMode: Object.freeze({ ...settings.agents.launchMode }),
     }),
     scheduledMessages: Object.freeze({ ...settings.scheduledMessages }),
     help: Object.freeze({ ...settings.help }),
@@ -415,6 +440,7 @@ export class SettingsStore {
           default: this.current.agents.default,
           launchEffort: { ...this.current.agents.launchEffort },
           launchModel: { ...this.current.agents.launchModel },
+          launchMode: { ...this.current.agents.launchMode },
         },
         scheduledMessages: { ...this.current.scheduledMessages },
         help: { ...this.current.help },
@@ -454,6 +480,14 @@ export class SettingsStore {
         }
         if (model.model === null) delete next.agents.launchModel[model.agent];
         else next.agents.launchModel[model.agent] = model.model;
+      }
+      const mode = patch.agents?.launchMode;
+      if (mode !== undefined) {
+        if (!isAgentId(mode.agent) || (mode.mode !== null && !isPermissionMode(mode.mode))) {
+          throw new Error(`The launch mode isn't valid: ${JSON.stringify(mode)}`);
+        }
+        if (mode.mode === null) delete next.agents.launchMode[mode.agent];
+        else next.agents.launchMode[mode.agent] = mode.mode;
       }
       if (patch.scheduledMessages?.enabled !== undefined) next.scheduledMessages.enabled = patch.scheduledMessages.enabled;
       if (patch.help?.offerDismissed !== undefined) next.help.offerDismissed = patch.help.offerDismissed;

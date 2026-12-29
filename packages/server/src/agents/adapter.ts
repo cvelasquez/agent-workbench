@@ -90,6 +90,12 @@ export interface LaunchInput {
    * reanudada sigue con el ultimo modelo que uso. Ausente, como siempre.
    */
   model?: string;
+  /**
+   * Hito 68. El modo de permiso con que arranca la CLI (incluyendo
+   * `bypassPermissions` para `--dangerously-skip-permissions`), uno de los que
+   * declara en `capabilities.launchModes`. Nunca se usa si `readOnly` es true.
+   */
+  mode?: PermissionMode;
 }
 
 export type LaunchSession =

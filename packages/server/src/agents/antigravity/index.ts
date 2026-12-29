@@ -32,6 +32,7 @@ import {
   isModelAlias,
   launchEffortFor,
   launchModelFor,
+  preferredLaunchModeFor,
   modelValueFor,
   type AgentCapabilities,
   type NativeVoiceCapability,
@@ -207,10 +208,15 @@ const STATUS_LINE_WITH_AUTO_AND_VOICE = withNativeVoice(STATUS_LINE_WITH_AUTO);
 function withLaunchControls(capabilities: AgentCapabilities): AgentCapabilities {
   const launchModels = (capabilities.models ?? []).map((model) => model.value).filter((value) => isModelAlias(value));
   const launchEfforts = (capabilities.efforts ?? []).map((effort) => effort.value).filter((value) => isEffortLevel(value));
+  const launchModes = ['acceptEdits', 'auto', 'default', 'plan', 'bypassPermissions'] as const;
   return {
     ...capabilities,
+    ...(capabilities.permissionCycle !== null
+      ? { permissionCycle: { ...capabilities.permissionCycle, bypassOption: true } }
+      : {}),
     ...(launchModels.length > 0 ? { launchModels } : {}),
     ...(launchEfforts.length > 0 ? { launchEfforts } : {}),
+    launchModes,
   };
 }
 
@@ -449,17 +455,8 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
           logPath = null;
         }
       }
-      // Una pestana de revision (hito 49) arranca en el modo que declara la capacidad, y despierta igual.
+      // Una pestana de revision o ayuda arranca en solo lectura y nunca usa launchMode ni bypass.
       const readOnlyMode = input.readOnly === true ? ANTIGRAVITY_BASE_CAPABILITIES.readOnlyLaunch?.mode : null;
-      const mode = toCliMode(readOnlyMode ?? ANTIGRAVITY_LAUNCH_MODE);
-      /*
-        Modelo y esfuerzo al abrir (medido con la 1.6.4):
-        - `--model <slug-con-nivel>` y `--effort <nivel>` juntos hacen que `agy`
-          caiga al modelo por defecto, igual que `--effort` con un Orchestrator.
-        - Por eso, cuando viene `model`, el nivel se resuelve en el slug con
-          `modelValueFor` (y un Orchestrator sale sin nivel) y solo se pasa
-          `--model`; `--effort` solo va cuando no se paso `--model` (o al reanudar).
-      */
       const base = antigravityCapabilitiesForVersion(located?.version ?? null, isActive());
       const choices = modelList.current();
       const caps =
@@ -468,6 +465,17 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
           : supportsAntigravityLaunchControlsVersion(located?.version ?? null)
             ? withLaunchControls({ ...base, ...choices })
             : { ...base, ...choices };
+      const requestedMode = readOnlyMode ?? preferredLaunchModeFor(caps, input.mode) ?? ANTIGRAVITY_LAUNCH_MODE;
+      const bypassPermissions = readOnlyMode === null && requestedMode === 'bypassPermissions';
+      const mode = bypassPermissions ? null : toCliMode(requestedMode);
+      /*
+        Modelo y esfuerzo al abrir (medido con la 1.6.4):
+        - `--model <slug-con-nivel>` y `--effort <nivel>` juntos hacen que `agy`
+          caiga al modelo por defecto, igual que `--effort` con un Orchestrator.
+        - Por eso, cuando viene `model`, el nivel se resuelve en el slug con
+          `modelValueFor` (y un Orchestrator sale sin nivel) y solo se pasa
+          `--model`; `--effort` solo va cuando no se paso `--model` (o al reanudar).
+      */
       const launchModel = launchModelFor(caps, input.model);
       const launchEffort = launchEffortFor(caps, input.effort);
       const modelAndEffortArgs: string[] = [];
@@ -486,6 +494,7 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
         args: [
           ...input.location.prefixArgs,
           ...(logPath !== null ? ['--log-file', logPath] : []),
+          ...(bypassPermissions ? ['--dangerously-skip-permissions'] : []),
           ...(mode !== null ? ['--mode', mode] : []),
           ...modelAndEffortArgs,
           ...(ADD_DIR ? ['--add-dir', input.cwd] : []),

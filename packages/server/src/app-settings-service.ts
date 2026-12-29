@@ -24,6 +24,7 @@ import { EventEmitter } from 'node:events';
 import {
   launchEffortFor,
   launchModelFor,
+  preferredLaunchModeFor,
   type AgentId,
   type AppSettingsChange,
   type AppSettingsStatus,
@@ -47,7 +48,14 @@ export interface AppSettingsServiceOptions {
 
 /** Por que no se acepto un cambio. Lo traduce el socket. */
 export class AppSettingsChangeError extends Error {
-  constructor(readonly reason: 'shell-not-installed' | 'effort-not-offered' | 'model-not-offered' | 'agent-not-available') {
+  constructor(
+    readonly reason:
+      | 'shell-not-installed'
+      | 'effort-not-offered'
+      | 'model-not-offered'
+      | 'mode-not-offered'
+      | 'agent-not-available',
+  ) {
     super(reason);
   }
 }
@@ -76,6 +84,7 @@ export class AppSettingsService extends EventEmitter {
       scheduledMessages: settings.scheduledMessages.enabled,
       launchEffort: { ...settings.agents.launchEffort },
       launchModel: { ...settings.agents.launchModel },
+      launchMode: { ...settings.agents.launchMode },
       helpOfferDismissed: settings.help.offerDismissed,
       defaultAgent: settings.agents.default,
     };
@@ -123,6 +132,14 @@ export class AppSettingsService extends EventEmitter {
         throw new AppSettingsChangeError('model-not-offered');
       }
     }
+    // Hito 68: modo al abrir, solo uno que esa CLI declara en launchModes.
+    const mode = change.launchMode;
+    if (mode !== undefined && mode.mode !== null) {
+      const capabilities = this.options.agents.get(mode.agent)?.adapter.capabilities ?? null;
+      if (capabilities === null || preferredLaunchModeFor(capabilities, mode.mode) === null) {
+        throw new AppSettingsChangeError('mode-not-offered');
+      }
+    }
     // CLI por defecto: solo una disponible ahora. Volver a automatica (null) vale siempre.
     if (change.defaultAgent !== undefined && change.defaultAgent !== null) {
       const entry = this.options.agents.get(change.defaultAgent);
@@ -136,6 +153,7 @@ export class AppSettingsService extends EventEmitter {
       ...(change.defaultAgent !== undefined ? { default: change.defaultAgent } : {}),
       ...(effort !== undefined ? { launchEffort: effort } : {}),
       ...(model !== undefined ? { launchModel: model } : {}),
+      ...(mode !== undefined ? { launchMode: mode } : {}),
     };
     await this.options.settings.update({
       ...(change.consoleShell !== undefined ? { console: { shell: change.consoleShell } } : {}),

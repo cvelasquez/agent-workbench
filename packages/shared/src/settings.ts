@@ -11,6 +11,7 @@
  */
 
 import { isAgentId, isEffortLevel, isModelAlias, type AgentId } from './agents.js';
+import { isPermissionMode, type PermissionMode } from './permission-modes.js';
 import { asArrayFiltered, asLiteral, asNonEmptyString, asRecord } from './validation.js';
 
 /**
@@ -71,6 +72,12 @@ export interface AppSettingsStatus {
    */
   launchModel: LaunchModelSettings;
   /**
+   * Hito 68: con que modo de permiso empieza la app las pestanas nuevas de cada
+   * CLI que lo acepta al arrancar (`launchModes`). Una CLI que no esta usa el
+   * modo por defecto del adaptador.
+   */
+  launchMode: LaunchModeSettings;
+  /**
    * Hito 66 (§6.41): la oferta del proyecto de ayuda ya no se muestra, en
    * ninguna ventana (E10): la descarto el usuario o ya abrio la ayuda. Un
    * servidor anterior no lo manda, y tampoco ofrece la ayuda.
@@ -89,6 +96,19 @@ export type LaunchEffortSettings = Partial<Record<AgentId, string>>;
 
 /** El modelo al abrir de cada CLI que lo tiene elegido, por su alias (hito 61). */
 export type LaunchModelSettings = Partial<Record<AgentId, string>>;
+
+/** El modo de permiso al abrir de cada CLI que lo tiene elegido (hito 68). */
+export type LaunchModeSettings = Partial<Record<AgentId, PermissionMode>>;
+
+export function parseLaunchModeSettings(value: unknown): LaunchModeSettings | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const parsed: LaunchModeSettings = {};
+  for (const [agent, mode] of Object.entries(record)) {
+    if (isAgentId(agent) && isPermissionMode(mode)) parsed[agent] = mode;
+  }
+  return parsed;
+}
 
 /**
  * Los alias guardados de cada CLI, sin los que no sirven. Como el esfuerzo:
@@ -160,6 +180,8 @@ export function parseAppSettingsStatus(value: unknown): AppSettingsStatus | null
   const launchEffort = parseLaunchEffortSettings(record['launchEffort']) ?? {};
   // Ausente en un servidor anterior al hito 61: ninguna CLI tiene modelo al abrir.
   const launchModel = parseLaunchModelSettings(record['launchModel']) ?? {};
+  // Ausente en un servidor anterior al hito 68: ninguna CLI tiene modo al abrir.
+  const launchMode = parseLaunchModeSettings(record['launchMode']) ?? {};
   // Ausente en un servidor anterior al hito 66, que tampoco anuncia la ayuda.
   const helpOfferDismissed = record['helpOfferDismissed'] === true;
   // Ausente en un servidor anterior: automatica (null).
@@ -174,6 +196,7 @@ export function parseAppSettingsStatus(value: unknown): AppSettingsStatus | null
     scheduledMessages,
     launchEffort,
     launchModel,
+    launchMode,
     helpOfferDismissed,
     defaultAgent,
   };
@@ -217,6 +240,25 @@ function parseLaunchModelChange(value: unknown): LaunchModelChange | null {
   return { agent, model };
 }
 
+/**
+ * Hito 68: el modo de permiso al abrir de una CLI. `mode` null vuelve al modo
+ * por defecto del adaptador.
+ */
+export interface LaunchModeChange {
+  agent: AgentId;
+  mode: PermissionMode | null;
+}
+
+function parseLaunchModeChange(value: unknown): LaunchModeChange | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const agent = record['agent'];
+  const mode = record['mode'];
+  if (typeof agent !== 'string' || !isAgentId(agent)) return null;
+  if (mode !== null && !isPermissionMode(mode)) return null;
+  return { agent, mode };
+}
+
 /** El cambio que pide Ajustes: al menos uno. */
 export interface AppSettingsChange {
   consoleShell?: ConsoleShellId;
@@ -227,6 +269,8 @@ export interface AppSettingsChange {
   launchEffort?: LaunchEffortChange;
   /** Hito 61: el modelo al abrir de una CLI. */
   launchModel?: LaunchModelChange;
+  /** Hito 68: el modo de permiso al abrir de una CLI. */
+  launchMode?: LaunchModeChange;
   /** CLI por defecto elegida; null vuelve a la automatica. */
   defaultAgent?: AgentId | null;
 }
@@ -237,12 +281,14 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
   const rawScheduled = record['scheduledMessages'];
   const rawEffort = record['launchEffort'];
   const rawModel = record['launchModel'];
+  const rawMode = record['launchMode'];
   const rawDefault = record['defaultAgent'];
   const consoleShell = rawShell === undefined ? undefined : asConsoleShellId(rawShell);
   const disabledAgents = rawAgents === undefined ? undefined : asAgentIdList(rawAgents);
   const scheduledMessages = rawScheduled === undefined ? undefined : typeof rawScheduled === 'boolean' ? rawScheduled : null;
   const launchEffort = rawEffort === undefined ? undefined : parseLaunchEffortChange(rawEffort);
   const launchModel = rawModel === undefined ? undefined : parseLaunchModelChange(rawModel);
+  const launchMode = rawMode === undefined ? undefined : parseLaunchModeChange(rawMode);
   const defaultAgentInvalid =
     rawDefault !== undefined && rawDefault !== null && (typeof rawDefault !== 'string' || !isAgentId(rawDefault));
   const defaultAgent: AgentId | null | undefined =
@@ -253,6 +299,7 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
     scheduledMessages === null ||
     launchEffort === null ||
     launchModel === null ||
+    launchMode === null ||
     defaultAgentInvalid
   ) {
     return null;
@@ -263,6 +310,7 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
     scheduledMessages === undefined &&
     launchEffort === undefined &&
     launchModel === undefined &&
+    launchMode === undefined &&
     defaultAgent === undefined
   ) {
     return null;
@@ -273,6 +321,7 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
     ...(scheduledMessages !== undefined ? { scheduledMessages } : {}),
     ...(launchEffort !== undefined ? { launchEffort } : {}),
     ...(launchModel !== undefined ? { launchModel } : {}),
+    ...(launchMode !== undefined ? { launchMode } : {}),
     ...(defaultAgent !== undefined ? { defaultAgent } : {}),
   };
 }

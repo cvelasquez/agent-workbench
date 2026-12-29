@@ -159,6 +159,12 @@ export interface PermissionCycleCapability {
    * una confirmacion abierta. Ausente al parsear es false: no invalida el ciclo.
    */
   approvesPendingOnCycle: boolean;
+  /**
+   * true si el combo ofrece `bypassPermissions` ("Sin preguntas", bandera de
+   * arranque `--dangerously-skip-permissions`): cambiar a/desde el relanza la
+   * CLI en la misma conversacion. Ausente al parsear es false.
+   */
+  bypassOption?: boolean;
 }
 
 /**
@@ -298,6 +304,12 @@ export interface AgentCapabilities {
    * de su configuracion, como siempre.
    */
   launchModels?: readonly string[];
+  /**
+   * Hito 68. Los modos de permiso que la CLI acepta al arrancar (incluyendo
+   * `bypassPermissions` si soporta `--dangerously-skip-permissions`). Ausente,
+   * Ajustes no ofrece "Modo al abrir" para esta CLI.
+   */
+  launchModes?: readonly PermissionMode[];
   /**
    * Hito 63 (§6.6.1). La app sabe mandarle el primer mensaje a una conversacion
    * nueva aunque la CLI no avise que esta lista (`readySignal`): mira su
@@ -489,6 +501,19 @@ export function launchModelFor(
   return capabilities.launchModels?.includes(stored) === true ? stored : null;
 }
 
+/**
+ * Con que modo de permiso se lanza una CLI (hito 68), o null para lanzarla con
+ * el modo por defecto del adaptador. Solo un modo que la CLI declara en
+ * `launchModes`.
+ */
+export function preferredLaunchModeFor(
+  capabilities: Pick<AgentCapabilities, 'launchModes'>,
+  stored: PermissionMode | null | undefined,
+): PermissionMode | null {
+  if (!isPermissionMode(stored)) return null;
+  return capabilities.launchModes?.includes(stored) === true ? stored : null;
+}
+
 /** Una CLI tal como la ve el cliente. */
 export interface AgentInfo {
   id: AgentId;
@@ -549,7 +574,13 @@ export function parsePermissionCycle(value: unknown): PermissionCycleCapability 
   const keyLabel = asNonEmptyString(record['keyLabel']);
   if (keyLabel === null) return null;
 
-  return { modes, launchMode, keyLabel, approvesPendingOnCycle: record['approvesPendingOnCycle'] === true };
+  return {
+    modes,
+    launchMode,
+    keyLabel,
+    approvesPendingOnCycle: record['approvesPendingOnCycle'] === true,
+    ...(record['bypassOption'] === true ? { bypassOption: true } : {}),
+  };
 }
 
 /**
@@ -740,6 +771,9 @@ export function parseAgentCapabilities(value: unknown): AgentCapabilities {
   // Hito 61. Igual con los modelos: ausente en un servidor anterior, o con un alias sin forma de alias, no se ofrece.
   const launchModels = parseOptions(record['launchModels'], (item) => (isModelAlias(item) ? item : null));
   if (launchModels !== null) parsed.launchModels = [...new Set(launchModels)];
+  // Hito 68. Modos aceptados al arrancar.
+  const launchModes = parseOptions(record['launchModes'], (item) => (isPermissionMode(item) ? item : null));
+  if (launchModes !== null) parsed.launchModes = [...new Set(launchModes)];
   // Hito 63. Ausente en un servidor anterior: la nota sale solo con `readySignal`, como siempre.
   if (record['firstMessageSend'] === true) parsed.firstMessageSend = true;
   // Hito 64. Ausente en un servidor anterior: el dialogo ofrece deshacer el codigo, como siempre.

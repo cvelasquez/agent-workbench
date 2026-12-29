@@ -436,6 +436,8 @@ async function main(): Promise<void> {
     (agent) => settings.get().agents.launchModel[agent] ?? null,
     // Hito 66: en la carpeta de ayuda, toda pestana de agente arranca en solo lectura (E6).
     (cwd) => helpProject.contains(cwd),
+    // Hito 68: el modo de permiso al abrir de Ajustes.
+    (agent) => settings.get().agents.launchMode[agent] ?? null,
   );
   const worktrees = new WorktreeService({
     store: worktreeStore,

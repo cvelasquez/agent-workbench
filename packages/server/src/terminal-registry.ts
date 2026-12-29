@@ -19,8 +19,10 @@ import {
   launchEffortFor,
   tabStartsReadOnly,
   launchModelFor,
+  preferredLaunchModeFor,
   serverText,
   type AgentId,
+  type PermissionMode,
   type SessionId,
   type TerminalActivity,
   type TerminalDescriptor,
@@ -249,6 +251,11 @@ export class TerminalRegistry extends EventEmitter {
      * revision, sin marca de revision. Sin quien conteste, ninguna.
      */
     private readonly readOnlyFolder: (cwd: string) => boolean = () => false,
+    /**
+     * Hito 68. El modo de permiso al abrir que Ajustes guardo para una CLI, sin
+     * validar. Sin quien conteste, toda CLI se lanza con su modo por defecto.
+     */
+    private readonly launchModeOf: (agent: AgentId) => PermissionMode | null = () => null,
   ) {
     super();
   }
@@ -524,6 +531,41 @@ export class TerminalRegistry extends EventEmitter {
   }
 
   /**
+   * Hito 68: relanza la CLI de una pestana viva con otro modo de arranque
+   * (para entrar o salir de `bypassPermissions`, que es bandera solo de arranque).
+   * Conserva la conversacion (`--conversation` / `--resume`) si ya existe.
+   */
+  async relaunchWithMode(terminalId: TerminalId, mode: PermissionMode): Promise<TerminalDescriptor | null> {
+    const entry = this.terminals.get(terminalId);
+    if (entry === undefined || entry.descriptor.kind !== 'agent') return null;
+    if (entry.launching) return entry.descriptor;
+
+    entry.launching = true;
+    try {
+      if (entry.session !== null && !(await this.endSessionForRestart(entry))) {
+        throw new TerminalOpenError('spawn-failed', serverText('relaunchCloseFailed'));
+      }
+      if (this.terminals.get(terminalId) !== entry) return null;
+      await this.assertDirectory(entry.descriptor.cwd);
+
+      const { agent, cwd, sessionId } = entry.descriptor;
+      const history = agent === null ? null : (this.agents.get(agent)?.adapter.history ?? null);
+      const resume =
+        history !== null &&
+        sessionId.length > 0 &&
+        (await history.exists(cwd, sessionId));
+
+      if (this.terminals.get(terminalId) !== entry) return null;
+      if (!(await this.spawn(entry, { resume, modeOverride: mode }))) return null;
+    } finally {
+      entry.launching = false;
+    }
+    this.persist();
+    this.emit('changed');
+    return entry.descriptor;
+  }
+
+  /**
    * Muda una pestana de agente a otra carpeta con la misma conversacion: la de
    * una rama aparte (Hito 54, §6.38). Es la misma pestana: mismo `terminalId` y
    * mismo `sessionId`, con otra carpeta y otra rama.
@@ -657,7 +699,10 @@ export class TerminalRegistry extends EventEmitter {
    * Un `launch()` que falla, sincronico o no, es `spawn-failed` con su mensaje
    * como detalle (M1a); antes llegaba al cliente como un error interno.
    */
-  private async spawn(entry: TerminalEntry, options: { resume: boolean }): Promise<boolean> {
+  private async spawn(
+    entry: TerminalEntry,
+    options: { resume: boolean; modeOverride?: PermissionMode },
+  ): Promise<boolean> {
     const { terminalId, kind, cwd, sessionId, agent } = entry.descriptor;
     const launcher = this.launcherFor(kind, agent);
     const { buffer } = entry;
@@ -675,6 +720,7 @@ export class TerminalRegistry extends EventEmitter {
     let launchedSessionId = sessionId;
     let launchEffort: string | null = null;
     let launchModel: string | null = null;
+    let launchMode: PermissionMode | null = null;
     const env = this.agents.composedEnvironment(process.env);
     // Uno por proceso: con el, el adaptador casa lo que preparo al lanzar con su gancho.
     const launchToken = randomUUID();
@@ -697,6 +743,14 @@ export class TerminalRegistry extends EventEmitter {
       */
       launchModel =
         agent === null || options.resume ? null : launchModelFor(adapter.capabilities, this.launchModelOf(agent));
+      // Hito 68: el modo de permiso al abrir (nunca en solo lectura).
+      launchMode = tabStartsReadOnly(entry.descriptor)
+        ? null
+        : options.modeOverride !== undefined
+          ? preferredLaunchModeFor(adapter.capabilities, options.modeOverride)
+          : agent === null
+            ? null
+            : preferredLaunchModeFor(adapter.capabilities, this.launchModeOf(agent));
       const launchInput: LaunchInput = {
           location,
           cwd,
@@ -709,6 +763,8 @@ export class TerminalRegistry extends EventEmitter {
           ...(launchEffort !== null ? { effort: launchEffort } : {}),
           // Hito 61: y el modelo, solo si la conversacion empieza.
           ...(launchModel !== null ? { model: launchModel } : {}),
+          // Hito 68: y el modo de permiso al abrir (o relanzar).
+          ...(launchMode !== null ? { mode: launchMode } : {}),
       };
       const plan: LaunchPlan = await resolveLaunchPlan(async () => {
         await launching.beforeLaunch?.(launchInput, env);
@@ -763,6 +819,7 @@ export class TerminalRegistry extends EventEmitter {
               launchedAt: null,
               launchEffort: null,
               launchModel: null,
+              launchMode: null,
             };
             target.stopWatchingActivity?.();
             target.stopWatchingActivity = null;
@@ -800,6 +857,8 @@ export class TerminalRegistry extends EventEmitter {
       launchEffort,
       // Hito 61: y con que modelo empezo su conversacion, si la empezo la app con uno.
       launchModel,
+      // Hito 68: y con que modo de permiso arranco este proceso.
+      launchMode,
     };
     entry.launchProblem = null;
     this.watchActivity(entry);

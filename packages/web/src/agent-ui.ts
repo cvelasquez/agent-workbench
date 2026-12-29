@@ -598,6 +598,7 @@ const MODE_LABEL_KEYS: Readonly<Record<PermissionMode, MessageKey>> = {
   default: 'mode.default.label',
   acceptEdits: 'mode.acceptEdits.label',
   plan: 'mode.plan.label',
+  bypassPermissions: 'mode.bypassPermissions.label',
 };
 
 const MODE_HINT_KEYS: Readonly<Record<PermissionMode, MessageKey>> = {
@@ -605,6 +606,7 @@ const MODE_HINT_KEYS: Readonly<Record<PermissionMode, MessageKey>> = {
   default: 'mode.default.hint',
   acceptEdits: 'mode.acceptEdits.hint',
   plan: 'mode.plan.hint',
+  bypassPermissions: 'mode.bypassPermissions.hint',
 };
 
 /** Como se lee cada modo en el combo. La CLI los nombra en ingles. */

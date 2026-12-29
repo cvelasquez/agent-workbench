@@ -7,6 +7,7 @@
  */
 
 import { AGENT_IDS, SESSION_AGENT_IDS, isEffortLevel, isModelAlias, type AgentId, type SessionAgentId } from './agents.js';
+import { isPermissionMode, type PermissionMode } from './permission-modes.js';
 import {
   parseSessionWorktree,
   parseTabWorktree,
@@ -279,6 +280,12 @@ export interface TerminalDescriptor {
    * la configuracion de la CLI. Ausente en un servidor anterior: null.
    */
   launchModel?: string | null;
+  /**
+   * Hito 68. El modo de permiso con que se lanzo el proceso actual de la
+   * pestana (p. ej. `bypassPermissions` o `auto`), o null si arranco con el
+   * modo por defecto del adaptador.
+   */
+  launchMode?: PermissionMode | null;
   /**
    * Hito 48. La rama de la carpeta de la pestana y su carpeta principal, o null
    * fuera de un repositorio de git. Decide el color y el lugar de la pestana, y
@@ -570,6 +577,8 @@ export function parseTerminalDescriptor(value: unknown): TerminalDescriptor | nu
     launchEffort: isEffortLevel(record['launchEffort']) ? record['launchEffort'] : null,
     // Hito 61. Ausente = un servidor anterior, o una conversacion que no empezo la app con un modelo propio.
     launchModel: isModelAlias(record['launchModel']) ? record['launchModel'] : null,
+    // Hito 68. Ausente = un servidor anterior, o lanzada con el modo por defecto.
+    launchMode: isPermissionMode(record['launchMode']) ? record['launchMode'] : null,
     worktree: parseTabWorktree(record['worktree']),
     // Ausente = un servidor anterior al hito 49: no hay pestanas de revision.
     review: kind === 'agent' && record['review'] === true,

@@ -42,14 +42,20 @@
  */
 export const PERMISSION_MODE_CYCLE = ['auto', 'default', 'acceptEdits', 'plan'] as const;
 
-export type PermissionMode = (typeof PERMISSION_MODE_CYCLE)[number];
+/**
+ * Todos los modos de permiso reconocidos, incluyendo `bypassPermissions`
+ * (bandera solo de arranque, fuera del ciclo de `shift+tab`).
+ */
+export const ALL_PERMISSION_MODES = [...PERMISSION_MODE_CYCLE, 'bypassPermissions'] as const;
+
+export type PermissionMode = (typeof ALL_PERMISSION_MODES)[number];
 
 // Como se lee cada modo en el combo, y su explicacion, estan en los idiomas de
 // la web (`modeLabel` y `modeHint` de `agent-ui.ts`, §6.23): el servidor no
 // los muestra en ningun lado.
 
 export function isPermissionMode(value: unknown): value is PermissionMode {
-  return typeof value === 'string' && (PERMISSION_MODE_CYCLE as readonly string[]).includes(value);
+  return typeof value === 'string' && (ALL_PERMISSION_MODES as readonly string[]).includes(value);
 }
 
 /**

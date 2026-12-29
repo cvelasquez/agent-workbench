@@ -18,6 +18,7 @@ import type { PermissionMode } from '@agent-workbench/shared';
 export function toCliMode(mode: PermissionMode): string | null {
   if (mode === 'acceptEdits') return 'accept-edits';
   if (mode === 'plan') return 'plan';
+  if (mode === 'auto') return 'auto';
   return null;
 }
 

@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import type { AgentId, AppSettingsStatus, ConsoleShellId, ServerMessage } from '@agent-workbench/shared';
+import type { AgentId, AppSettingsStatus, ConsoleShellId, PermissionMode, ServerMessage } from '@agent-workbench/shared';
 import type { AgentConnection } from './connection.js';
 import { serverTextMessage } from './i18n/server-text.js';
 
@@ -29,6 +29,8 @@ export interface AppSettingsApi {
   setLaunchEffort: (agent: AgentId, effort: string | null) => void;
   /** Hito 61: el modelo al abrir de una CLI; null vuelve a "el de su configuracion". */
   setLaunchModel: (agent: AgentId, model: string | null) => void;
+  /** Hito 68: el modo de permiso al abrir de una CLI; null vuelve al por defecto. */
+  setLaunchMode: (agent: AgentId, mode: PermissionMode | null) => void;
   /** CLI por defecto; null vuelve a la automatica. */
   setDefaultAgent: (agent: AgentId | null) => void;
   dismissProblem: () => void;
@@ -80,6 +82,10 @@ export function useAppSettings(connection: AgentConnection): AppSettingsApi {
     (agent: AgentId, model: string | null) => connection.send({ type: 'settings.update', launchModel: { agent, model } }),
     [connection],
   );
+  const setLaunchMode = useCallback(
+    (agent: AgentId, mode: PermissionMode | null) => connection.send({ type: 'settings.update', launchMode: { agent, mode } }),
+    [connection],
+  );
   const setDefaultAgent = useCallback(
     (agent: AgentId | null) => connection.send({ type: 'settings.update', defaultAgent: agent }),
     [connection],
@@ -96,6 +102,7 @@ export function useAppSettings(connection: AgentConnection): AppSettingsApi {
     setScheduledMessages,
     setLaunchEffort,
     setLaunchModel,
+    setLaunchMode,
     setDefaultAgent,
     dismissProblem,
     dismissHelpOffer,

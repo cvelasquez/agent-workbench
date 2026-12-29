@@ -28,7 +28,14 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
-import type { AgentId, AgentInfo, ConsoleShellId } from '@agent-workbench/shared';
+import {
+  isPermissionMode,
+  type AgentId,
+  type AgentInfo,
+  type ConsoleShellId,
+  type PermissionMode,
+} from '@agent-workbench/shared';
+import { modeLabel } from './agent-ui.js';
 import { scheduledNeedsStatusLine } from './agent-ui.js';
 import { effortLevelLabel, modelAliasLabel } from './AgentControls.js';
 import { t, type MessageKey } from './i18n/index.js';
@@ -165,6 +172,7 @@ export function SettingsDialog({
   const [pendingScheduled, setPendingScheduled] = useState<boolean | null>(null);
   const [pendingEffort, setPendingEffort] = useState<{ agent: AgentId; effort: string | null } | null>(null);
   const [pendingModel, setPendingModel] = useState<{ agent: AgentId; model: string | null } | null>(null);
+  const [pendingMode, setPendingMode] = useState<{ agent: AgentId; mode: PermissionMode | null } | null>(null);
   const [pendingDefaultAgent, setPendingDefaultAgent] = useState<{ agent: AgentId | null } | null>(null);
   useEffect(() => {
     setPendingShell(null);
@@ -172,6 +180,7 @@ export function SettingsDialog({
     setPendingScheduled(null);
     setPendingEffort(null);
     setPendingModel(null);
+    setPendingMode(null);
     setPendingDefaultAgent(null);
   }, [status, appSettings.problem]);
   const shownShell = pendingShell ?? status?.consoleShell ?? 'auto';
@@ -195,6 +204,12 @@ export function SettingsDialog({
   );
   const shownModel = (agent: AgentId): string =>
     (pendingModel?.agent === agent ? pendingModel.model : status?.launchModel[agent]) ?? '';
+  // Hito 68: las que aceptan modo de permiso al arrancar.
+  const launchModeAgents = agents.filter(
+    (agent) => agent.available && !shownDisabled.includes(agent.id) && (agent.capabilities.launchModes?.length ?? 0) > 0,
+  );
+  const shownLaunchMode = (agent: AgentId): string =>
+    (pendingMode?.agent === agent ? pendingMode.mode : status?.launchMode[agent]) ?? '';
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -502,6 +517,43 @@ export function SettingsDialog({
                 </div>
               ))}
               {launchModelAgents.length > 0 && <p className="modal-hint">{t('settings.launchModel.hint')}</p>}
+
+              {/* Hito 68: modo de permiso al abrir cada CLI que lo acepta al arrancar. */}
+              {launchModeAgents.map((agent) => {
+                const value = shownLaunchMode(agent.id);
+                const isBypass = value === 'bypassPermissions';
+                return (
+                  <div key={agent.id} className="settings-row">
+                    <label className="settings-label" htmlFor={`launch-mode-${agent.id}`}>
+                      {t('settings.launchMode.label', { agent: agent.label })}
+                    </label>
+                    <select
+                      id={`launch-mode-${agent.id}`}
+                      className={`agent-select settings-select${isBypass ? ' agent-select-mode-danger' : ''}`}
+                      value={value}
+                      disabled={!serverEditable}
+                      onChange={(event) => {
+                        const raw = event.target.value;
+                        const mode = raw.length > 0 && isPermissionMode(raw) ? raw : null;
+                        setPendingMode({ agent: agent.id, mode });
+                        appSettings.setLaunchMode(agent.id, mode);
+                      }}
+                    >
+                      <option value="">{t('settings.launchMode.default')}</option>
+                      {(agent.capabilities.launchModes ?? []).map((entry) => (
+                        <option
+                          key={entry}
+                          value={entry}
+                          className={entry === 'bypassPermissions' ? 'agent-select-danger' : undefined}
+                        >
+                          {modeLabel(entry)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
+              {launchModeAgents.length > 0 && <p className="modal-hint">{t('settings.launchMode.hint')}</p>}
 
               {/*
                 Hito 60 (§4.8.2): con que esfuerzo abre la app cada CLI que lo acepta
