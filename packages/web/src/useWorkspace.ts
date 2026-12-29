@@ -258,6 +258,8 @@ export interface Workspace {
    * ser la activa, como una que se abre desde aca.
    */
   continueSession: (source: { agent: SessionAgentId; sessionId: string }, target: AgentId, label: string) => void;
+  /** Hito 69. Abre una conversacion en solo lectura (p. ej. rama aparte ya quitada). */
+  openReadOnlySession: (source: { agent: SessionAgentId; sessionId: string }, label: string) => void;
   /**
    * Una pestana que va a abrir el servidor por un pedido de esta ventana que no
    * es `terminal.open` (hito 48: crear una rama aparte, volver a abrirla): pasa
@@ -965,6 +967,21 @@ export function useWorkspace(): Workspace {
     [connection],
   );
 
+  const openReadOnlySession = useCallback(
+    (source: { agent: SessionAgentId; sessionId: string }, label: string) => {
+      const requestId = crypto.randomUUID();
+      ownRequests.current.add(requestId);
+      connection.send({
+        type: 'session.openReadOnly',
+        requestId,
+        agent: source.agent,
+        sessionId: source.sessionId,
+        label,
+      });
+    },
+    [connection],
+  );
+
   const expectTab = useCallback(
     (requestId: string, pending: { cwd: string; label: string; agent: AgentId | null } | null) => {
       ownRequests.current.add(requestId);
@@ -1094,6 +1111,7 @@ export function useWorkspace(): Workspace {
     refreshAgents,
     archiveSessions,
     continueSession,
+    openReadOnlySession,
     expectTab,
     handoffs,
     dismissHandoff,

@@ -783,6 +783,31 @@ export interface ClientLoadMoreConversationMessage {
 }
 
 /**
+ * Hito 69. Pide los eventos de la conversacion anterior (`continuedFrom`) de
+ * una pestana continuada con `↪`. Sin `beforeEventId`, el tramo final; con el,
+ * la pagina anterior.
+ */
+export interface ClientPriorConversationMessage {
+  type: 'conversation.prior';
+  terminalId: TerminalId;
+  beforeEventId?: string;
+  limit: number;
+}
+
+/**
+ * Hito 69. Abre una conversacion existente en una pestana de solo lectura (sin
+ * proceso de CLI), por ejemplo la de una rama aparte ya quitada. Nombra la
+ * sesion por `(agent, sessionId)`, nunca por ruta (§2.4).
+ */
+export interface ClientOpenReadOnlySessionMessage {
+  type: 'session.openReadOnly';
+  requestId: string;
+  agent: SessionAgentId;
+  sessionId: SessionId;
+  label?: string;
+}
+
+/**
  * Pide el contenido de una imagen del historial.
  *
  * Los eventos llevan la referencia y no los bytes: el JSONL las guarda en
@@ -1791,6 +1816,8 @@ export type ClientMessage =
   | ClientSubscribeConversationMessage
   | ClientUnsubscribeConversationMessage
   | ClientLoadMoreConversationMessage
+  | ClientPriorConversationMessage
+  | ClientOpenReadOnlySessionMessage
   | ClientConversationImageMessage
   | ClientSubscribeGitMessage
   | ClientUnsubscribeGitMessage
@@ -2377,6 +2404,16 @@ export interface ServerConversationPageMessage {
   terminalId: TerminalId;
   events: ConversationEvent[];
   hasMore: boolean;
+}
+
+/** Hito 69. Eventos de la conversacion anterior (`continuedFrom`), en respuesta a `conversation.prior`. */
+export interface ServerConversationPriorMessage {
+  type: 'conversation.prior';
+  terminalId: TerminalId;
+  events: ConversationEvent[];
+  hasMore: boolean;
+  /** true si es una pagina anterior pedida con `beforeEventId`; false si es la carga inicial. */
+  prepend: boolean;
 }
 
 /**
@@ -3209,6 +3246,7 @@ export type ServerMessage =
   | ServerAgentQueueEditedMessage
   | ServerAgentRewoundMessage
   | ServerConversationPageMessage
+  | ServerConversationPriorMessage
   | ServerConversationStateMessage
   | ServerConversationTurnsMessage
   | ServerConversationPartsMessage
@@ -3586,6 +3624,25 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return terminalId === null || beforeEventId === null || limit === null
         ? null
         : { type: 'conversation.loadMore', terminalId, beforeEventId, limit };
+    }
+    case 'conversation.prior': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const limit = asPositiveInt(record['limit']);
+      if (terminalId === null || limit === null) return null;
+      const beforeEventId = asNonEmptyString(record['beforeEventId']);
+      return beforeEventId === null
+        ? { type: 'conversation.prior', terminalId, limit }
+        : { type: 'conversation.prior', terminalId, beforeEventId, limit };
+    }
+    case 'session.openReadOnly': {
+      const requestId = asNonEmptyString(record['requestId']);
+      const agent = asLiteral(record['agent'], SESSION_AGENT_IDS);
+      const sessionId = asNonEmptyString(record['sessionId']);
+      if (requestId === null || agent === null || sessionId === null) return null;
+      const label = asString(record['label']);
+      return label === null
+        ? { type: 'session.openReadOnly', requestId, agent, sessionId }
+        : { type: 'session.openReadOnly', requestId, agent, sessionId, label };
     }
     case 'conversation.image': {
       const terminalId = asNonEmptyString(record['terminalId']);
@@ -4566,6 +4623,19 @@ export function parseServerMessage(raw: string): ServerMessage | null {
             terminalId,
             events,
             hasMore: record['hasMore'] === true,
+          };
+    }
+    case 'conversation.prior': {
+      const terminalId = asNonEmptyString(record['terminalId']);
+      const events = asArrayFiltered(record['events'], parseConversationEvent);
+      return terminalId === null || events === null
+        ? null
+        : {
+            type: 'conversation.prior',
+            terminalId,
+            events,
+            hasMore: record['hasMore'] === true,
+            prepend: record['prepend'] === true,
           };
     }
     case 'conversation.turns': {

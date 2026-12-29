@@ -18,6 +18,7 @@ import {
   WS_PATH,
   encodeServerMessage,
   codexPermissionCommand,
+  isAgentId,
   isEmptyComposerDraft,
   isHtmlPath,
   launchModeFor,
@@ -90,7 +91,7 @@ import { codexPermissionComposerScreen } from './agents/codex/ready-screen.js';
 import { CliSuggestions } from './cli-suggestions.js';
 import { TabFocus } from './tab-focus.js';
 import { NarratorState } from './narrator-state.js';
-import { HANDOFF_DELIVERY_TIMEOUT_MS, continueSession, type ContinueDeps } from './handoff/handoff.js';
+import { HANDOFF_DELIVERY_TIMEOUT_MS, continueSession, readPriorEvents, type ContinueDeps } from './handoff/handoff.js';
 import { InvalidPathError, resolveInside } from './path-guard.js';
 import { inspectNamedPaths, locateNamed, locateNamedAt } from './named-paths.js';
 import { attachmentLine, attachmentReference, textWithAttachments } from './attachments.js';
@@ -3429,6 +3430,77 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
           break;
         }
 
+        case 'conversation.prior': {
+          const { terminalId, beforeEventId, limit } = message;
+          const descriptor = registry.get(terminalId);
+          const origin = descriptor?.continuedFrom ?? null;
+          if (origin === null) {
+            send(socket, {
+              type: 'conversation.prior',
+              terminalId,
+              events: [],
+              hasMore: false,
+              prepend: beforeEventId !== undefined,
+            });
+            break;
+          }
+          void readPriorEvents(continueDeps, origin.agent, origin.sessionId, beforeEventId, limit)
+            .then((result) => {
+              send(socket, { type: 'conversation.prior', terminalId, ...result });
+            })
+            .catch(() => {
+              send(socket, {
+                type: 'conversation.prior',
+                terminalId,
+                events: [],
+                hasMore: false,
+                prepend: beforeEventId !== undefined,
+              });
+            });
+          break;
+        }
+
+        case 'session.openReadOnly': {
+          const { requestId, agent, sessionId, label } = message;
+          if (!isAgentId(agent)) {
+            sendError(socket, 'agent-unsupported', serverText('agentUnknown'), undefined, requestId);
+            break;
+          }
+          const summary = index.find(agent, sessionId);
+          if (summary === null) {
+            sendError(socket, 'continue-failed', serverText('continueNotInHistory'), undefined, requestId);
+            break;
+          }
+          const link = continueDeps.index.linkOf?.(summary.cwd) ?? null;
+          const worktree =
+            link !== null
+              ? { mainCwd: link.mainCwd, branch: link.worktree.branch, linked: true }
+              : null;
+          try {
+            const descriptor = registry.openReadOnly({
+              cwd: summary.cwd,
+              agent,
+              sessionId,
+              ...(label !== undefined ? { label } : {}),
+              worktree,
+            });
+            send(socket, { type: 'terminal.opened', requestId, terminal: descriptor });
+          } catch (error) {
+            if (error instanceof TerminalOpenError) {
+              sendError(socket, error.code, error.text, error.detail, requestId);
+            } else {
+              sendError(
+                socket,
+                'spawn-failed',
+                serverText('tabOpenFailed'),
+                error instanceof Error ? error.message : String(error),
+                requestId,
+              );
+            }
+          }
+          break;
+        }
+
         case 'git.subscribe':
           void (async () => {
             // Una segunda suscripcion del mismo socket contaria dos veces en el
@@ -4466,6 +4538,24 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
                   terminalIds: message.returnTabs,
                   onReturned: (terminal: TerminalDescriptor, text: string): void =>
                     send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId }),
+                  onContinue: async (source: { agent: import('@agent-workbench/shared').AgentId; sessionId: string; label: string }): Promise<boolean> => {
+                    const outcome = await continueSession(continueDeps, {
+                      agent: source.agent,
+                      sessionId: source.sessionId,
+                      target: source.agent,
+                      ...(source.label.length > 0 ? { label: source.label } : {}),
+                    });
+                    if (!outcome.ok) return false;
+                    const { terminalId } = outcome.descriptor;
+                    send(socket, { type: 'terminal.opened', requestId, terminal: outcome.descriptor });
+                    if ('returned' in outcome) {
+                      send(socket, { type: 'composer.prefill', terminalId, text: outcome.message, reason: 'requested', requestId });
+                      return true;
+                    }
+                    send(socket, { type: 'session.continued', requestId, ...outcome.continued });
+                    send(socket, { type: 'composer.prefill', terminalId, text: outcome.message, reason: 'requested', requestId });
+                    return true;
+                  },
                 };
           void worktrees.remove(worktreeId, discardConflicts, closeTab, message.discardUntracked ?? null, returning).then(
             (outcome) => {

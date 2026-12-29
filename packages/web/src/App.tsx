@@ -257,6 +257,7 @@ export function App(): JSX.Element {
     refreshIndex,
     refreshAgents,
     continueSession,
+    openReadOnlySession,
     expectTab,
     handoffs,
     dismissHandoff,
@@ -768,7 +769,7 @@ export function App(): JSX.Element {
     dato que se mira y uno que avisa—, y el arbol de archivos solo con su solapa
     delante, que es un lector de directorios del lado del servidor.
   */
-  const conversation = useConversation(connection, activeTerminalId);
+  const conversation = useConversation(connection, activeTerminalId, activeTerminal?.continuedFrom != null);
   /*
     Cerrar una pestana pregunta antes si algo se corta, o con la × de una
     angosta (26-12-2026, §6.8.2). Los subagentes solo se saben de la que se ve:
@@ -1031,8 +1032,8 @@ export function App(): JSX.Element {
     una sola CLI instalada la lista es vacia y el medidor queda como siempre.
   */
   const activeContinueTargets = useMemo(
-    () => continueTargets(agents, activeAgent),
-    [agents, activeAgent],
+    () => continueTargets(agents, activeAgent, false, activeTerminal?.readOnly === true),
+    [agents, activeAgent, activeTerminal?.readOnly],
   );
   const activeDiscovering =
     activeTerminal !== null && discoveringSession(activeAgent, activeTerminal.sessionId, activeCapabilities);
@@ -1760,6 +1761,13 @@ export function App(): JSX.Element {
           continuationTabLabel(sessionTitleText(session.title, session.titleSource)),
         );
       }}
+      onOpenReadOnlySession={(session) => {
+        leaveDrawer();
+        openReadOnlySession(
+          { agent: session.agent, sessionId: session.sessionId },
+          sessionTitleText(session.title, session.titleSource),
+        );
+      }}
       globalSearch={
         globalSearchShown ? { ...globalSearch, vaultEnabled: vault.status?.enabled === true } : null
       }
@@ -1853,6 +1861,13 @@ export function App(): JSX.Element {
           }}
           discovering={activeDiscovering}
           continueTargets={activeContinueTargets}
+          continuedFrom={activeTerminal?.continuedFrom ?? null}
+          continuedFromLabel={
+            activeTerminal?.continuedFrom != null
+              ? sessionAgentLabel(activeTerminal.continuedFrom.agent, agents)
+              : null
+          }
+          readOnlyTab={activeTerminal?.readOnly === true}
           continueBlockedReason={continueBlockedReason(
             activeTerminal?.sessionId ?? '',
             activeDiscovering,
@@ -1903,7 +1918,7 @@ export function App(): JSX.Element {
 
   const composerElement = (
     <>
-      {activeTerminal !== null && (
+      {activeTerminal !== null && activeTerminal.readOnly !== true && (
         <Composer
           connection={connection}
           drafts={drafts}

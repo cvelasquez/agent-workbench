@@ -153,6 +153,11 @@ export interface ConversationFeed {
   hasMore: boolean;
   loadingMore: boolean;
   loadMore: () => void;
+  /** Hito 69. Eventos de la conversacion anterior (`continuedFrom`), para dibujar arriba del hilo. */
+  priorEvents: ConversationEvent[];
+  priorHasMore: boolean;
+  loadingPrior: boolean;
+  loadMorePrior: () => void;
   /**
    * Imagenes ya traidas, por `eventId:index`.
    *
@@ -201,8 +206,13 @@ export interface ConversationFeed {
 export function useConversation(
   connection: AgentConnection,
   terminalId: TerminalId | null,
+  hasPrior = false,
 ): ConversationFeed {
   const [events, setEvents] = useState<ConversationEvent[]>([]);
+  const [priorEvents, setPriorEvents] = useState<ConversationEvent[]>([]);
+  const [priorHasMore, setPriorHasMore] = useState(false);
+  const [loadingPrior, setLoadingPrior] = useState(false);
+  const oldestPriorEventId = useRef<string | null>(null);
   const [usage, setUsage] = useState<ContextUsage>(EMPTY_CONTEXT_USAGE);
   const [defaults, setDefaults] = useState<AgentDefaults>(NO_DEFAULTS);
   const [state, setState] = useState<ConversationState>('waiting');
@@ -449,12 +459,20 @@ export function useConversation(
       setState('waiting');
       setHasMore(false);
       oldestEventId.current = null;
+      setPriorEvents([]);
+      setPriorHasMore(false);
+      setLoadingPrior(false);
+      oldestPriorEventId.current = null;
       return;
     }
 
     // Estado limpio al cambiar de pestana: mezclar dos conversaciones seria
     // peor que mostrar un panel vacio un instante.
     setEvents([]);
+    setPriorEvents([]);
+    setPriorHasMore(false);
+    setLoadingPrior(false);
+    oldestPriorEventId.current = null;
     setUsage(EMPTY_CONTEXT_USAGE);
     setDefaults(NO_DEFAULTS);
     setState('waiting');
@@ -575,6 +593,25 @@ export function useConversation(
           });
           setHasMore(message.hasMore);
           setLoadingMore(false);
+          break;
+        }
+
+        case 'conversation.prior': {
+          if (message.terminalId !== terminalId) break;
+          if (message.prepend) {
+            setPriorEvents((current) => {
+              const known = new Set(current.map((event) => event.eventId));
+              const older = message.events.filter((event) => !known.has(event.eventId));
+              if (older.length === 0) return current;
+              oldestPriorEventId.current = older[0]?.eventId ?? oldestPriorEventId.current;
+              return [...older, ...current];
+            });
+          } else {
+            setPriorEvents(message.events);
+            oldestPriorEventId.current = message.events[0]?.eventId ?? null;
+          }
+          setPriorHasMore(message.hasMore);
+          setLoadingPrior(false);
           break;
         }
 
@@ -830,6 +867,30 @@ export function useConversation(
     [connection, terminalId, editingSent, stopEditingSent],
   );
 
+  useEffect(() => {
+    if (terminalId === null || !hasPrior) {
+      setPriorEvents([]);
+      setPriorHasMore(false);
+      setLoadingPrior(false);
+      oldestPriorEventId.current = null;
+      return;
+    }
+    setLoadingPrior(true);
+    connection.send({ type: 'conversation.prior', terminalId, limit: PAGE_SIZE });
+  }, [connection, terminalId, hasPrior]);
+
+  const loadMorePrior = useCallback(() => {
+    const before = oldestPriorEventId.current;
+    if (terminalId === null || before === null || loadingPrior) return;
+    setLoadingPrior(true);
+    connection.send({
+      type: 'conversation.prior',
+      terminalId,
+      beforeEventId: before,
+      limit: PAGE_SIZE,
+    });
+  }, [connection, terminalId, loadingPrior]);
+
   const loadMore = useCallback(() => {
     const before = oldestEventId.current;
     if (terminalId === null || before === null || loadingMore) return;
@@ -937,6 +998,10 @@ export function useConversation(
     hasMore,
     loadingMore,
     loadMore,
+    priorEvents,
+    priorHasMore,
+    loadingPrior,
+    loadMorePrior,
     images,
     requestImage,
     answer,

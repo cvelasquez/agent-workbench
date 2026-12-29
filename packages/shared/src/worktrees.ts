@@ -296,6 +296,11 @@ export interface WorktreeOpenTab {
   canReturn: boolean;
   /** Hito 62. true si es la pestaña de una revisión (hito 49): su casilla viene desmarcada. */
   review: boolean;
+  /**
+   * Hito 69. true si al volver a la principal se continúa en una sesión nueva
+   * (CLIs sin `moveToWorktree`, como Antigravity o Pi) en vez de mover la misma.
+   */
+  returnByContinue?: boolean;
 }
 
 /**
@@ -1091,7 +1096,14 @@ function parseOpenTab(value: unknown): WorktreeOpenTab | null {
   const label = asString(record['label']);
   if (terminalId === null || kind === null || label === null) return null;
   // Ausentes en un servidor anterior: se cierra como siempre. Una consola nunca vuelve.
-  return { terminalId, kind, label, canReturn: kind === 'agent' && record['canReturn'] === true, review: record['review'] === true };
+  return {
+    terminalId,
+    kind,
+    label,
+    canReturn: kind === 'agent' && record['canReturn'] === true,
+    review: record['review'] === true,
+    ...(kind === 'agent' && record['returnByContinue'] === true ? { returnByContinue: true } : {}),
+  };
 }
 
 /** Un nombre de ejecutable entra en 255 caracteres; la descripción, si es más larga, no se muestra. */

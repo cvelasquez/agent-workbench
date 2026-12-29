@@ -189,6 +189,8 @@ interface SidebarProps {
    * dibuja con algo que ofrecer (`continueTargets`).
    */
   onContinueSession: (session: SessionSummary, target: AgentId) => void;
+  /** Hito 69. Abre una sesion de rama quitada en solo lectura. */
+  onOpenReadOnlySession?: (session: SessionSummary) => void;
   /**
    * Pasar una sesion a una rama aparte (hito 54, 29-10-2026): lo que hace su
    * boton, o null si no se ofrece. Solo una abierta en una pestana
@@ -541,6 +543,7 @@ export function Sidebar({
   exporting,
   lastExported,
   onContinueSession,
+  onOpenReadOnlySession,
   moveToBranchOf,
   globalSearch,
   onOpenSearchHit,
@@ -1237,7 +1240,10 @@ export function Sidebar({
                     const movedAway = session.relocated === true;
                     // Las que no se retoman con un clic se continuan en una sesion nueva, tambien con su misma CLI.
                     const continuation = rowContinuation(session);
-                    const openable = vaultView.copy ? onOpenVaultSession !== null : canOpen && resumable && !branchGone && !movedAway;
+                    const readOnlyBranch = branchGone && !vaultView.copy && !movedAway && onOpenReadOnlySession !== undefined && resumableSession(session);
+                    const openable = vaultView.copy
+                      ? onOpenVaultSession !== null
+                      : readOnlyBranch || (canOpen && resumable && !branchGone && !movedAway);
                     const moveToBranch = moveToBranchOf(session);
                     const rowKey = rowKeyOf(session);
                     const rowScheduled = scheduledByRow.get(rowKey) ?? [];
@@ -1265,6 +1271,10 @@ export function Sidebar({
                             // Markdown y la fila queda como estaba.
                             if (vaultView.copy) {
                               onOpenVaultSession?.(session);
+                              return;
+                            }
+                            if (readOnlyBranch) {
+                              onOpenReadOnlySession?.(session);
                               return;
                             }
                             // Abrir una archivada la devuelve a la lista:

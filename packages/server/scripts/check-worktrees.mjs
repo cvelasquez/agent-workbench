@@ -4354,6 +4354,9 @@ let reviewSession = '';
     `${removeCase.length} caracteres`);
   check('VP20 vuelven las conversaciones de una CLI con la capacidad de "Rama", y de ninguna otra',
     (sources.get('index.ts') ?? '').includes('movesConversations: (agent) => agents.get(agent)?.adapter.capabilities.moveToWorktree === true,'));
+  check('VP21 Hito 69: las CLIs sin moveToWorktree (Antigravity, Pi) continúan en la principal por ↪ si continuesConversations está activo',
+    (sources.get('index.ts') ?? '').includes('continuesConversations: true,') &&
+    (sources.get('worktrees/service.ts') ?? '').includes('returnByContinue: true'));
 }
 
 for (const child of children) child.kill();

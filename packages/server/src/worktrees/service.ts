@@ -218,6 +218,12 @@ export interface WorktreeServiceDeps {
    */
   movesConversations?: (agent: AgentId) => boolean;
   /**
+   * Hito 69. true si las pestañas cuya CLI no tiene `moveToWorktree`
+   * (Antigravity, Pi) pueden continuar automáticamente en la principal por `↪`
+   * al quitar la rama.
+   */
+  continuesConversations?: boolean;
+  /**
    * Hito 54. Por qué no se puede pasar ahora la conversación de una pestaña a
    * una rama: el agente trabaja, la CLI espera, o algo espera al agente. null si
    * se puede. Ausente: siempre se puede. Desde el hito 55 puede tardar: con la
@@ -330,6 +336,12 @@ export interface WorktreeReturnRequest {
    * falla después de mudarlas: ya quedaron allá.
    */
   onReturned(terminal: TerminalDescriptor, text: string): void;
+  /**
+   * Hito 69. Para las pestañas marcadas con `returnByContinue` (Antigravity, Pi):
+   * se llama después de quitar la rama para abrir la continuación en la principal.
+   * Devuelve true si se abrió.
+   */
+  onContinue?(source: { agent: AgentId; sessionId: string; label: string }): Promise<boolean>;
 }
 
 /** Hito 62. Una pestaña marcada, ya mirada: lo que hace falta para llevarla. */
@@ -343,6 +355,8 @@ interface ReturnTab {
   /** La carpeta a la que va: la misma subcarpeta en la de la base, si existe. */
   folder: string;
   mover: WorktreeSessionMover | null;
+  /** Hito 69. true si sigue en la principal por continuación (`↪`), no por mudanza. */
+  byContinue: boolean;
 }
 
 /** Hito 55. Que la CLI sepa pasar la conversación, antes de crear la rama: si no, no se toca nada. */
@@ -973,13 +987,18 @@ export class WorktreeService extends EventEmitter {
     return this.deps.registry
       .list()
       .filter((tab) => isInside(folder, tab.cwd))
-      .map((tab) => ({
-        terminalId: tab.terminalId,
-        kind: tab.kind,
-        label: this.tabName(tab),
-        canReturn: this.canReturn(tab),
-        review: tab.review,
-      }));
+      .map((tab) => {
+        const canMove = this.canReturn(tab);
+        const byContinue = !canMove && this.canContinueOnReturn(tab);
+        return {
+          terminalId: tab.terminalId,
+          kind: tab.kind,
+          label: this.tabName(tab),
+          canReturn: canMove || byContinue,
+          review: tab.review,
+          ...(byContinue ? { returnByContinue: true } : {}),
+        };
+      });
   }
 
   /**
@@ -1006,6 +1025,20 @@ export class WorktreeService extends EventEmitter {
       tab.sessionId.length > 0 &&
       this.deps.registry.relocate !== undefined &&
       (this.deps.movesConversations?.(tab.agent) ?? false)
+    );
+  }
+
+  /**
+   * Hito 69. Si la conversación de una pestaña sin `moveToWorktree` (Antigravity,
+   * Pi) puede continuar automáticamente en la principal por `↪` al quitar la rama.
+   */
+  private canContinueOnReturn(tab: TerminalDescriptor): boolean {
+    return (
+      this.deps.continuesConversations === true &&
+      tab.kind === 'agent' &&
+      tab.agent !== null &&
+      tab.sessionId.length > 0 &&
+      tab.readOnly !== true
     );
   }
 
@@ -1244,17 +1277,32 @@ export class WorktreeService extends EventEmitter {
 
     const back = await this.checkReturns(record, plan, returning);
     if (back === null) return this.removeFolder(record, plan, discardConflicts, closeTab, discardUntracked, new Set());
+    const moveTabs = back.tabs.filter((tab) => !tab.byContinue);
+    const continueTabs = back.tabs.filter((tab) => tab.byContinue);
     // Con la rama todavía ahí, que no trajo commits lo sabe el plan.
     const integrated = plan.branchUnused ? null : await this.branchIntegrated(record);
     const moved: { terminalId: TerminalId; hadCli: boolean }[] = [];
+    let outcome: WorktreeRemoveOutcome;
     try {
-      await this.moveBack(record, back.tabs, moved);
+      await this.moveBack(record, moveTabs, moved);
       const kept = new Set(moved.map((tab) => tab.terminalId));
-      const outcome = await this.removeFolder(record, plan, discardConflicts, closeTab, discardUntracked, kept);
-      return { ...outcome, conversations: moved.length };
+      outcome = await this.removeFolder(record, plan, discardConflicts, closeTab, discardUntracked, kept);
     } finally {
       await this.reopenReturned(record, back.to, moved, back.request, integrated);
     }
+    let continued = 0;
+    if (continueTabs.length > 0 && back.request.onContinue !== undefined) {
+      for (const tab of continueTabs) {
+        const ok = await back.request
+          .onContinue({ agent: tab.agent, sessionId: tab.sessionId, label: tab.label })
+          .catch((error: unknown) => {
+            console.warn(`[worktrees] couldn't continue ${tab.agent}:${tab.sessionId.slice(0, 8)} in ${back.to.folder}:`, error);
+            return false;
+          });
+        if (ok) continued += 1;
+      }
+    }
+    return { ...outcome, conversations: moved.length + continued };
   }
 
   /**
@@ -1281,7 +1329,8 @@ export class WorktreeService extends EventEmitter {
       if (descriptor === null || descriptor.agent === null || descriptor.sessionId.length === 0) continue;
       const block = (await this.deps.moveBlocker?.(tab.terminalId)) ?? null;
       if (block !== null) throw returnBlockError(block, tab.label);
-      const mover = this.deps.sessionMover?.(descriptor.agent) ?? null;
+      const byContinue = tab.returnByContinue === true;
+      const mover = byContinue ? null : (this.deps.sessionMover?.(descriptor.agent) ?? null);
       if (mover !== null) await assertMoverAvailable(mover, { cwd: descriptor.cwd, sessionId: descriptor.sessionId });
       tabs.push({
         terminalId: tab.terminalId,
@@ -1291,6 +1340,7 @@ export class WorktreeService extends EventEmitter {
         cwd: descriptor.cwd,
         folder: await this.returnTarget(record, descriptor.cwd, to.folder),
         mover,
+        byContinue,
       });
     }
     return tabs.length === 0 ? null : { to, tabs, request: returning };

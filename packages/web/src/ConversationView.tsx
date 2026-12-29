@@ -35,6 +35,7 @@ import {
   type AgentId,
   type AgentInfo,
   type AnswerSelection,
+  type ContinuedFrom,
   type ConversationEvent,
   type ConversationImageRequestSource,
   type ConversationPart,
@@ -418,6 +419,12 @@ interface ConversationViewProps {
   continueTargets?: readonly AgentInfo[];
   /** Por que el `↪` esta apagado, o null (`continueBlockedReason`). */
   continueBlockedReason?: string | null;
+  /** Hito 69. Conversacion anterior de la que nacio esta pestana por `↪`. */
+  continuedFrom?: ContinuedFrom | null;
+  /** Hito 69. Etiqueta legible de la CLI de `continuedFrom`. */
+  continuedFromLabel?: string | null;
+  /** Hito 69. true en una pestana de solo lectura (rama aparte ya quitada). */
+  readOnlyTab?: boolean;
   onContinue?: (target: AgentId) => void;
   /**
    * Hito 54. "Pasar a una rama aparte": abre el diálogo para esta conversación.
@@ -566,6 +573,9 @@ export function ConversationView({
   narratorControl = null,
   continueTargets = [],
   continueBlockedReason = null,
+  continuedFrom = null,
+  continuedFromLabel = null,
+  readOnlyTab = false,
   onContinue,
   onMoveToBranch,
   searchRequest = null,
@@ -606,6 +616,10 @@ export function ConversationView({
     hasMore,
     loadingMore,
     loadMore,
+    priorEvents,
+    priorHasMore,
+    loadingPrior,
+    loadMorePrior,
     images,
     requestImage,
     answer,
@@ -781,11 +795,11 @@ export function ConversationView({
   );
   const ownIds = useMemo(() => ownMessageIds(shownEvents), [shownEvents]);
 
-  const { cards, results } = useMemo(() => {
+  const buildCards = useCallback((sourceEvents: readonly ConversationEvent[]) => {
     const resultsByTool = new Map<string, ConversationToolResultPart>();
     const callIds = new Set<string>();
 
-    for (const event of shownEvents) {
+    for (const event of sourceEvents) {
       for (const part of event.parts) {
         if (part.kind === 'tool-result') resultsByTool.set(part.toolUseId, part);
         // Una pregunta cuenta como llamada: su resultado se absorbe igual, y
@@ -797,7 +811,7 @@ export function ConversationView({
     }
 
     const built: Card[] = [];
-    for (const event of shownEvents) {
+    for (const event of sourceEvents) {
       // Un resultado cuya llamada no esta cargada si se muestra: es preferible
       // una tarjeta suelta a que el dato desaparezca sin decir nada.
       //
@@ -813,7 +827,14 @@ export function ConversationView({
     }
 
     return { cards: built, results: resultsByTool };
-  }, [shownEvents]);
+  }, []);
+
+  const { cards, results } = useMemo(() => buildCards(shownEvents), [buildCards, shownEvents]);
+  const { cards: priorCards, results: priorResults } = useMemo(
+    () => buildCards(priorEvents),
+    [buildCards, priorEvents],
+  );
+  const priorBlocks = useMemo(() => groupCards(priorCards), [priorCards, locale]);
 
   /*
     Los ids de las tarjetas, en orden, para anclar la vista (`thread-scroll.ts`).
@@ -1485,6 +1506,84 @@ export function ConversationView({
 
       <div className="conversation-scroll-frame">
         <div className="conversation-scroll" ref={scrollRef} onScroll={onScroll} onWheel={onWheel}>
+          {/* Hito 69: historial de la conversacion anterior al continuar con `↪`. */}
+          {continuedFrom !== null && (priorBlocks.length > 0 || loadingPrior) && (
+            <div className="conversation-prior">
+              {priorHasMore && (
+                <button
+                  className={`conversation-more${loadingPrior ? ' conversation-more-loading' : ''}`}
+                  onClick={loadMorePrior}
+                  disabled={loadingPrior}
+                  aria-busy={loadingPrior}
+                >
+                  {loadingPrior && <span className="conversation-more-spinner" aria-hidden="true" />}
+                  {loadingPrior ? t('thread.loadingMore') : t('thread.loadEarlier')}
+                </button>
+              )}
+              {priorBlocks.map((block) => {
+                if (block.kind === 'card') {
+                  return (
+                    <MessageBlock
+                      key={`prior-${block.card.event.eventId}`}
+                      card={block.card}
+                      results={priorResults}
+                      needle={needle}
+                      isMatch={false}
+                      isQuoted={false}
+                      copied={copiedId === block.card.event.eventId}
+                      showEffort={false}
+                      images={images}
+                      onRequestImage={requestImage}
+                      onCopy={() => copyCard(block.card)}
+                      onReply={onReply}
+                      register={() => undefined}
+                      answered={{}}
+                      answerFailed={{}}
+                      questionTab={{ questionCards: false, cliOpen: false, launchedAt: null }}
+                      onAnswer={() => undefined}
+                    />
+                  );
+                }
+                return (
+                  <ToolGroup key={`prior-${block.id}`} summary={block.summary} at={block.at}>
+                    {block.cards.map((card) => (
+                      <MessageBlock
+                        key={`prior-${card.event.eventId}`}
+                        card={card}
+                        results={priorResults}
+                        needle={needle}
+                        isMatch={false}
+                        isQuoted={false}
+                        copied={copiedId === card.event.eventId}
+                        showEffort={false}
+                        images={images}
+                        onRequestImage={requestImage}
+                        onCopy={() => copyCard(card)}
+                        register={() => undefined}
+                        answered={{}}
+                        answerFailed={{}}
+                        questionTab={{ questionCards: false, cliOpen: false, launchedAt: null }}
+                        onAnswer={() => undefined}
+                      />
+                    ))}
+                  </ToolGroup>
+                );
+              })}
+              <div className="conversation-prior-divider" role="separator">
+                <span>
+                  {continuedFrom.branch != null && continuedFrom.branch.length > 0
+                    ? t('thread.prior.dividerBranch', {
+                        agent: continuedFromLabel ?? continuedFrom.agent,
+                        branch: continuedFrom.branch,
+                      })
+                    : t('thread.prior.divider', {
+                        agent: continuedFromLabel ?? continuedFrom.agent,
+                      })}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/*
             Desde la 0.5.0 la pagina anterior se pide sola al subir, y esto es
             sobre todo el aviso de que esta llegando. El boton queda para el
@@ -1502,7 +1601,7 @@ export function ConversationView({
             </button>
           )}
 
-          {cards.length === 0 && (
+          {cards.length === 0 && priorBlocks.length === 0 && (
             <p className="conversation-empty">
               {state === 'unavailable'
                 ? t('thread.empty.unavailable')
@@ -1675,7 +1774,21 @@ export function ConversationView({
         subagents={subagents}
       />
 
-      {serverClosed !== null && (serverClosed.state === 'relaunching' || cliPresence === 'live') ? (
+      {readOnlyTab ? (
+        <div className="conversation-wake conversation-readonly" role="status">
+          <span className="conversation-wake-dot" aria-hidden="true" />
+          <span>{t('thread.readOnly.removedBranch')}</span>
+          {onContinue !== undefined && continueTargets.length > 0 && (
+            <ContinueButton
+              targets={continueTargets}
+              className="primary-button primary-button-small"
+              text={t('thread.readOnly.continue')}
+              title={t('thread.readOnly.continueTitle')}
+              onPick={onContinue}
+            />
+          )}
+        </div>
+      ) : serverClosed !== null && (serverClosed.state === 'relaunching' || cliPresence === 'live') ? (
         <ServerClosedBar text={serverClosed.text} relaunching={serverClosed.state === 'relaunching'} onRelaunch={onWakeCli} />
       ) : cliPresence === 'live' ? (
         waitingFor === null && toolCallNotice !== null ? (

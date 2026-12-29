@@ -305,6 +305,21 @@ export interface TerminalDescriptor {
    * Ausente en las demas y en un servidor anterior.
    */
   help?: boolean;
+  /** Hito 69. Conversacion anterior de la que nacio esta pestana por `↪`. */
+  continuedFrom?: ContinuedFrom | null;
+  /** Hito 69. true en una pestana de solo lectura (rama quitada): sin CLI ni despertar. */
+  readOnly?: true;
+}
+
+/**
+ * Hito 69. De que conversacion nacio una pestana continuada (`↪`), para
+ * mostrar su historial anterior arriba del hilo.
+ */
+export interface ContinuedFrom {
+  agent: SessionAgentId;
+  sessionId: SessionId;
+  title: string;
+  branch?: string | null;
 }
 
 /**
@@ -584,5 +599,22 @@ export function parseTerminalDescriptor(value: unknown): TerminalDescriptor | nu
     review: kind === 'agent' && record['review'] === true,
     // Ausente = fuera de la carpeta de ayuda, o un servidor anterior al hito 66.
     ...(kind === 'agent' && record['help'] === true ? { help: true } : {}),
+    // Hito 69. Ausente en un servidor anterior, o si no nacio de una continuacion.
+    ...(kind === 'agent' && record['continuedFrom'] !== undefined
+      ? { continuedFrom: parseContinuedFrom(record['continuedFrom']) }
+      : {}),
+    // Hito 69. Pestana de solo lectura (rama quitada).
+    ...(kind === 'agent' && record['readOnly'] === true ? { readOnly: true } : {}),
   };
+}
+
+export function parseContinuedFrom(value: unknown): ContinuedFrom | null {
+  const record = asRecord(value);
+  if (record === null) return null;
+  const agent = asLiteral(record['agent'], SESSION_AGENT_IDS);
+  const sessionId = asNonEmptyString(record['sessionId']);
+  const title = asString(record['title']);
+  if (agent === null || sessionId === null || title === null) return null;
+  const branch = asNonEmptyString(record['branch']);
+  return { agent, sessionId, title, ...(branch !== null ? { branch } : {}) };
 }

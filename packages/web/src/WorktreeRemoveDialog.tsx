@@ -231,6 +231,9 @@ export function WorktreeRemoveDialog({
                       <span>
                         {tab.label}
                         {tab.review && <span className="modal-hint"> {t('worktree.remove.returnReview')}</span>}
+                        {tab.returnByContinue === true && (
+                          <span className="modal-hint"> {t('worktree.remove.returnContinue')}</span>
+                        )}
                       </span>
                     </label>
                   ))}

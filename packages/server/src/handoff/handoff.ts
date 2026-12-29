@@ -31,12 +31,14 @@ import {
   isAgentId,
   serverText,
   type AgentId,
+  type ContinuedFrom,
   type ConversationEvent,
   type ConversationState,
   type ServerErrorCode,
   type ServerSessionContinuedMessage,
   type ServerText,
   type SessionAgentId,
+  type SessionId,
   type SessionSummary,
   type TerminalDescriptor,
   type TerminalId,
@@ -78,7 +80,13 @@ export interface ArchiveReader {
 /** Lo que `continueSession` necesita de cada pieza del servidor. Inyectable para el chequeo. */
 export interface ContinueDeps {
   registry: {
-    open(options: { cwd: string; agent: AgentId; kind: 'agent'; label: string }): Promise<TerminalDescriptor>;
+    open(options: {
+      cwd: string;
+      agent: AgentId;
+      kind: 'agent';
+      label: string;
+      continuedFrom?: ContinuedFrom | null;
+    }): Promise<TerminalDescriptor>;
   };
   /**
    * Cierra una pestana que abrio la continuacion y no llego a servir: lo mismo
@@ -313,6 +321,12 @@ export async function continueSession(
       agent: request.target,
       kind: 'agent',
       label: request.label ?? continuationLabel(summary.title),
+      continuedFrom: {
+        agent: request.agent,
+        sessionId: summary.sessionId,
+        title: summary.title,
+        ...(link !== null ? { branch: link.worktree.branch } : {}),
+      },
     });
   } catch (error) {
     if (error instanceof TerminalOpenError) {
@@ -371,9 +385,44 @@ async function branchTextOf(deps: ContinueDeps, cwd: string): Promise<string | n
   }
 }
 
+/**
+ * Hito 69. Lee un tramo de la conversacion anterior (`continuedFrom`) para
+ * mostrarlo encima del hilo de una pestana continuada. Sin `beforeEventId`
+ * devuelve los ultimos `limit` eventos; con el, la pagina inmediatamente anterior.
+ */
+export async function readPriorEvents(
+  deps: Pick<ContinueDeps, 'agents' | 'index' | 'archive' | 'maxEvents'>,
+  agent: SessionAgentId,
+  sessionId: SessionId,
+  beforeEventId: string | undefined,
+  limit: number,
+): Promise<{ events: ConversationEvent[]; hasMore: boolean; prepend: boolean }> {
+  const capped = Math.min(Math.max(1, limit), 500);
+  const summary = deps.index.find(agent, sessionId);
+  if (summary === null) return { events: [], hasMore: false, prepend: beforeEventId !== undefined };
+  let source: (SourceEvents & { partial: boolean }) | null;
+  try {
+    source = await readEvents(deps, agent, summary);
+  } catch {
+    return { events: [], hasMore: false, prepend: beforeEventId !== undefined };
+  }
+  if (source === null || source.events.length === 0) {
+    return { events: [], hasMore: false, prepend: beforeEventId !== undefined };
+  }
+  const all = source.events;
+  if (beforeEventId === undefined) {
+    const start = Math.max(0, all.length - capped);
+    return { events: all.slice(start), hasMore: start > 0, prepend: false };
+  }
+  const index = all.findIndex((event) => event.eventId === beforeEventId);
+  if (index <= 0) return { events: [], hasMore: false, prepend: true };
+  const start = Math.max(0, index - capped);
+  return { events: all.slice(start, index), hasMore: start > 0, prepend: true };
+}
+
 /** La copia si la tiene y sirve; si no, el seguidor de la CLI de origen. null si ninguno la encuentra. */
 async function readEvents(
-  deps: ContinueDeps,
+  deps: Pick<ContinueDeps, 'agents' | 'archive' | 'maxEvents'>,
   agent: SessionAgentId,
   summary: SessionSummary,
 ): Promise<(SourceEvents & { partial: boolean }) | null> {

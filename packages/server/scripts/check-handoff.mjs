@@ -1668,6 +1668,59 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
     /onScroll[\s\S]{0,200}scrollClosesMenu\(event\.target, anchor, menuRef\.current\)/.test(menuSource));
 }
 
+// H11 (Hito 69): continuedFrom en el protocolo, readPriorEvents con paginación y session.openReadOnly.
+{
+  const { parseClientMessage, parseServerMessage, parseTerminalDescriptor } = await import('@agent-workbench/shared');
+  const { readPriorEvents } = await import('../src/handoff/handoff.js');
+  const { persistableTabs, serializeState } = await import('../src/workspace-store.js');
+
+  const priorReq = parseClientMessage(JSON.stringify({ type: 'conversation.prior', terminalId: 't1', limit: 50 }));
+  check('H11 conversation.prior sin beforeEventId se parsea',
+    priorReq?.type === 'conversation.prior' && priorReq.limit === 50 && priorReq.beforeEventId === undefined);
+  const priorPageReq = parseClientMessage(JSON.stringify({ type: 'conversation.prior', terminalId: 't1', beforeEventId: 'e3', limit: 20 }));
+  check('H11 conversation.prior con beforeEventId se parsea',
+    priorPageReq?.type === 'conversation.prior' && priorPageReq.beforeEventId === 'e3' && priorPageReq.limit === 20);
+  const roReq = parseClientMessage(JSON.stringify({ type: 'session.openReadOnly', requestId: 'r1', agent: 'antigravity', sessionId: 's1', label: 'Rama' }));
+  check('H11 session.openReadOnly se parsea sin ruta',
+    roReq?.type === 'session.openReadOnly' && roReq.agent === 'antigravity' && roReq.sessionId === 's1');
+  const priorRes = parseServerMessage(JSON.stringify({ type: 'conversation.prior', terminalId: 't1', events: [], hasMore: true, prepend: true }));
+  check('H11 respuesta conversation.prior se parsea',
+    priorRes?.type === 'conversation.prior' && priorRes.hasMore === true && priorRes.prepend === true);
+
+  const desc = parseTerminalDescriptor({
+    terminalId: 't2', kind: 'agent', agent: 'antigravity', cwd: 'D:\\repo', sessionId: 's2', label: 'Nueva',
+    resumed: false, createdAt: 1, alive: true, exitCode: null, sleeping: false, launchedAt: 1, worktree: null, review: false,
+    continuedFrom: { agent: 'antigravity', sessionId: 's1', title: 'Anterior', branch: '145/rama' },
+  });
+  check('H11 TerminalDescriptor conserva continuedFrom',
+    desc?.continuedFrom?.agent === 'antigravity' && desc.continuedFrom.sessionId === 's1' && desc.continuedFrom.branch === '145/rama');
+  const roDesc = parseTerminalDescriptor({
+    terminalId: 't3', kind: 'agent', agent: 'antigravity', cwd: 'D:\\repo.worktrees\\145', sessionId: 's1', label: 'Vieja',
+    resumed: true, createdAt: 1, alive: false, exitCode: null, sleeping: false, launchedAt: null, worktree: null, review: false,
+    readOnly: true,
+  });
+  check('H11 TerminalDescriptor conserva readOnly', roDesc?.readOnly === true);
+  const saved = persistableTabs([desc, roDesc]);
+  check('H11 workspace-store persiste continuedFrom y excluye pestañas readOnly',
+    saved.length === 1 && saved[0]?.continuedFrom?.sessionId === 's1' && JSON.stringify(serializeState({ tabs: saved, foreignTabs: [] })).includes('145/rama'));
+
+  const makeEv = (n) => ({ eventId: `e${n}`, role: 'user', timestamp: n * 1000, parts: [{ kind: 'text', text: `msg ${n}` }] });
+  const priorDeps = {
+    agents: { get: () => null },
+    index: { find: () => ({ agent: 'antigravity', sessionId: 's1', cwd: 'D:\\repo', title: 'Anterior', titleSource: 'custom', updatedAt: 1, archived: false, storage: 'vault', partial: false, worktree: null }) },
+    archive: { events: async () => ({ events: [1, 2, 3, 4, 5].map(makeEv), complete: true, partial: false }) },
+  };
+  const tail = await readPriorEvents(priorDeps, 'antigravity', 's1', undefined, 2);
+  check('H11 readPriorEvents sin cursor devuelve los últimos N eventos con hasMore',
+    tail.events.map((e) => e.eventId).join(',') === 'e4,e5' && tail.hasMore === true && tail.prepend === false);
+  const older = await readPriorEvents(priorDeps, 'antigravity', 's1', 'e4', 2);
+  check('H11 readPriorEvents con beforeEventId pagina hacia atrás',
+    older.events.map((e) => e.eventId).join(',') === 'e2,e3' && older.hasMore === true && older.prepend === true);
+  const first = await readPriorEvents(priorDeps, 'antigravity', 's1', 'e2', 2);
+  check('H11 readPriorEvents al principio devuelve hasMore false',
+    first.events.map((e) => e.eventId).join(',') === 'e1' && first.hasMore === false && first.prepend === true);
+}
+
 await rm(root, { recursive: true, force: true });
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
 process.exit(failures === 0 ? 0 : 1);

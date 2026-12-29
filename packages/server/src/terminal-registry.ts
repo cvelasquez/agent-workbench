@@ -22,6 +22,7 @@ import {
   preferredLaunchModeFor,
   serverText,
   type AgentId,
+  type ContinuedFrom,
   type PermissionMode,
   type SessionId,
   type TerminalActivity,
@@ -167,6 +168,8 @@ export interface OpenTerminalOptions {
    * si lo tiene, y despierta igual. Solo para `agent`.
    */
   review?: boolean;
+  /** Hito 69. Conversacion de origen cuando esta pestana nace de `↪`. */
+  continuedFrom?: ContinuedFrom | null;
 }
 
 // Vive en su propio modulo para que se pueda reconocer sin cargar node-pty.
@@ -431,6 +434,7 @@ export class TerminalRegistry extends EventEmitter {
       worktree,
       review: kind === 'agent' && options.review === true,
       ...this.helpFieldFor(kind, options.cwd),
+      ...(kind === 'agent' && options.continuedFrom != null ? { continuedFrom: options.continuedFrom } : {}),
     };
 
     const entry: TerminalEntry = {
@@ -483,6 +487,8 @@ export class TerminalRegistry extends EventEmitter {
   async wake(terminalId: TerminalId): Promise<TerminalDescriptor | null> {
     const entry = this.terminals.get(terminalId);
     if (entry === undefined) return null;
+    // Hito 69: una pestana de solo lectura (rama quitada) no lanza CLI nunca.
+    if (entry.descriptor.readOnly === true) return entry.descriptor;
     /*
       Ya se esta lanzando (hito 29, D23): un segundo pedido no lanza otro
       proceso. Con la CLI corriendo no hay nada que despertar, salvo que su
@@ -1124,6 +1130,61 @@ export class TerminalRegistry extends EventEmitter {
     return { terminal, opened: true };
   }
 
+  /**
+   * Hito 69. Abre una conversacion en una pestana de solo lectura (sin proceso
+   * de CLI), por ejemplo la de una rama aparte que ya se quito. Si esa
+   * conversacion ya esta abierta en una pestana, devuelve esa misma.
+   */
+  openReadOnly(options: {
+    cwd: string;
+    agent: AgentId;
+    sessionId: SessionId;
+    label?: string;
+    worktree?: TabWorktree | null;
+  }): TerminalDescriptor {
+    if (this.disposed) throw new TerminalOpenError('spawn-failed', serverText('tabClosedWhileOpening'));
+    const existing = this.list().find(
+      (open) => open.kind === 'agent' && open.agent === options.agent && open.sessionId === options.sessionId,
+    );
+    if (existing !== undefined) return existing;
+    if (this.terminals.size >= MAX_TERMINALS) {
+      throw new TerminalOpenError('too-many-terminals', serverText('tooManyTabs', { max: MAX_TERMINALS }));
+    }
+    const terminalId = randomUUID();
+    const descriptor: TerminalDescriptor = {
+      terminalId,
+      kind: 'agent',
+      agent: options.agent,
+      cwd: options.cwd,
+      sessionId: options.sessionId,
+      label: options.label ?? '',
+      resumed: true,
+      createdAt: Date.now(),
+      alive: false,
+      exitCode: null,
+      sleeping: false,
+      launchedAt: null,
+      worktree: options.worktree ?? null,
+      review: false,
+      readOnly: true,
+    };
+    this.terminals.set(terminalId, {
+      descriptor,
+      session: null,
+      buffer: new OutputBuffer(),
+      listeners: new Set(),
+      size: { cols: DEFAULT_COLS, rows: DEFAULT_ROWS },
+      launchHook: new LaunchHookSlot(),
+      launchedAt: null,
+      launchProblem: null,
+      stopWatchingActivity: null,
+      launching: false,
+    });
+    this.insertInOrder(terminalId, descriptor);
+    this.emit('changed');
+    return descriptor;
+  }
+
   /** Pone una pestana guardada en la barra, dormida. */
   private addAsleep(tab: PersistedTab, worktree: TabWorktree | null): TerminalDescriptor {
     const terminalId = randomUUID();
@@ -1147,6 +1208,7 @@ export class TerminalRegistry extends EventEmitter {
       review: tab.review === true,
       // Hito 66: la de la ayuda, por su carpeta.
       ...this.helpFieldFor('agent', tab.cwd),
+      ...(tab.continuedFrom !== undefined ? { continuedFrom: tab.continuedFrom } : {}),
     };
 
     this.terminals.set(terminalId, {

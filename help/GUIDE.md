@@ -730,10 +730,12 @@ button, and closes by itself when everything went as planned.
   to combine them** leaves that request in the branch's tab, for you to send;
   **Remove and lose those changes** keeps the main folder's version.
 - **Conversations:** under **Keep in the main folder**, each conversation open
-  on the branch has its own checkbox, with its name. The checked ones move whole
-  to the main folder, and their CLI opens again there (Claude Code, Codex and
-  OpenCode); the others close, and can still be reopened from the sidebar. They
-  come checked when the branch is merged, except a review's.
+  on the branch has its own checkbox, with its name. For Claude Code, Codex and
+  OpenCode, the checked ones move whole to the main folder and their CLI opens
+  again there; for Antigravity CLI and Pi (which keep the old folder on resume),
+  the checked ones continue in a new session in the main folder with the prior
+  conversation shown above the thread. Unchecked ones close. They come checked
+  when the branch is merged, except a review's.
 - **The branch itself** is deleted if it's merged or has no commits of its own;
   otherwise it stays saved in Changes, to merge it or open it again. If it was
   going to be deleted and stayed, the window says why.
@@ -745,10 +747,13 @@ button, and closes by itself when everything went as planned.
   when you closed their tab, and the dialog says so.
 
 A conversation of a removed branch stays in the sidebar, crossed out and
-marked **removed**. **Reopen the branch** takes the branch out again (at the
-commit where it ended, if it was deleted) and resumes the conversation there;
-↪ with the same CLI continues it whole in the main folder (Claude Code, Codex
-and OpenCode).
+marked **removed**. Clicking it opens the conversation in read-only mode so you
+can read its history and continue it in the main folder with ↪. **Reopen the
+branch** takes the branch out again (at the commit where it ended, if it was
+deleted) and resumes the conversation there; ↪ with the same CLI continues it
+whole in the main folder (Claude Code, Codex and OpenCode) or in a new session
+with the previous conversation shown above the thread (Antigravity CLI, Pi, and
+any cross-CLI continuation).
 
 The app never commits, pushes or rewrites history: the agents make the
 commits, in their terminal. The only git commands that write are the ones

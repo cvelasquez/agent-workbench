@@ -35,7 +35,7 @@
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AGENT_IDS, asLiteral, type AgentId, type TerminalDescriptor } from '@agent-workbench/shared';
+import { AGENT_IDS, asLiteral, parseContinuedFrom, type AgentId, type ContinuedFrom, type TerminalDescriptor } from '@agent-workbench/shared';
 import { appConfigDir, workspaceStatePath } from './paths.js';
 
 const STATE_VERSION = 1;
@@ -60,6 +60,8 @@ export interface PersistedTab {
    * mira y la despertaria en el modo de siempre (§3.2.6).
    */
   review?: true;
+  /** Hito 69. Conversacion anterior de la que nacio esta pestana por `↪`. */
+  continuedFrom?: ContinuedFrom;
 }
 
 /** Una pestana de una CLI conocida que no esta en pantalla, con su lugar en la lista completa. */
@@ -176,9 +178,17 @@ function readTab(tab: Record<string, unknown>, missingAgent: AgentId | null): Or
     }
   }
   if (agent === null) return null;
+  const continuedFrom = parseContinuedFrom(tab['continuedFrom']);
   return {
     kind: 'known',
-    tab: { agent, cwd, sessionId, label: typeof label === 'string' ? label : '', ...(tab['review'] === true ? { review: true } : {}) },
+    tab: {
+      agent,
+      cwd,
+      sessionId,
+      label: typeof label === 'string' ? label : '',
+      ...(tab['review'] === true ? { review: true } : {}),
+      ...(continuedFrom !== null ? { continuedFrom } : {}),
+    },
   };
 }
 
@@ -256,6 +266,7 @@ export function persistableTabs(descriptors: readonly TerminalDescriptor[]): Per
   const tabs: PersistedTab[] = [];
   for (const descriptor of descriptors) {
     if (descriptor.kind !== 'agent' || descriptor.agent === null) continue;
+    if (descriptor.readOnly === true) continue;
     if (descriptor.sessionId.length === 0) continue;
     tabs.push({
       agent: descriptor.agent,
@@ -264,6 +275,7 @@ export function persistableTabs(descriptors: readonly TerminalDescriptor[]): Per
       label: descriptor.label,
       // Sin la marca, una pestana de siempre se guarda byte por byte como antes del hito 49.
       ...(descriptor.review ? { review: true as const } : {}),
+      ...(descriptor.continuedFrom != null ? { continuedFrom: descriptor.continuedFrom } : {}),
     });
   }
   return tabs;
