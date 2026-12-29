@@ -1189,6 +1189,11 @@ The app's own theme (light, dark or the system's) is the button in the header.
   away.
 - **Model when opening …** and **Effort when opening …** (Claude Code and
   Antigravity CLI 1.6.4+); see [modes, model and effort](#modes-model-and-effort).
+- **Mode when opening …** (Antigravity CLI 1.6.4+): chooses the starting
+  permission mode for new tabs, including **Skip permissions**
+  (`--dangerously-skip-permissions`, which approves everything without asking
+  and disables the terminal sandbox); see
+  [modes, model and effort](#modes-model-and-effort).
 
 ### Scheduled messages
 
