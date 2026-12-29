@@ -41,11 +41,13 @@ export interface AppSettingsServiceOptions {
   shells: readonly ShellCandidate[];
   /** A quien avisar que cambio la consola de las nuevas: el registro de terminales. */
   onShellChange: (shell: ShellLocation | null) => void;
+  /** A quien avisar que cambio la CLI por defecto en Ajustes: el registro de CLIs. */
+  onDefaultAgentChange?: (agent: AgentId | null) => void;
 }
 
 /** Por que no se acepto un cambio. Lo traduce el socket. */
 export class AppSettingsChangeError extends Error {
-  constructor(readonly reason: 'shell-not-installed' | 'effort-not-offered' | 'model-not-offered') {
+  constructor(readonly reason: 'shell-not-installed' | 'effort-not-offered' | 'model-not-offered' | 'agent-not-available') {
     super(reason);
   }
 }
@@ -75,6 +77,7 @@ export class AppSettingsService extends EventEmitter {
       launchEffort: { ...settings.agents.launchEffort },
       launchModel: { ...settings.agents.launchModel },
       helpOfferDismissed: settings.help.offerDismissed,
+      defaultAgent: settings.agents.default,
     };
   }
 
@@ -120,9 +123,17 @@ export class AppSettingsService extends EventEmitter {
         throw new AppSettingsChangeError('model-not-offered');
       }
     }
+    // CLI por defecto: solo una disponible ahora. Volver a automatica (null) vale siempre.
+    if (change.defaultAgent !== undefined && change.defaultAgent !== null) {
+      const entry = this.options.agents.get(change.defaultAgent);
+      if (entry === null || entry.location === null) {
+        throw new AppSettingsChangeError('agent-not-available');
+      }
+    }
     const before = this.currentShell();
     const agents = {
       ...(change.disabledAgents !== undefined ? { disabled: change.disabledAgents } : {}),
+      ...(change.defaultAgent !== undefined ? { default: change.defaultAgent } : {}),
       ...(effort !== undefined ? { launchEffort: effort } : {}),
       ...(model !== undefined ? { launchModel: model } : {}),
     };
@@ -133,6 +144,7 @@ export class AppSettingsService extends EventEmitter {
     });
     const after = this.currentShell();
     if (after !== before) this.options.onShellChange(after);
+    if (change.defaultAgent !== undefined) this.options.onDefaultAgentChange?.(change.defaultAgent);
     this.emit('status', this.status());
   }
 

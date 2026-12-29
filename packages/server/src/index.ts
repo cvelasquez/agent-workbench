@@ -373,7 +373,7 @@ async function main(): Promise<void> {
   // Buscar las CLIs no bloquea el arranque: si falta, la UI lo explica. Las
   // consolas del pie se buscan a la vez y son opcionales: sin ninguna, el resto
   // de la app funciona igual.
-  const agents = createAgentRegistry(settings.get().agents.disabled);
+  const agents = createAgentRegistry(settings.get().agents.disabled, settings.get().agents.default);
   const [, shells] = await Promise.all([agents.locateAll(), locateShells()]);
   const shell: ShellLocation | null = pickShell(shells, settings.get().console.shell);
   // Lo que cada CLI encontrada instala en la carpeta de la app: recien ahora,
@@ -519,6 +519,9 @@ async function main(): Promise<void> {
     agents,
     shells,
     onShellChange: (next) => registry.setShell(next),
+    onDefaultAgentChange: (next) => {
+      agents.setPreferredDefault(next);
+    },
   });
   // Notas sueltas del usuario. Se cargan antes de aceptar conexiones: el
   // primer mensaje de cada socket ya lleva la lista.

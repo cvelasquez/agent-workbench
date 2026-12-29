@@ -61,10 +61,16 @@ export function panelsSummary(hiddenPanels: readonly string[], shell: string | n
   return joined([panels, shell]);
 }
 
-/** CLIs: cuantas de las instaladas se usan, y el modelo y el esfuerzo elegidos al abrir. */
-export function clisSummary(inUse: number, installed: number, launchChoices: readonly string[]): string {
+/** CLIs: cuantas de las instaladas se usan, la elegida por defecto, y el modelo y el esfuerzo al abrir. */
+export function clisSummary(
+  inUse: number,
+  installed: number,
+  launchChoices: readonly string[],
+  defaultAgentLabel: string | null = null,
+): string {
   return joined([
     installed === 0 ? null : t('settings.summary.clis', { on: inUse, total: installed }),
+    defaultAgentLabel,
     launchChoices.length === 0 ? null : t('settings.summary.launch', { choices: launchChoices.join(', ') }),
   ]);
 }

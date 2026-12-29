@@ -76,6 +76,12 @@ export interface AppSettingsStatus {
    * servidor anterior no lo manda, y tampoco ofrece la ayuda.
    */
   helpOfferDismissed: boolean;
+  /**
+   * CLI por defecto elegida en `settings.json`, o null = automatica (la
+   * primera disponible en orden de registro). Ausente en un servidor anterior:
+   * null.
+   */
+  defaultAgent: AgentId | null;
 }
 
 /** El esfuerzo al abrir de cada CLI que lo tiene elegido (hito 60). */
@@ -156,6 +162,9 @@ export function parseAppSettingsStatus(value: unknown): AppSettingsStatus | null
   const launchModel = parseLaunchModelSettings(record['launchModel']) ?? {};
   // Ausente en un servidor anterior al hito 66, que tampoco anuncia la ayuda.
   const helpOfferDismissed = record['helpOfferDismissed'] === true;
+  // Ausente en un servidor anterior: automatica (null).
+  const rawDefaultAgent = record['defaultAgent'];
+  const defaultAgent = typeof rawDefaultAgent === 'string' && isAgentId(rawDefaultAgent) ? rawDefaultAgent : null;
   return {
     consoleShell,
     consoleShells,
@@ -166,6 +175,7 @@ export function parseAppSettingsStatus(value: unknown): AppSettingsStatus | null
     launchEffort,
     launchModel,
     helpOfferDismissed,
+    defaultAgent,
   };
 }
 
@@ -217,6 +227,8 @@ export interface AppSettingsChange {
   launchEffort?: LaunchEffortChange;
   /** Hito 61: el modelo al abrir de una CLI. */
   launchModel?: LaunchModelChange;
+  /** CLI por defecto elegida; null vuelve a la automatica. */
+  defaultAgent?: AgentId | null;
 }
 
 export function parseAppSettingsChange(record: Record<string, unknown>): AppSettingsChange | null {
@@ -225,17 +237,23 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
   const rawScheduled = record['scheduledMessages'];
   const rawEffort = record['launchEffort'];
   const rawModel = record['launchModel'];
+  const rawDefault = record['defaultAgent'];
   const consoleShell = rawShell === undefined ? undefined : asConsoleShellId(rawShell);
   const disabledAgents = rawAgents === undefined ? undefined : asAgentIdList(rawAgents);
   const scheduledMessages = rawScheduled === undefined ? undefined : typeof rawScheduled === 'boolean' ? rawScheduled : null;
   const launchEffort = rawEffort === undefined ? undefined : parseLaunchEffortChange(rawEffort);
   const launchModel = rawModel === undefined ? undefined : parseLaunchModelChange(rawModel);
+  const defaultAgentInvalid =
+    rawDefault !== undefined && rawDefault !== null && (typeof rawDefault !== 'string' || !isAgentId(rawDefault));
+  const defaultAgent: AgentId | null | undefined =
+    rawDefault === undefined || defaultAgentInvalid ? undefined : rawDefault === null ? null : (rawDefault as AgentId);
   if (
     consoleShell === null ||
     disabledAgents === null ||
     scheduledMessages === null ||
     launchEffort === null ||
-    launchModel === null
+    launchModel === null ||
+    defaultAgentInvalid
   ) {
     return null;
   }
@@ -244,7 +262,8 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
     disabledAgents === undefined &&
     scheduledMessages === undefined &&
     launchEffort === undefined &&
-    launchModel === undefined
+    launchModel === undefined &&
+    defaultAgent === undefined
   ) {
     return null;
   }
@@ -254,5 +273,6 @@ export function parseAppSettingsChange(record: Record<string, unknown>): AppSett
     ...(scheduledMessages !== undefined ? { scheduledMessages } : {}),
     ...(launchEffort !== undefined ? { launchEffort } : {}),
     ...(launchModel !== undefined ? { launchModel } : {}),
+    ...(defaultAgent !== undefined ? { defaultAgent } : {}),
   };
 }

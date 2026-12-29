@@ -165,16 +165,24 @@ export function SettingsDialog({
   const [pendingScheduled, setPendingScheduled] = useState<boolean | null>(null);
   const [pendingEffort, setPendingEffort] = useState<{ agent: AgentId; effort: string | null } | null>(null);
   const [pendingModel, setPendingModel] = useState<{ agent: AgentId; model: string | null } | null>(null);
+  const [pendingDefaultAgent, setPendingDefaultAgent] = useState<{ agent: AgentId | null } | null>(null);
   useEffect(() => {
     setPendingShell(null);
     setPendingDisabled(null);
     setPendingScheduled(null);
     setPendingEffort(null);
     setPendingModel(null);
+    setPendingDefaultAgent(null);
   }, [status, appSettings.problem]);
   const shownShell = pendingShell ?? status?.consoleShell ?? 'auto';
   const shownDisabled = pendingDisabled ?? status?.disabledAgents ?? [];
   const shownScheduled = pendingScheduled ?? status?.scheduledMessages ?? false;
+  const availableEnabledAgents = agents.filter((agent) => agent.available && !shownDisabled.includes(agent.id));
+  const rawDefaultAgent = pendingDefaultAgent !== null ? pendingDefaultAgent.agent : (status?.defaultAgent ?? null);
+  const shownDefaultAgent =
+    rawDefaultAgent !== null && availableEnabledAgents.some((agent) => agent.id === rawDefaultAgent) ? rawDefaultAgent : '';
+  const defaultAgentSummary =
+    shownDefaultAgent.length > 0 ? (availableEnabledAgents.find((agent) => agent.id === shownDefaultAgent)?.label ?? null) : null;
   // Hito 60 (§4.8.2): las CLIs instaladas y prendidas que aceptan el esfuerzo al arrancar.
   const launchEffortAgents = agents.filter(
     (agent) => agent.available && !shownDisabled.includes(agent.id) && (agent.capabilities.launchEfforts?.length ?? 0) > 0,
@@ -380,7 +388,12 @@ export function SettingsDialog({
             <SettingsGroupSection
               group="clis"
               title={t('settings.section.clis')}
-              summary={clisSummary(installedAgents.filter((agent) => !shownDisabled.includes(agent.id)).length, installedAgents.length, launchChoices)}
+              summary={clisSummary(
+                installedAgents.filter((agent) => !shownDisabled.includes(agent.id)).length,
+                installedAgents.length,
+                launchChoices,
+                defaultAgentSummary,
+              )}
               open={openGroup === 'clis'}
               onToggle={toggleGroup}
             >
@@ -425,6 +438,37 @@ export function SettingsDialog({
                 })}
               </ul>
               <p className="modal-hint">{t('settings.cli.hint')}</p>
+
+              {availableEnabledAgents.length >= 2 && (
+                <>
+                  <div className="settings-row">
+                    <label className="settings-label" htmlFor="default-agent">
+                      {t('settings.defaultAgent.label')}
+                    </label>
+                    <select
+                      id="default-agent"
+                      className="agent-select settings-select"
+                      value={shownDefaultAgent}
+                      disabled={!serverEditable}
+                      onChange={(event) => {
+                        const agent = event.target.value.length > 0 ? (event.target.value as AgentId) : null;
+                        setPendingDefaultAgent({ agent });
+                        appSettings.setDefaultAgent(agent);
+                      }}
+                    >
+                      <option value="">
+                        {t('settings.defaultAgent.auto', { agent: availableEnabledAgents[0]?.label ?? '' })}
+                      </option>
+                      {availableEnabledAgents.map((agent) => (
+                        <option key={agent.id} value={agent.id}>
+                          {agent.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <p className="modal-hint">{t('settings.defaultAgent.hint')}</p>
+                </>
+              )}
 
               {/*
                 Hito 61 (§4.8.3): con que modelo empieza la app las conversaciones

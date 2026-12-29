@@ -96,8 +96,8 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
       return true;
     }
   })());
-  // Desde el hito 60 las CLIs traen tambien el esfuerzo al abrir, y desde el 61 el modelo, vacios: ninguna se lanza distinto.
-  check('1.8 los de por defecto', json(defaultAppSettings().console) === '{"shell":"auto"}' && json(defaultAppSettings().agents) === '{"disabled":[],"launchEffort":{},"launchModel":{}}');
+  // Desde el hito 60 las CLIs traen tambien el esfuerzo al abrir, desde el 61 el modelo, y desde el 28-12 la CLI por defecto.
+  check('1.8 los de por defecto', json(defaultAppSettings().console) === '{"shell":"auto"}' && json(defaultAppSettings().agents) === '{"disabled":[],"default":null,"launchEffort":{},"launchModel":{}}');
 
   // Hito 51: los mensajes programados, apagados si no se dice otra cosa.
   check('1.9 un settings.json de antes: los mensajes programados apagados',
@@ -202,7 +202,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   const emitted = [];
   service.on('status', (status) => emitted.push(status));
   check('4.1 el estado: la automatica, las instaladas y la apagada del arranque',
-    json(service.status()) === json({ consoleShell: 'auto', consoleShells: [{ id: 'pwsh', label: 'PowerShell 7' }, { id: 'git-bash', label: 'Git Bash' }], shellName: 'PowerShell', disabledAgents: [], disabledAtStart: ['opencode'], scheduledMessages: false, launchEffort: {}, launchModel: {}, helpOfferDismissed: false }),
+    json(service.status()) === json({ consoleShell: 'auto', consoleShells: [{ id: 'pwsh', label: 'PowerShell 7' }, { id: 'git-bash', label: 'Git Bash' }], shellName: 'PowerShell', disabledAgents: [], disabledAtStart: ['opencode'], scheduledMessages: false, launchEffort: {}, launchModel: {}, helpOfferDismissed: false, defaultAgent: null }),
     json(service.status()));
   await service.update({ consoleShell: 'git-bash' });
   check('4.2 elegir Git Bash avisa al registro y a todas las ventanas',
@@ -444,9 +444,9 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   await store.update({ console: { shell: 'cmd' }, agents: { disabled: ['codex'] } });
   await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: 'max' } } });
   let saved = JSON.parse(await readFile(file, 'utf8'));
-  // Desde el hito 61 el archivo lleva tambien el modelo al abrir, vacio.
+  // Desde el hito 61 el archivo lleva tambien el modelo al abrir, y desde el 28-12 la CLI por defecto.
   check('10.6 elegirlo se escribe, sin pisar la consola ni las CLIs apagadas',
-    json(saved.agents) === '{"disabled":["codex"],"launchEffort":{"claude-code":"max"},"launchModel":{}}' && saved.console.shell === 'cmd', json(saved));
+    json(saved.agents) === '{"disabled":["codex"],"default":null,"launchEffort":{"claude-code":"max"},"launchModel":{}}' && saved.console.shell === 'cmd', json(saved));
   await store.update({ agents: { disabled: [] } });
   check('10.7 cambiar las apagadas no lo borra', json(store.get().agents.launchEffort) === '{"claude-code":"max"}');
   const badLevel = await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: 'max&calc' } } }).then(() => null, (error) => error);
@@ -561,7 +561,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   await store.update({ agents: { launchModel: { agent: 'claude-code', model: 'opus[1m]' } } });
   let saved = JSON.parse(await readFile(file, 'utf8'));
   check('11.6 elegirlo se escribe, sin pisar la consola, las CLIs apagadas ni el esfuerzo',
-    json(saved.agents) === '{"disabled":["codex"],"launchEffort":{"claude-code":"max"},"launchModel":{"claude-code":"opus[1m]"}}' &&
+    json(saved.agents) === '{"disabled":["codex"],"default":null,"launchEffort":{"claude-code":"max"},"launchModel":{"claude-code":"opus[1m]"}}' &&
       saved.console.shell === 'cmd', json(saved));
   await store.update({ agents: { disabled: [] } });
   await store.update({ agents: { launchEffort: { agent: 'claude-code', effort: null } } });
@@ -703,7 +703,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
   const CONTROLS = {
     appearance: ['<LocaleMenu', 'name="terminal-theme"'],
     panels: ['HIDEABLE_PANELS.map(', 'name="console-shell"'],
-    clis: ['className="settings-clis"', 'launchModelAgents.map(', 'launchEffortAgents.map('],
+    clis: ['className="settings-clis"', 'id="default-agent"', 'launchModelAgents.map(', 'launchEffortAgents.map('],
     scheduled: ['appSettings.setScheduledMessages(', 'scheduledNeedsStatusLine('],
     narrator: ['<NarratorSettings'],
   };
@@ -738,6 +738,110 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
     if (!texts['settings.summary.launch'].includes('{{choices}}')) wrong.push(`${locale} sin {{choices}}`);
   }
   check('12.15 los resumenes en los nueve idiomas, sin nombrar una CLI ni guion largo, con lo que reciben', wrong.length === 0, json(wrong));
+}
+
+// --- 13. CLI por defecto (28-12-2026) -----------------------------------------------------
+{
+  const warnings = [];
+  const old = parseAppSettings({ version: 1, agents: { disabled: [] } }, process.platform, (w) => warnings.push(w));
+  check('13.1 un settings.json de antes cae a default null sin avisar', old.agents.default === null && warnings.length === 0);
+  const bad = parseAppSettings({ version: 1, agents: { default: 'gemini-cli' } }, process.platform, (w) => warnings.push(w));
+  check('13.2 una CLI por defecto desconocida cae a null y avisa', bad.agents.default === null && warnings.length === 1);
+  const good = parseAppSettings({ version: 1, agents: { default: 'antigravity' } }, process.platform);
+  check('13.3 una CLI por defecto valida se lee', good.agents.default === 'antigravity');
+
+  const fakeAdapter = (id, found) => ({
+    id,
+    label: id,
+    locate: async () => (found ? { resolvedPath: `/bin/${id}`, file: `/bin/${id}`, prefixArgs: [], version: '1.0' } : null),
+  });
+  const registry = new AgentRegistry(
+    [fakeAdapter('claude-code', true), fakeAdapter('codex', false), fakeAdapter('antigravity', true)],
+    [],
+    'antigravity',
+  );
+  await registry.locateAll();
+  check('13.4 el registro usa la preferida cuando esta disponible', registry.defaultAgent() === 'antigravity');
+  let notified = 0;
+  const stop = registry.subscribeChanges(() => {
+    notified += 1;
+  });
+  check('13.5 cambiar a null vuelve a la primera disponible y avisa a los oyentes',
+    registry.setPreferredDefault(null) === true && registry.defaultAgent() === 'claude-code' && notified === 1);
+  check('13.6 cambiar a una ausente no cambia la efectiva ni avisa',
+    registry.setPreferredDefault('codex') === false && registry.defaultAgent() === 'claude-code' && notified === 1);
+  check('13.7 cambiar a antigravity actualiza en caliente y avisa',
+    registry.setPreferredDefault('antigravity') === true && registry.defaultAgent() === 'antigravity' && notified === 2);
+  stop();
+
+  const file = path.join(workDir, 'default-agent', 'settings.json');
+  const store = new SettingsStore(file, { log: { warn: () => undefined } });
+  await store.load();
+  const seen = [];
+  const service = new AppSettingsService({
+    settings: store,
+    agents: registry,
+    shells: [],
+    onShellChange: () => undefined,
+    onDefaultAgentChange: (next) => {
+      seen.push(next);
+      registry.setPreferredDefault(next);
+    },
+  });
+  await service.update({ defaultAgent: 'antigravity' });
+  check('13.8 el servicio guarda la CLI por defecto y llama al callback',
+    service.status().defaultAgent === 'antigravity' && json(seen) === '["antigravity"]' &&
+      JSON.parse(await readFile(file, 'utf8')).agents.default === 'antigravity');
+  const refused = await service.update({ defaultAgent: 'codex' }).then(() => null, (error) => error);
+  check('13.9 elegir una CLI no disponible se rechaza',
+    refused instanceof AppSettingsChangeError && refused.reason === 'agent-not-available' &&
+      service.status().defaultAgent === 'antigravity');
+  await service.update({ defaultAgent: null });
+  check('13.10 volver a automatica (null) se guarda y vuelve a la primera',
+    service.status().defaultAgent === null && registry.defaultAgent() === 'claude-code');
+
+  const clientOk = parseClientMessage(JSON.stringify({ type: 'settings.update', defaultAgent: 'antigravity' }));
+  const clientNull = parseClientMessage(JSON.stringify({ type: 'settings.update', defaultAgent: null }));
+  const clientBad = parseClientMessage(JSON.stringify({ type: 'settings.update', defaultAgent: 'gemini-cli' }));
+  check('13.11 el protocolo acepta una CLI valida o null, y rechaza una desconocida',
+    clientOk?.type === 'settings.update' && clientOk.defaultAgent === 'antigravity' &&
+      clientNull?.type === 'settings.update' && clientNull.defaultAgent === null &&
+      clientBad === null);
+  const oldServer = parseServerMessage(
+    encodeServerMessage({
+      type: 'settings.status',
+      settings: {
+        consoleShell: 'auto',
+        consoleShells: [],
+        shellName: null,
+        disabledAgents: [],
+        disabledAtStart: [],
+        scheduledMessages: false,
+        launchEffort: {},
+        launchModel: {},
+        helpOfferDismissed: false,
+      },
+    }),
+  );
+  check('13.12 un settings.status de un servidor anterior sin defaultAgent cae a null',
+    oldServer?.type === 'settings.status' && oldServer.settings.defaultAgent === null);
+
+  const { setLocale } = await import('../../web/src/i18n/index.ts');
+  const groups = await import('../../web/src/settings-groups.ts');
+  await setLocale('es');
+  check('13.13 el resumen de CLIs muestra la elegida por defecto cuando la hay',
+    groups.clisSummary(2, 3, [], 'Antigravity CLI') === 'En uso: 2 de 3 · Antigravity CLI',
+    groups.clisSummary(2, 3, [], 'Antigravity CLI'));
+
+  const badLocales = [];
+  for (const locale of ['en', 'es', 'de', 'fr', 'pt-BR', 'ru', 'ja', 'ko', 'zh-CN']) {
+    const texts = JSON.parse(await readFile(new URL(`../../web/src/i18n/locales/${locale}.json`, import.meta.url), 'utf8'));
+    for (const key of ['settings.defaultAgent.label', 'settings.defaultAgent.auto', 'settings.defaultAgent.hint']) {
+      if (typeof texts[key] !== 'string' || /Antigravity|Claude|Codex|OpenCode|\bPi\b|\u2014/.test(texts[key])) badLocales.push(`${locale}:${key}`);
+    }
+    if (!texts['settings.defaultAgent.auto'].includes('{{agent}}')) badLocales.push(`${locale}:placeholder`);
+  }
+  check('13.14 los textos de CLI por defecto en los nueve idiomas, sin nombrar CLIs ni guion largo', badLocales.length === 0, json(badLocales));
 }
 
 await rm(workDir, { recursive: true, force: true });

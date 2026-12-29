@@ -98,6 +98,11 @@ export interface ConsoleSettings {
 export interface AgentsSettings {
   disabled: AgentId[];
   /**
+   * CLI por defecto elegida por el usuario, o null = automatica (la primera
+   * disponible en orden de registro). Vale enseguida en las pestanas nuevas.
+   */
+  default: AgentId | null;
+  /**
    * Hito 60 (§4.8.2): con que esfuerzo abre la app cada CLI, por ejemplo
    * `{ "claude-code": "max" }`. Sin entrada, la CLI arranca con el de su
    * configuracion. Vale en las pestanas que se abran o despierten desde ahora, y
@@ -171,7 +176,7 @@ export function defaultAppSettings(): AppSettings {
     vault: { enabled: false, dir: null, toolResultMaxChars: VAULT_TOOL_RESULT_DEFAULT_CHARS, notes: true },
     remote: { enabled: false, port: REMOTE_DEFAULT_PORT },
     console: { shell: 'auto' },
-    agents: { disabled: [], launchEffort: {}, launchModel: {} },
+    agents: { disabled: [], default: null, launchEffort: {}, launchModel: {} },
     scheduledMessages: { enabled: false },
     help: { offerDismissed: false },
   };
@@ -218,6 +223,12 @@ export function parseAppSettings(
   const agentsRecord = asRecord(record['agents']);
   const disabled = agentsRecord === null ? null : asAgentIdList(agentsRecord['disabled']);
   if (disabled !== null) settings.agents.disabled = disabled;
+  const rawDefault = agentsRecord === null ? undefined : agentsRecord['default'];
+  if (typeof rawDefault === 'string' && isAgentId(rawDefault)) {
+    settings.agents.default = rawDefault;
+  } else if (rawDefault !== undefined && rawDefault !== null) {
+    warn(`[settings] ignoring the default CLI ${JSON.stringify(String(rawDefault).slice(0, 40))}: unknown CLI`);
+  }
   // Hito 60. Un nivel sin forma de nivel se descarta y se avisa: nunca llega a la linea de comandos.
   const rawEfforts = agentsRecord === null ? undefined : agentsRecord['launchEffort'];
   const launchEffort = parseLaunchEffortSettings(rawEfforts);
@@ -277,6 +288,7 @@ function frozen(settings: AppSettings): AppSettings {
     console: Object.freeze({ ...settings.console }),
     agents: Object.freeze({
       disabled: Object.freeze([...settings.agents.disabled]) as AgentId[],
+      default: settings.agents.default,
       launchEffort: Object.freeze({ ...settings.agents.launchEffort }),
       launchModel: Object.freeze({ ...settings.agents.launchModel }),
     }),
@@ -400,6 +412,7 @@ export class SettingsStore {
         console: { ...this.current.console },
         agents: {
           disabled: [...this.current.agents.disabled],
+          default: this.current.agents.default,
           launchEffort: { ...this.current.agents.launchEffort },
           launchModel: { ...this.current.agents.launchModel },
         },
@@ -420,6 +433,12 @@ export class SettingsStore {
       if (vault.notes !== undefined) next.vault.notes = vault.notes;
       if (patch.console?.shell !== undefined) next.console.shell = patch.console.shell;
       if (patch.agents?.disabled !== undefined) next.agents.disabled = [...new Set(patch.agents.disabled)];
+      if (patch.agents?.default !== undefined) {
+        if (patch.agents.default !== null && !isAgentId(patch.agents.default)) {
+          throw new Error(`The default CLI isn't valid: ${JSON.stringify(patch.agents.default)}`);
+        }
+        next.agents.default = patch.agents.default;
+      }
       const effort = patch.agents?.launchEffort;
       if (effort !== undefined) {
         if (!isAgentId(effort.agent) || (effort.effort !== null && !isEffortLevel(effort.effort))) {

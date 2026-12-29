@@ -1162,6 +1162,10 @@ The app's own theme (light, dark or the system's) is the button in the header.
 - **Which CLIs the app uses.** An unchecked CLI doesn't show in the menu or the
   sidebar, and its history isn't read. A CLI that isn't installed says so, with
   **How to install it**. Changes apply when you restart the app.
+- **Default CLI** (when two or more CLIs are available): which CLI opens in new
+  folders, in tabs when no other CLI is open in that project, and in the help
+  project. **Automatic** uses the first installed one in order. Applies right
+  away.
 - **Model when opening Claude Code** and **Effort when opening Claude Code**;
   see [modes, model and effort](#modes-model-and-effort).
 

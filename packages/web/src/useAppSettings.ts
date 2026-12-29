@@ -29,6 +29,8 @@ export interface AppSettingsApi {
   setLaunchEffort: (agent: AgentId, effort: string | null) => void;
   /** Hito 61: el modelo al abrir de una CLI; null vuelve a "el de su configuracion". */
   setLaunchModel: (agent: AgentId, model: string | null) => void;
+  /** CLI por defecto; null vuelve a la automatica. */
+  setDefaultAgent: (agent: AgentId | null) => void;
   dismissProblem: () => void;
   /** Hito 66 (§6.41): no volver a ofrecer el proyecto de ayuda, en ninguna ventana (E10). */
   dismissHelpOffer: () => void;
@@ -78,6 +80,10 @@ export function useAppSettings(connection: AgentConnection): AppSettingsApi {
     (agent: AgentId, model: string | null) => connection.send({ type: 'settings.update', launchModel: { agent, model } }),
     [connection],
   );
+  const setDefaultAgent = useCallback(
+    (agent: AgentId | null) => connection.send({ type: 'settings.update', defaultAgent: agent }),
+    [connection],
+  );
   const dismissProblem = useCallback(() => setProblem(null), []);
   // Por su mensaje y no por `settings.update`: la oferta sale tambien en el telefono, que no cambia Ajustes.
   const dismissHelpOffer = useCallback(() => connection.send({ type: 'help.dismiss' }), [connection]);
@@ -90,6 +96,7 @@ export function useAppSettings(connection: AgentConnection): AppSettingsApi {
     setScheduledMessages,
     setLaunchEffort,
     setLaunchModel,
+    setDefaultAgent,
     dismissProblem,
     dismissHelpOffer,
   };

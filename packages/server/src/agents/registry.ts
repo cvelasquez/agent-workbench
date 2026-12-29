@@ -31,6 +31,8 @@ export class AgentRegistry {
   private readonly agents = new Map<AgentId, RegisteredAgent>();
   /** Las suscripciones a cambios de configuracion que siguen abiertas, para soltarlas al apagar. */
   private readonly changeSubscriptions = new Set<() => void>();
+  /** Quienes escuchan cambios del registro (como cambiar la CLI por defecto en Ajustes). */
+  private readonly changeListeners = new Set<() => void>();
   /**
    * Las que el usuario apago en Ajustes (Hito 41, §6.32), tal como estaban al
    * arrancar. Una apagada es, para todo el resto, una CLI que no esta: no se
@@ -38,9 +40,15 @@ export class AgentRegistry {
    * (`historySources`). Cambiarlo vale al reiniciar.
    */
   private readonly disabled: ReadonlySet<AgentId>;
+  /** La CLI preferida en Ajustes, o null = primera disponible en orden de registro. */
+  private preferredDefault: AgentId | null;
 
-  /** El orden del array es el orden de preferencia para `defaultAgent`. */
-  constructor(adapters: readonly AgentAdapter[], disabled: Iterable<AgentId> = []) {
+  /** El orden del array es el orden de preferencia cuando no hay CLI elegida en Ajustes. */
+  constructor(
+    adapters: readonly AgentAdapter[],
+    disabled: Iterable<AgentId> = [],
+    preferredDefault: AgentId | null = null,
+  ) {
     for (const adapter of adapters) {
       if (this.agents.has(adapter.id)) {
         throw new Error(`Adapter registered twice: ${adapter.id}`);
@@ -48,6 +56,7 @@ export class AgentRegistry {
       this.agents.set(adapter.id, { adapter, location: null });
     }
     this.disabled = new Set([...disabled].filter((id) => this.agents.has(id)));
+    this.preferredDefault = preferredDefault !== null && this.agents.has(preferredDefault) ? preferredDefault : null;
   }
 
   /**
@@ -131,15 +140,27 @@ export class AgentRegistry {
     const stops = [...this.agents.values()]
       .filter((entry) => entry.location !== null && entry.adapter.subscribeChanges !== undefined)
       .map(({ adapter }) => adapter.subscribeChanges?.(listener) ?? (() => undefined));
+    this.changeListeners.add(listener);
     let stopped = false;
     const stop = (): void => {
       if (stopped) return;
       stopped = true;
+      this.changeListeners.delete(listener);
       this.changeSubscriptions.delete(stop);
       for (const each of stops) each();
     };
     this.changeSubscriptions.add(stop);
     return stop;
+  }
+
+  /** Cambia la CLI preferida en caliente y avisa a todas las ventanas si cambio la efectiva. */
+  setPreferredDefault(agent: AgentId | null): boolean {
+    const before = this.defaultAgent();
+    this.preferredDefault = agent !== null && this.agents.has(agent) ? agent : null;
+    const after = this.defaultAgent();
+    if (after === before) return false;
+    for (const listener of [...this.changeListeners]) listener();
+    return true;
   }
 
   get(id: AgentId): RegisteredAgent | null {
@@ -178,8 +199,12 @@ export class AgentRegistry {
     }));
   }
 
-  /** La primera disponible, en orden de registro, o null. */
+  /** La preferida de Ajustes si esta disponible; si no, la primera disponible en orden de registro, o null. */
   defaultAgent(): AgentId | null {
+    if (this.preferredDefault !== null) {
+      const preferred = this.agents.get(this.preferredDefault);
+      if (preferred !== undefined && preferred.location !== null) return preferred.adapter.id;
+    }
     return this.all().find((entry) => entry.location !== null)?.adapter.id ?? null;
   }
 
@@ -292,7 +317,10 @@ export function resolveAgentForOpen(input: ResolveAgentInput): AgentId | null {
  * que ya habia cambia de lugar. Antigravity CLI detras de todas (hito 27), por
  * lo mismo, y Pi detras de Antigravity (hito 43).
  */
-export function createAgentRegistry(disabled: Iterable<AgentId> = []): AgentRegistry {
+export function createAgentRegistry(
+  disabled: Iterable<AgentId> = [],
+  preferredDefault: AgentId | null = null,
+): AgentRegistry {
   /*
     El `serve` de OpenCode (hito 29) arranca con el mismo entorno que las
     pestanas: el compuesto de este registro, que todavia no existe cuando se
@@ -304,6 +332,6 @@ export function createAgentRegistry(disabled: Iterable<AgentId> = []): AgentRegi
     createOpenCodeAdapter({ serveEnv: () => registry.composedEnvironment(process.env) }),
     createAntigravityAdapter(),
     createPiAdapter(),
-  ], disabled);
+  ], disabled, preferredDefault);
   return registry;
 }
