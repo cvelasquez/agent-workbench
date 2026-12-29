@@ -27,7 +27,17 @@
 import { mkdirSync } from 'node:fs';
 import { readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentCapabilities, NativeVoiceCapability, StatusLineSetupInfo, StatusLineState } from '@agent-workbench/shared';
+import {
+  isEffortLevel,
+  isModelAlias,
+  launchEffortFor,
+  launchModelFor,
+  modelValueFor,
+  type AgentCapabilities,
+  type NativeVoiceCapability,
+  type StatusLineSetupInfo,
+  type StatusLineState,
+} from '@agent-workbench/shared';
 import { agentStatusDir, cliLogsTempDir, integrationsDir } from '../../paths.js';
 import type {
   AgentAdapter,
@@ -193,6 +203,19 @@ const STATUS_LINE_WITH_AUTO = withAutoMode(ANTIGRAVITY_STATUS_LINE_CAPABILITIES)
 const BASE_WITH_AUTO_AND_VOICE = withNativeVoice(BASE_WITH_AUTO);
 const STATUS_LINE_WITH_AUTO_AND_VOICE = withNativeVoice(STATUS_LINE_WITH_AUTO);
 
+function withLaunchControls(capabilities: AgentCapabilities): AgentCapabilities {
+  const launchModels = (capabilities.models ?? []).map((model) => model.value).filter((value) => isModelAlias(value));
+  const launchEfforts = (capabilities.efforts ?? []).map((effort) => effort.value).filter((value) => isEffortLevel(value));
+  return {
+    ...capabilities,
+    ...(launchModels.length > 0 ? { launchModels } : {}),
+    ...(launchEfforts.length > 0 ? { launchEfforts } : {}),
+  };
+}
+
+const BASE_WITH_LAUNCH = withLaunchControls(BASE_WITH_AUTO_AND_VOICE);
+const STATUS_LINE_WITH_LAUNCH = withLaunchControls(STATUS_LINE_WITH_AUTO_AND_VOICE);
+
 /**
  * Como se recoge su dictado de la caja (§5.3.3). Medido con la 1.5.x:
  * `Connecting...`, `Recording 00:01` y `Finishing up...` debajo de la caja, y
@@ -252,7 +275,14 @@ export function protectsOwnFolderVersion(version: string | null): boolean {
   return isAtLeast(version, [1, 5, 24]);
 }
 
+export function supportsAntigravityLaunchControlsVersion(version: string | null): boolean {
+  return isAtLeast(version, [1, 6, 4]);
+}
+
 export function antigravityCapabilitiesForVersion(version: string | null, statusLineActive: boolean): AgentCapabilities {
+  if (supportsAntigravityLaunchControlsVersion(version)) {
+    return statusLineActive ? STATUS_LINE_WITH_LAUNCH : BASE_WITH_LAUNCH;
+  }
   if (supportsNativeVoiceVersion(version)) {
     return statusLineActive ? STATUS_LINE_WITH_AUTO_AND_VOICE : BASE_WITH_AUTO_AND_VOICE;
   }
@@ -365,7 +395,9 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
     get capabilities(): AgentCapabilities {
       const base = antigravityCapabilitiesForVersion(located?.version ?? null, isActive());
       const choices = modelList.current();
-      return choices.models === base.models ? base : { ...base, ...choices };
+      if (choices.models === base.models) return base;
+      const updated: AgentCapabilities = { ...base, ...choices };
+      return supportsAntigravityLaunchControlsVersion(located?.version ?? null) ? withLaunchControls(updated) : updated;
     },
     input: ANTIGRAVITY_INPUT,
     nativeVoiceDictation: ANTIGRAVITY_VOICE_DICTATION,
@@ -414,12 +446,42 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
       // Una pestana de revision (hito 49) arranca en el modo que declara la capacidad, y despierta igual.
       const readOnlyMode = input.readOnly === true ? ANTIGRAVITY_BASE_CAPABILITIES.readOnlyLaunch?.mode : null;
       const mode = toCliMode(readOnlyMode ?? ANTIGRAVITY_LAUNCH_MODE);
+      /*
+        Modelo y esfuerzo al abrir (medido con la 1.6.4):
+        - `--model <slug-con-nivel>` y `--effort <nivel>` juntos hacen que `agy`
+          caiga al modelo por defecto, igual que `--effort` con un Orchestrator.
+        - Por eso, cuando viene `model`, el nivel se resuelve en el slug con
+          `modelValueFor` (y un Orchestrator sale sin nivel) y solo se pasa
+          `--model`; `--effort` solo va cuando no se paso `--model` (o al reanudar).
+      */
+      const base = antigravityCapabilitiesForVersion(located?.version ?? null, isActive());
+      const choices = modelList.current();
+      const caps =
+        choices.models === base.models
+          ? base
+          : supportsAntigravityLaunchControlsVersion(located?.version ?? null)
+            ? withLaunchControls({ ...base, ...choices })
+            : { ...base, ...choices };
+      const launchModel = launchModelFor(caps, input.model);
+      const launchEffort = launchEffortFor(caps, input.effort);
+      const modelAndEffortArgs: string[] = [];
+      if (launchModel !== null) {
+        const option = caps.models?.find((each) => each.value === launchModel) ?? null;
+        const resolved =
+          launchEffort !== null && option !== null && option.valueByEffort !== undefined
+            ? modelValueFor(option, launchEffort)
+            : launchModel;
+        modelAndEffortArgs.push('--model', resolved);
+      } else if (launchEffort !== null) {
+        modelAndEffortArgs.push('--effort', launchEffort);
+      }
       return {
         file: input.location.file,
         args: [
           ...input.location.prefixArgs,
           ...(logPath !== null ? ['--log-file', logPath] : []),
           ...(mode !== null ? ['--mode', mode] : []),
+          ...modelAndEffortArgs,
           ...(ADD_DIR ? ['--add-dir', input.cwd] : []),
           ...(resumeSessionId !== null ? ['--conversation', resumeSessionId] : []),
         ],
@@ -535,7 +597,11 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
      * etiqueta va entera (`Gemini 3.7 Flash (Low)`): es la familia con la que
      * casa el combo. La ventana la da la status line, no el nombre.
      */
-    async defaults() {
+    async defaults(_cwd, _sessionModel, launchModel) {
+      if (launchModel !== undefined && launchModel !== null) {
+        const option = modelList.current().models.find((each) => each.value === launchModel);
+        if (option !== undefined) return { model: option.label, effort: null, contextWindow: null };
+      }
       const settings = await readAntigravitySettings();
       if (settings.model === null) return { model: null, effort: null, contextWindow: null };
       return { model: settings.model, effort: splitModelLabel(settings.model).effort, contextWindow: null };

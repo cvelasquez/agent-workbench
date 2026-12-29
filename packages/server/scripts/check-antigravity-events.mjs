@@ -3657,7 +3657,10 @@ const { AGY_MODELS } = await import('./fixtures/antigravity-models.mjs');
   await live.answer(some);
   const now = adapter.capabilities;
   check('164 adaptador: la lista de la cuenta reemplaza la fija, y nada mas cambia',
-    changes === 1 && now.models.length === 1 && now.efforts.length === 2 && same({ ...now, models: 0, efforts: 0 }, { ...before, models: 0, efforts: 0 }), show([changes, now.models]));
+    changes === 1 && now.models.length === 1 && now.efforts.length === 2 &&
+      same(now.launchModels, ['gemini-helium-low']) && same(now.launchEfforts, ['low', 'high']) &&
+      same({ ...now, models: 0, efforts: 0, launchModels: 0, launchEfforts: 0 }, { ...before, models: 0, efforts: 0, launchModels: 0, launchEfforts: 0 }),
+    show([changes, now.models, now.launchModels, now.launchEfforts]));
   stopChanges();
   hook.cancel();
   adapter.dispose();
@@ -3686,6 +3689,33 @@ const { AGY_MODELS } = await import('./fixtures/antigravity-models.mjs');
   check('164 cuotas: cada ventana del plan dice de cual es', quotas['gemini-5h'] === 'Gemini' && quotas['3p-5h'] === 'Claude / GPT', show(quotas));
   stopLimits();
   metered.dispose();
+
+  // Modelo y esfuerzo al abrir (28-12-2026, medido con 1.6.4).
+  const launchAdapter = await open(world());
+  const baseLaunch = { location: agyLocation, cwd: 'C:\\p', resumeSessionId: null, proposedSessionId: U(983), launchToken: token };
+  const plainArgs = launchAdapter.launch(baseLaunch).args;
+  check('164 launch: sin modelo ni esfuerzo, argumentos iguales a antes', !plainArgs.includes('--model') && !plainArgs.includes('--effort'), show(plainArgs));
+  const modelOnlyArgs = launchAdapter.launch({ ...baseLaunch, model: 'gemini-helium-medium' }).args;
+  check('164 launch: solo modelo pasa --model <slug>', modelOnlyArgs.includes('--model') && modelOnlyArgs[modelOnlyArgs.indexOf('--model') + 1] === 'gemini-helium-medium' && !modelOnlyArgs.includes('--effort'), show(modelOnlyArgs));
+  const modelAndEffortArgs = launchAdapter.launch({ ...baseLaunch, model: 'gemini-helium-medium', effort: 'low' }).args;
+  check('164 launch: modelo + esfuerzo resuelve el slug con nivel y no pasa --effort',
+    modelAndEffortArgs[modelAndEffortArgs.indexOf('--model') + 1] === 'gemini-helium-low' && !modelAndEffortArgs.includes('--effort'), show(modelAndEffortArgs));
+  const carbonXhighArgs = launchAdapter.launch({ ...baseLaunch, model: 'gemini-4-carbon-medium', effort: 'xhigh' }).args;
+  check('164 launch: nivel que el modelo no tiene baja al mas cercano en el slug',
+    carbonXhighArgs[carbonXhighArgs.indexOf('--model') + 1] === 'gemini-4-carbon-high' && !carbonXhighArgs.includes('--effort'), show(carbonXhighArgs));
+  const orchAndEffortArgs = launchAdapter.launch({ ...baseLaunch, model: 'gemini-pro-orchestrator-neon', effort: 'low' }).args;
+  check('164 launch: Orchestrator con esfuerzo pasa solo --model sin --effort',
+    orchAndEffortArgs[orchAndEffortArgs.indexOf('--model') + 1] === 'gemini-pro-orchestrator-neon' && !orchAndEffortArgs.includes('--effort'), show(orchAndEffortArgs));
+  const effortOnlyArgs = launchAdapter.launch({ ...baseLaunch, effort: 'low' }).args;
+  check('164 launch: solo esfuerzo (o al reanudar) pasa --effort',
+    !effortOnlyArgs.includes('--model') && effortOnlyArgs[effortOnlyArgs.indexOf('--effort') + 1] === 'low', show(effortOnlyArgs));
+  const badLaunchArgs = launchAdapter.launch({ ...baseLaunch, model: 'no-existe', effort: 'max' }).args;
+  check('164 launch: modelo o esfuerzo no ofrecido se descarta', !badLaunchArgs.includes('--model') && !badLaunchArgs.includes('--effort'), show(badLaunchArgs));
+  const defLaunch = await launchAdapter.defaults('C:\\p', null, 'gemini-helium-medium');
+  check('164 launch: defaults refleja el modelo elegido al abrir', defLaunch.model === 'Gemini Helium', show(defLaunch));
+  const oldCaps = antigravityCapabilitiesForVersion('1.6.3', true);
+  check('164 launch: antes de 1.6.4 no ofrece modelo ni esfuerzo al abrir', oldCaps.launchModels === undefined && oldCaps.launchEfforts === undefined);
+  launchAdapter.dispose();
 }
 
 await rm(root, { recursive: true, force: true });
