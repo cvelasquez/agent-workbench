@@ -1747,6 +1747,15 @@ button.reply-quote-head:hover .reply-quote-text {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
+.primary-button-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.primary-button-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
 /* ---------- panel derecho ---------- */
 
 

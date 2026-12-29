@@ -116,46 +116,56 @@ export function ModeControl({
           </option>
         )}
       </select>
-      {pendingRelaunch !== null && (
-        <div className="modal-backdrop" onClick={() => setPendingRelaunch(null)}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('mode.bypassConfirm.title')}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 className="modal-title">
-              {pendingRelaunch === 'bypassPermissions'
-                ? t('mode.bypassConfirm.title')
-                : t('mode.bypassLeave.title')}
-            </h2>
-            <p className="modal-body">
-              {pendingRelaunch === 'bypassPermissions'
-                ? t('mode.bypassConfirm.body')
-                : t('mode.bypassLeave.body', { mode: modeLabel(pendingRelaunch) })}
-            </p>
-            <div className="modal-actions">
-              <button type="button" className="btn" onClick={() => setPendingRelaunch(null)}>
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                className={pendingRelaunch === 'bypassPermissions' ? 'btn btn-danger' : 'btn btn-primary'}
-                onClick={() => {
-                  const chosen = pendingRelaunch;
-                  setPendingRelaunch(null);
-                  onChange(chosen);
-                }}
-              >
-                {pendingRelaunch === 'bypassPermissions'
-                  ? t('mode.bypassConfirm.confirm')
-                  : t('mode.bypassLeave.confirm')}
-              </button>
+      {pendingRelaunch !== null && (() => {
+        const enteringBypass = pendingRelaunch === 'bypassPermissions';
+        const dialogTitle = enteringBypass ? t('mode.bypassConfirm.title') : t('mode.bypassLeave.title');
+        return (
+          <div className="modal-backdrop" onClick={() => setPendingRelaunch(null)}>
+            <div
+              className="modal worktree-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label={dialogTitle}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <header className="modal-header">
+                <span className="modal-title">{dialogTitle}</span>
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => setPendingRelaunch(null)}
+                  title={t('common.close')}
+                >
+                  ×
+                </button>
+              </header>
+              <div className="modal-body">
+                <p className={enteringBypass ? 'worktree-warning' : 'modal-hint'}>
+                  {enteringBypass
+                    ? t('mode.bypassConfirm.body')
+                    : t('mode.bypassLeave.body', { mode: modeLabel(pendingRelaunch) })}
+                </p>
+                <div className="worktree-actions close-tab-actions">
+                  <button type="button" className="link-button" onClick={() => setPendingRelaunch(null)}>
+                    {t('common.cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    className={enteringBypass ? 'primary-button primary-button-danger' : 'primary-button'}
+                    onClick={() => {
+                      const chosen = pendingRelaunch;
+                      setPendingRelaunch(null);
+                      onChange(chosen);
+                    }}
+                  >
+                    {enteringBypass ? t('mode.bypassConfirm.confirm') : t('mode.bypassLeave.confirm')}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 }
