@@ -1628,6 +1628,7 @@
   "worktree.move.changes_one": "The folder of this conversation has {{count}} file with uncommitted changes. It doesn't move on its own: the app doesn't know which conversation it belongs to.",
   "worktree.move.changes_other": "The folder of this conversation has {{count}} files with uncommitted changes. They don't move on their own: the app doesn't know which conversation each one belongs to.",
   "worktree.move.intro": "The conversation continues whole on a branch with its own folder next to {{project}}: the agent works there without touching the main folder. If its CLI is open, it closes and reopens on the branch.",
+  "worktree.move.introContinue": "The conversation continues in a new session on a branch with its own folder next to {{project}}: the previous history stays visible above the thread, and the transcript is placed in the message box ready to send. This tab closes.",
   "worktree.move.moving": "Moving…",
   "worktree.move.submit": "Move to the branch",
   "worktree.move.title": "Move this conversation to a separate branch",

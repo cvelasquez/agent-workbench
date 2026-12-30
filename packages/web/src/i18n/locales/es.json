@@ -1628,6 +1628,7 @@
   "worktree.move.changes_one": "La carpeta de esta conversación tiene {{count}} archivo con cambios sin commit. No viaja solo: la app no sabe de qué conversación es.",
   "worktree.move.changes_other": "La carpeta de esta conversación tiene {{count}} archivos con cambios sin commit. No viajan solos: la app no sabe de qué conversación es cada uno.",
   "worktree.move.intro": "La conversación sigue entera en una rama con su propia carpeta al lado de {{project}}: el agente trabaja ahí sin tocar la carpeta principal. Si su CLI está abierta, se cierra y se vuelve a abrir en la rama.",
+  "worktree.move.introContinue": "La conversación sigue en una sesión nueva en una rama con su propia carpeta al lado de {{project}}: el historial anterior queda visible arriba del hilo y el transcript queda en el cuadro listo para enviar. Esta pestaña se cierra.",
   "worktree.move.moving": "Pasando…",
   "worktree.move.submit": "Pasar a la rama",
   "worktree.move.title": "Pasar esta conversación a una rama aparte",

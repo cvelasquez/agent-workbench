@@ -1721,6 +1721,125 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
     first.events.map((e) => e.eventId).join(',') === 'e1' && first.hasMore === false && first.prepend === true);
 }
 
+// H12 (Hito 70): continuar a una rama aparte nueva (toBranch) para CLIs sin mudanza nativa.
+{
+  const { planTranscript, buildContinuationMessage } = await import('../src/handoff/transcript.js');
+  const { continueSession } = await import('../src/handoff/handoff.js');
+  const makeEv = (id, role, text) => ({ eventId: id, role, timestamp: 1000, parts: [{ kind: 'text', text }] });
+  const planned = planTranscript({
+    header: {
+      sourceLabel: 'Antigravity',
+      agent: 'antigravity',
+      cwd: 'D:\\repo',
+      title: 'Medicion inicial',
+      sessionId: 'agy-1',
+      lastAt: 1000,
+      partial: false,
+      movedToBranch: { cwd: 'D:\\repo.worktrees\\feat-x', branch: 'feat-x', mainRoot: 'D:\\repo' },
+    },
+    events: [makeEv('e1', 'user', 'mide la latencia'), makeEv('e2', 'assistant', 'tardo 12 ms')],
+  });
+  check('H12 la cabecera del transcript dice a que rama y carpeta paso, y cual es la principal',
+    planned.ok &&
+      planned.markdown.includes('Moved to a separate checkout of branch `feat-x` at `D:\\repo.worktrees\\feat-x` (main folder: `D:\\repo`).'),
+    planned.ok ? planned.markdown.slice(0, 400) : 'fail');
+
+  const sameMsg = buildContinuationMessage({
+    sourceLabel: 'Antigravity',
+    includedTurns: 1,
+    reference: '"C:\\t\\continuacion.md"',
+    lastRequest: 'mide la latencia',
+    sameCli: true,
+  });
+  check('H12 con la misma CLI el mensaje no dice another assistant ni Changing CLI',
+    sameMsg.startsWith('This continues an earlier conversation (Antigravity) in a new session.\n') &&
+      sameMsg.includes('Continuing in a new session does not approve a pending plan') &&
+      !sameMsg.includes('another assistant') && !sameMsg.includes('Changing CLI'),
+    sameMsg.slice(0, 260));
+
+  let prepareCalls = 0;
+  const opened = [];
+  const savedTexts = [];
+  const makeDeps = (events) => ({
+    registry: {
+      open: async (opts) => {
+        opened.push(opts);
+        return {
+          terminalId: 't-new', kind: 'agent', agent: opts.agent, cwd: opts.cwd, sessionId: '', label: opts.label,
+          resumed: false, createdAt: 2, alive: true, exitCode: null, sleeping: false, launchedAt: 2, worktree: null, review: false,
+          continuedFrom: opts.continuedFrom ?? null,
+        };
+      },
+    },
+    closeTab: () => {},
+    agents: {
+      get: (id) => (id === 'antigravity' ? {
+        adapter: { label: 'Antigravity', capabilities: { ...shared.NO_CAPABILITIES }, input: { transcriptReference: 'quoted-path' }, history: null },
+        location: { file: 'agy', prefixArgs: [], version: '1.6.5' },
+      } : null),
+    },
+    index: {
+      find: () => ({
+        agent: 'antigravity', sessionId: 'agy-1', cwd: 'D:\\repo', title: 'Medicion inicial', titleSource: 'custom',
+        updatedAt: 1000, archived: false, storage: 'native', partial: false, worktree: null,
+      }),
+    },
+    pasteStore: {
+      saveText: async (_id, _name, content) => {
+        savedTexts.push(content);
+        return { path: 'C:\\tmp\\continuacion.md' };
+      },
+    },
+    archive: { events: async () => ({ events, complete: true, partial: false }) },
+    branchText: async () => 'NO DEBERIA DUPLICARSE\n\n',
+  });
+
+  // Sin turnos legibles: falla antes de llamar prepare (no crea el worktree).
+  const emptyOutcome = await continueSession(makeDeps([]), {
+    agent: 'antigravity',
+    sessionId: 'agy-1',
+    target: 'antigravity',
+    toBranch: {
+      folder: 'D:\\repo.worktrees\\feat-x',
+      branch: 'feat-x',
+      mainRoot: 'D:\\repo',
+      prepare: async () => {
+        prepareCalls += 1;
+        return { cwd: 'D:\\repo.worktrees\\feat-x', movedText: 'MOVED\n\n' };
+      },
+    },
+  });
+  check('H12 sin turnos falla antes de crear la rama (prepare no corre y no abre pestana)',
+    !emptyOutcome.ok && prepareCalls === 0 && opened.length === 0, JSON.stringify({ emptyOutcome, prepareCalls, opened: opened.length }));
+
+  // Con turnos: crea la rama, abre en su carpeta con continuedFrom, y pone movedText despues del transcript sin duplicar branchText.
+  const okOutcome = await continueSession(makeDeps([makeEv('e1', 'user', 'mide la latencia'), makeEv('e2', 'assistant', 'tardo 12 ms')]), {
+    agent: 'antigravity',
+    sessionId: 'agy-1',
+    target: 'antigravity',
+    label: 'Medicion inicial',
+    toBranch: {
+      folder: 'D:\\repo.worktrees\\feat-x',
+      branch: 'feat-x',
+      mainRoot: 'D:\\repo',
+      prepare: async () => {
+        prepareCalls += 1;
+        return { cwd: 'D:\\repo.worktrees\\feat-x', movedText: 'You were moved to this branch folder from `D:\\repo`\n\n' };
+      },
+    },
+  });
+  const transcriptAt = okOutcome.ok ? okOutcome.message.indexOf('"C:\\tmp\\continuacion.md"') : -1;
+  const movedAt = okOutcome.ok ? okOutcome.message.indexOf('You were moved to this branch folder') : -1;
+  check('H12 con turnos crea la rama, abre con continuedFrom, lee transcript antes del pedido de mudanza y no duplica branchText',
+    okOutcome.ok && !('returned' in okOutcome) && prepareCalls === 1 &&
+      opened[0]?.cwd === 'D:\\repo.worktrees\\feat-x' &&
+      opened[0]?.continuedFrom?.sessionId === 'agy-1' &&
+      transcriptAt > 0 && movedAt > transcriptAt &&
+      !okOutcome.message.includes('NO DEBERIA DUPLICARSE') &&
+      savedTexts[0]?.includes('Moved to a separate checkout of branch `feat-x`'),
+    okOutcome.ok ? `${transcriptAt}/${movedAt}` : JSON.stringify(okOutcome));
+}
+
 await rm(root, { recursive: true, force: true });
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
 process.exit(failures === 0 ? 0 : 1);

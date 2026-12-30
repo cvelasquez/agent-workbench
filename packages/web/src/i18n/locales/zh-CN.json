@@ -1553,6 +1553,7 @@
   "worktree.move.askChanges": "请智能体带走它自己的更改",
   "worktree.move.changes_other": "此对话的文件夹有 {{count}} 个文件存在未提交的更改。它们不会自动跟过去：应用不知道每个文件属于哪个对话。",
   "worktree.move.intro": "对话完整地在一个分支中继续，该分支在 {{project}} 旁边有自己的文件夹：智能体在那里工作，不会碰到主文件夹。如果它的 CLI 已打开，会先关闭，再在分支中重新打开。",
+  "worktree.move.introContinue": "对话将在 {{project}} 旁边拥有独立文件夹的分支中新会话继续：之前的记录会保留在对话上方，转录内容已准备好放在输入框中待发送。此标签页将关闭。",
   "worktree.move.moving": "正在移动…",
   "worktree.move.submit": "移到分支",
   "worktree.move.title": "将此对话移到独立分支",

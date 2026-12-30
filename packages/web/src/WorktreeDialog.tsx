@@ -121,7 +121,9 @@ export function WorktreeDialog({
           <p className="modal-hint">
             {move === null
               ? t('worktree.create.intro', { project: dialog.projectName })
-              : t('worktree.move.intro', { project: dialog.projectName })}
+              : move.byContinue
+                ? t('worktree.move.introContinue', { project: dialog.projectName })
+                : t('worktree.move.intro', { project: dialog.projectName })}
           </p>
 
           {state.phase === 'loading' && <p className="modal-hint">{t('worktree.create.loading')}</p>}

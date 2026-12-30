@@ -667,7 +667,7 @@ export class WorktreeService extends EventEmitter {
     if (branchNameProblem(request.branch) !== null) throw new WorktreeError(serverText('worktreeBranchInvalid', { branch: request.branch }));
     const tab = this.deps.registry.get(request.terminalId);
     const relocate = this.deps.registry.relocate;
-    if (tab === null || tab.kind !== 'agent' || tab.agent === null || tab.sessionId.length === 0 || relocate === undefined) {
+    if (tab === null || tab.kind !== 'agent' || tab.agent === null || tab.sessionId.length === 0 || tab.readOnly === true || relocate === undefined) {
       throw new WorktreeError(serverText('worktreeMoveUnavailable'));
     }
     const { agent, sessionId } = tab;
@@ -704,6 +704,63 @@ export class WorktreeService extends EventEmitter {
     const paths = left.paths ?? [];
     const changes = paths.length === 0 ? null : { files: paths.slice(0, WORKTREE_PLAN_PATHS_MAX), count: paths.length };
     return { terminal, text: movedPrompt(from, mainRoot, changes) };
+  }
+
+  /**
+   * Hito 70. "Pasar a una rama aparte" para una CLI sin `moveToWorktree`
+   * (Antigravity, Pi): valida la rama y que el agente esté libre, y delega en
+   * `continueInto` para leer y planear el transcript **antes** de crear el
+   * worktree. El callback `toBranch.prepare()` vuelve a comprobar que el agente
+   * siga libre, lee los cambios sin commit de la carpeta de origen si se pidió,
+   * crea la rama sin meter el `sessionId` viejo en `movedSessions` (esa sesión
+   * sigue siendo de la carpeta de origen; la nueva caerá sola en la rama) y
+   * devuelve `movedPrompt` (carpeta principal y cambios sin commit opcionales).
+   */
+  async moveByContinue<T>(
+    request: WorktreeMoveRequest,
+    continueInto: (input: {
+      agent: AgentId;
+      sessionId: string;
+      label: string;
+      toBranch: {
+        folder: string;
+        branch: string;
+        mainRoot: string;
+        prepare(): Promise<{ cwd: string; movedText: string }>;
+      };
+    }) => Promise<T>,
+  ): Promise<T> {
+    if (branchNameProblem(request.branch) !== null) throw new WorktreeError(serverText('worktreeBranchInvalid', { branch: request.branch }));
+    const tab = this.deps.registry.get(request.terminalId);
+    if (tab === null || tab.kind !== 'agent' || tab.agent === null || tab.sessionId.length === 0 || tab.readOnly === true) {
+      throw new WorktreeError(serverText('worktreeMoveUnavailable'));
+    }
+    const { agent, sessionId, label } = tab;
+    const mainRoot = await this.mainRootOf({ kind: 'terminal', terminalId: request.terminalId });
+    const plan = await this.checkNewBranch(mainRoot, request);
+    const from = (await this.tabCheckoutRoot(request.terminalId)) ?? tab.cwd;
+
+    const block = (await this.deps.moveBlocker?.(request.terminalId)) ?? null;
+    if (block !== null) throw moveBlockError(block);
+
+    return continueInto({
+      agent,
+      sessionId,
+      label,
+      toBranch: {
+        folder: plan.folder,
+        branch: plan.branch,
+        mainRoot,
+        prepare: async () => {
+          const nowBlocked = (await this.deps.moveBlocker?.(request.terminalId)) ?? null;
+          if (nowBlocked !== null) throw moveBlockError(nowBlocked);
+          const paths = request.askChanges ? ((await uncommittedPaths(from)) ?? []) : [];
+          const folder = await this.addBranchFolder(plan, request.copyNotes, []);
+          const changes = paths.length === 0 ? null : { files: paths.slice(0, WORKTREE_PLAN_PATHS_MAX), count: paths.length };
+          return { cwd: folder, movedText: movedPrompt(from, mainRoot, changes) };
+        },
+      },
+    });
   }
 
   /**

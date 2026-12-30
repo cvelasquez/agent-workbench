@@ -1628,6 +1628,7 @@
   "worktree.move.changes_one": "Der Ordner dieser Unterhaltung hat {{count}} Datei mit nicht committeten Änderungen. Sie wandert nicht von selbst mit: Die App weiß nicht, zu welcher Unterhaltung sie gehört.",
   "worktree.move.changes_other": "Der Ordner dieser Unterhaltung hat {{count}} Dateien mit nicht committeten Änderungen. Sie wandern nicht von selbst mit: Die App weiß nicht, zu welcher Unterhaltung jede gehört.",
   "worktree.move.intro": "Die Unterhaltung geht vollständig in einem Branch mit eigenem Ordner neben {{project}} weiter: Der Agent arbeitet dort, ohne den Hauptordner anzufassen. Ist seine CLI geöffnet, wird sie geschlossen und im Branch wieder geöffnet.",
+  "worktree.move.introContinue": "Die Unterhaltung geht in einer neuen Sitzung in einem Branch mit eigenem Ordner neben {{project}} weiter: Der bisherige Verlauf bleibt oben im Thread sichtbar, und das Transkript liegt sendebereit im Eingabefeld. Dieser Tab wird geschlossen.",
   "worktree.move.moving": "Wird verschoben…",
   "worktree.move.submit": "In den Branch verschieben",
   "worktree.move.title": "Diese Unterhaltung in einen eigenen Branch verschieben",

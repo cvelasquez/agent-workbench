@@ -836,18 +836,19 @@ export function App(): JSX.Element {
   */
   const openMoveFor = (terminal: TerminalDescriptor): void => {
     const projectCwd = tabColorCwd(terminal);
+    const byContinue = !controlsFor(capabilitiesFor(terminal.agent)).moveToWorktree;
     worktreeDialogs.openMove(
-      { terminalId: terminal.terminalId, tabBranch: terminal.worktree?.branch ?? null },
+      { terminalId: terminal.terminalId, tabBranch: terminal.worktree?.branch ?? null, byContinue, agent: terminal.agent },
       projectCwd,
       folderNameOf(projectCwd),
     );
   };
   const openMoveToBranch =
-    activeTerminal === null || !canMoveToBranch(activeTerminal, activeControls.moveToWorktree)
+    activeTerminal === null || !canMoveToBranch(activeTerminal)
       ? null
       : () => openMoveFor(activeTerminal);
   const moveToBranchOf = (session: Pick<SessionSummary, 'agent' | 'sessionId'>): (() => void) | null => {
-    const tab = moveTabOf(terminals, session, (agent) => controlsFor(capabilitiesFor(agent)).moveToWorktree);
+    const tab = moveTabOf(terminals, session);
     if (tab === null) return null;
     return () => {
       leaveDrawer();

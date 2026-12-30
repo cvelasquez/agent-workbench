@@ -1628,6 +1628,7 @@
   "worktree.move.changes_one": "Le dossier de cette conversation a {{count}} fichier avec des modifications non commitées. Il ne suit pas tout seul : l'app ne sait pas à quelle conversation il appartient.",
   "worktree.move.changes_other": "Le dossier de cette conversation a {{count}} fichiers avec des modifications non commitées. Ils ne suivent pas tout seuls : l'app ne sait pas à quelle conversation appartient chacun.",
   "worktree.move.intro": "La conversation continue en entier sur une branche qui a son propre dossier à côté de {{project}} : l'agent y travaille sans toucher au dossier principal. Si sa CLI est ouverte, elle se ferme et se rouvre sur la branche.",
+  "worktree.move.introContinue": "La conversation continue dans une nouvelle session sur une branche qui a son propre dossier à côté de {{project}} : l'historique précédent reste visible en haut du fil, et la transcription est prête à envoyer dans le champ de message. Cet onglet se ferme.",
   "worktree.move.moving": "Passage…",
   "worktree.move.submit": "Passer sur la branche",
   "worktree.move.title": "Passer cette conversation sur une branche à part",

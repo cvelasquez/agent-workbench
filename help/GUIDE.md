@@ -648,9 +648,13 @@ other. Projects where you never open one stay as they are.
   in the main folder don't go to the new branch: it starts from the last
   commit.
 - **Move this conversation to a separate branch** (**Branch** in the
-  conversation bar, and in Changes) moves a conversation under way, with all
-  its context. If its CLI is open, it closes and reopens on the branch.
-  Available with Claude Code, Codex and OpenCode.
+  conversation bar, in Changes, and on open conversations in the sidebar) moves
+  a conversation under way to a branch folder. With Claude Code, Codex and
+  OpenCode, it continues whole and its CLI reopens on the branch; with
+  Antigravity CLI and Pi, it opens a new session on the branch with the previous
+  history shown above the thread, places the transcript and branch instructions
+  (plus any optional request to bring over uncommitted changes) in the message
+  box ready to send, and closes the old tab.
 - **Open**, on a branch's row in Changes, goes to its tab, or opens a new
   conversation in its folder.
 
@@ -1487,7 +1491,7 @@ rest: questions, for example, are answered in it.
 | Send a note to a new conversation | yes | yes | no | yes | no |
 | Go back to before a message (↩) | yes | yes (4) | no | yes (6) | no |
 | Plan usage limits | yes (5) | yes | no | yes (2) | no |
-| Move a conversation to a separate branch | yes | yes | yes | no | no |
+| Move a conversation to a separate branch | yes | yes | yes | yes (7) | yes (7) |
 
 1. With OpenCode, the app starts a local OpenCode server to get this; see
    [privacy](#privacy-and-security).
@@ -1501,6 +1505,8 @@ rest: questions, for example, are answered in it.
 5. Through its status line, and only with a subscription plan.
 6. With its [status line](#antigravity-cli-status-line) and version 1.6.4 or
    newer; undoes only the conversation.
+7. Continues in a new session on the branch with the previous conversation shown
+   above the thread and the transcript placed in the message box ready to send.
 
 With Codex, the conversation also shows cards for command approvals, file
 edits, terminal input, MCP tools, plan choices and questions. With Antigravity

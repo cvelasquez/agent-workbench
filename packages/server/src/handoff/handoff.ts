@@ -209,12 +209,27 @@ export async function readSourceEvents(
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
+ * Hito 70. Destino de rama aparte para continuar una conversacion cuya CLI no
+ * puede mudarla de carpeta (`moveToWorktree: false`, como Antigravity o Pi).
+ * `prepare` crea la rama recien despues de leer y planear el transcript, asi un
+ * fallo de lectura no deja ninguna rama ni carpeta creada.
+ */
+export interface ContinueToBranch {
+  /** Carpeta prevista de la rama nueva, para la cabecera del transcript. */
+  folder: string;
+  branch: string;
+  mainRoot: string;
+  /** Crea la rama y devuelve su carpeta y el texto de mudanza (`movedPrompt`). */
+  prepare(): Promise<{ cwd: string; movedText: string }>;
+}
+
+/**
  * Arma la continuacion de `request` con `request.target`. Ver el comentario del
  * modulo para el orden y las decisiones.
  */
 export async function continueSession(
   deps: ContinueDeps,
-  request: { agent: SessionAgentId; sessionId: string; target: AgentId; label?: string },
+  request: { agent: SessionAgentId; sessionId: string; target: AgentId; label?: string; toBranch?: ContinueToBranch },
 ): Promise<ContinueOutcome> {
   const failed = (text: ServerText, detail?: string): ContinueOutcome => ({
     ok: false,
@@ -250,10 +265,12 @@ export async function continueSession(
   const folder = relocation?.cwd ?? base;
   const moved = branchGone ? { cwd: folder, branch: link.worktree.branch } : null;
 
+  const toBranch = request.toBranch ?? null;
   // Hito 62: con la misma CLI, la de una rama quitada que creó la app en esta PC
   // se retoma entera en la principal, si esa CLI sabe pasarla de carpeta. Si no,
   // el resumen de abajo, como antes.
   if (
+    toBranch === null &&
     request.agent === request.target &&
     moved !== null &&
     link?.worktree.returnable === true &&
@@ -278,7 +295,8 @@ export async function continueSession(
   // su fila la reabre en la rama, y seguirla en la principal no tenia otro camino (23-10-2026).
   // Y salvo la que no se puede reanudar: la de un proyecto movido (su carpeta ya no esta)
   // y la que solo queda en la copia (su CLI ya no la tiene), hito 56.
-  if (request.agent === request.target && moved === null && relocation === null && summary.storage !== 'vault') {
+  // Hito 70: tambien al pasarla a una rama aparte nueva (`toBranch`).
+  if (toBranch === null && request.agent === request.target && moved === null && relocation === null && summary.storage !== 'vault') {
     return failed(serverText('continueSameCli'));
   }
 
@@ -304,8 +322,9 @@ export async function continueSession(
       sessionId: summary.sessionId,
       lastAt: summary.updatedAt,
       partial: summary.partial || source.partial,
-      ...(moved !== null ? { movedTo: moved } : {}),
-      ...(relocation !== null ? { relocatedTo: folder } : {}),
+      ...(moved !== null && toBranch === null ? { movedTo: moved } : {}),
+      ...(relocation !== null && toBranch === null ? { relocatedTo: folder } : {}),
+      ...(toBranch !== null ? { movedToBranch: { cwd: toBranch.folder, branch: toBranch.branch, mainRoot: toBranch.mainRoot } } : {}),
     },
     events: source.events,
     state: source.state,
@@ -313,11 +332,26 @@ export async function continueSession(
   });
   if (!plan.ok) return failed(plan.text);
 
-  // 5. La pestana de la CLI que continua, en la carpeta de la sesion (o la principal).
+  // Hito 70: con el transcript ya armado, se crea la rama aparte. Un fallo aqui
+  // no abre ninguna pestana.
+  let targetFolder = folder;
+  let movedText: string | null = null;
+  if (toBranch !== null) {
+    try {
+      const prepared = await toBranch.prepare();
+      targetFolder = prepared.cwd;
+      movedText = prepared.movedText;
+    } catch (error) {
+      if (error instanceof ServerTextError) return failed(error.text);
+      return failed(serverText('continueFailed'), messageOf(error));
+    }
+  }
+
+  // 5. La pestana de la CLI que continua, en la carpeta de la sesion (o la principal / rama nueva).
   let descriptor: TerminalDescriptor;
   try {
     descriptor = await deps.registry.open({
-      cwd: folder,
+      cwd: targetFolder,
       agent: request.target,
       kind: 'agent',
       label: request.label ?? continuationLabel(summary.title),
@@ -348,19 +382,25 @@ export async function continueSession(
   // de una rama de la app empieza con el texto de la rama, como una conversacion
   // nueva con el `+` (02-12-2026, §6.38): la sesion que continua tampoco sabe
   // donde esta lo que git ignora, y el transcript puede no decirlo.
+  // Hito 70: al pasar a una rama nueva, `movedText` va despues del transcript
+  // (bajo "Additional instructions") para que el agente lea primero que hizo y
+  // luego sepa donde esta la principal y que cambios sin commit llevarse.
   const message = buildContinuationMessage({
     sourceLabel,
     includedTurns: plan.includedTurns,
     reference: transcriptReferenceFor(saved.path, target.adapter.input.transcriptReference),
     lastRequest: plan.lastRequest,
+    sameCli: request.agent === request.target,
   });
-  const branch = await branchTextOf(deps, descriptor.cwd);
+  const branch = movedText === null ? await branchTextOf(deps, descriptor.cwd) : null;
+  const fullMessage =
+    movedText !== null ? `${message}${movedText}` : branch === null ? message : `${branch}${message}`;
 
   // 8. Como llega. La entrega en si es del socket.
   return {
     ok: true,
     descriptor,
-    message: branch === null ? message : `${branch}${message}`,
+    message: fullMessage,
     continued: {
       terminalId: descriptor.terminalId,
       source: { agent: request.agent, sessionId: summary.sessionId, title: summary.title },

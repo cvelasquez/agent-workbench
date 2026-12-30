@@ -3531,25 +3531,99 @@ let reviewSession = '';
 
   // Cuándo se ofrece el botón: en la barra del hilo y en Cambios, por la pestaña;
   // en la fila de la barra de proyectos (29-10-2026), sólo si está abierta en una.
+  // Hito 70: disponible también para CLIs sin moveToWorktree (pasan por continuación), salvo pestañas readOnly.
   const rowRepo = { mainCwd: 'D:\\p', branch: 'main', linked: false };
   const agentTab = { terminalId: 'a', kind: 'agent', agent: 'claude-code', sessionId: 's1', worktree: rowRepo };
+  const agyTab = { terminalId: 'b', kind: 'agent', agent: 'antigravity', sessionId: 's2', worktree: rowRepo };
   const rowTabs = [
     agentTab,
-    { terminalId: 'b', kind: 'agent', agent: 'codex', sessionId: 's2', worktree: rowRepo },
+    agyTab,
     { terminalId: 'c', kind: 'agent', agent: 'claude-code', sessionId: 's3', worktree: null },
     { terminalId: 'd', kind: 'shell', agent: null, sessionId: '', worktree: rowRepo },
+    { terminalId: 'e', kind: 'agent', agent: 'antigravity', sessionId: 's4', worktree: rowRepo, readOnly: true },
   ];
-  const onlyClaude = (agent) => agent === 'claude-code';
-  check('MV17 la pestaña: de agente, con la capacidad, con conversación y en un repo de git',
-    ui.canMoveToBranch(agentTab, true) && !ui.canMoveToBranch(agentTab, false) &&
-      !ui.canMoveToBranch({ ...agentTab, sessionId: '' }, true) && !ui.canMoveToBranch({ ...agentTab, worktree: null }, true) &&
-      !ui.canMoveToBranch(rowTabs[3], true));
-  check('MV17 la fila: la pestaña de esa conversación, y nada si está cerrada, es de otra CLI o no está en un repo',
-    ui.moveTabOf(rowTabs, { agent: 'claude-code', sessionId: 's1' }, onlyClaude)?.terminalId === 'a' &&
-      ui.moveTabOf(rowTabs, { agent: 'claude-code', sessionId: 'cerrada' }, onlyClaude) === null &&
-      ui.moveTabOf(rowTabs, { agent: 'codex', sessionId: 's2' }, onlyClaude) === null &&
-      ui.moveTabOf(rowTabs, { agent: 'claude-code', sessionId: 's3' }, onlyClaude) === null &&
-      ui.moveTabOf(rowTabs, { agent: 'codex', sessionId: 's1' }, () => true) === null);
+  check('MV17 la pestaña: de agente, con conversación, en un repo de git y no readOnly (también Antigravity/Pi)',
+    ui.canMoveToBranch(agentTab) && ui.canMoveToBranch(agyTab) &&
+      !ui.canMoveToBranch({ ...agentTab, sessionId: '' }) && !ui.canMoveToBranch({ ...agentTab, worktree: null }) &&
+      !ui.canMoveToBranch(rowTabs[3]) && !ui.canMoveToBranch(rowTabs[4]));
+  check('MV17 la fila: la pestaña de esa conversación, y nada si está cerrada, no está en un repo o es readOnly',
+    ui.moveTabOf(rowTabs, { agent: 'claude-code', sessionId: 's1' })?.terminalId === 'a' &&
+      ui.moveTabOf(rowTabs, { agent: 'antigravity', sessionId: 's2' })?.terminalId === 'b' &&
+      ui.moveTabOf(rowTabs, { agent: 'claude-code', sessionId: 'cerrada' }) === null &&
+      ui.moveTabOf(rowTabs, { agent: 'claude-code', sessionId: 's3' }) === null &&
+      ui.moveTabOf(rowTabs, { agent: 'antigravity', sessionId: 's4' }) === null &&
+      ui.moveTabOf(rowTabs, { agent: 'codex', sessionId: 's1' }) === null);
+
+  // Hito 70: moveByContinue para CLIs sin moveToWorktree (Antigravity, Pi).
+  const agyMoveTab = { terminalId: 'ag1', kind: 'agent', agent: 'antigravity', cwd: moveMain, sessionId: 'agy-s1', label: 'Prueba agy', resumed: false, createdAt: 1, alive: true, exitCode: null, sleeping: false, launchedAt: 1, worktree: null, review: false };
+  const roMoveTab = { ...agyMoveTab, terminalId: 'ag-ro', readOnly: true };
+  let agyBlock = null;
+  const agyService = new WorktreeService({
+    store: moveStore,
+    registry: {
+      open: async () => { throw new Error('moveByContinue no llama registry.open directo'); },
+      list: () => [agyMoveTab, roMoveTab],
+      get: (id) => (id === 'ag1' ? agyMoveTab : id === 'ag-ro' ? roMoveTab : null),
+    },
+    projectCwd: () => null,
+    findSession: () => null,
+    moveBlocker: () => agyBlock,
+  });
+  // Con agente trabajando: frena antes de llamar continueInto y no crea nada.
+  agyBlock = 'busy';
+  let continueCalled = 0;
+  let blockedKey = '';
+  try {
+    await agyService.moveByContinue(
+      { terminalId: 'ag1', branch: 'agy-ocupada', base: 'main', mode: 'new', copyNotes: false, askChanges: true },
+      async () => { continueCalled += 1; return 'ok'; },
+    );
+  } catch (error) {
+    blockedKey = error instanceof WorktreeError ? error.text.key : String(error);
+  }
+  check('MV70 con el agente trabajando frena antes de leer transcript ni crear rama',
+    blockedKey === 'worktreeMoveBusy' && continueCalled === 0 && !existsSync(worktreeFolderFor(moveMain, 'agy-ocupada')),
+    `${blockedKey} ${continueCalled}`);
+  agyBlock = null;
+
+  // Pestaña readOnly se rechaza.
+  let roKey = '';
+  try {
+    await agyService.moveByContinue(
+      { terminalId: 'ag-ro', branch: 'agy-ro', base: 'main', mode: 'new', copyNotes: false, askChanges: false },
+      async () => 'ok',
+    );
+  } catch (error) {
+    roKey = error instanceof WorktreeError ? error.text.key : String(error);
+  }
+  check('MV70 una pestaña de solo lectura no se puede pasar a una rama', roKey === 'worktreeMoveUnavailable', roKey);
+
+  // Si continueInto falla antes de llamar prepare (p. ej. sin turnos), no crea el worktree.
+  const noBranchRes = await agyService.moveByContinue(
+    { terminalId: 'ag1', branch: 'agy-sin-turnos', base: 'main', mode: 'new', copyNotes: false, askChanges: false },
+    async () => ({ ok: false }),
+  );
+  check('MV70 si la continuacion falla antes de prepare no crea la rama',
+    noBranchRes.ok === false && !existsSync(worktreeFolderFor(moveMain, 'agy-sin-turnos')));
+
+  // Camino feliz con cambios sin commit (modificado + nuevo untracked): crea la rama, entrega movedPrompt con esos archivos y NO anota movedSessions.
+  await writeFile(path.join(moveMain, 'borrador-nuevo.md'), 'nota suelta\n');
+  const agyResult = await agyService.moveByContinue(
+    { terminalId: 'ag1', branch: 'agy-rama', base: 'main', mode: 'new', copyNotes: true, askChanges: true },
+    async (input) => {
+      const prepared = await input.toBranch.prepare();
+      return { input, prepared };
+    },
+  );
+  const agyFolder = worktreeFolderFor(moveMain, 'agy-rama');
+  const agyRecord = moveStore.byPath(agyFolder);
+  check('MV70 crea la rama, pasa movedPrompt con la principal y los archivos sin commit (incluidos nuevos) y deja movedSessions vacio',
+    agyResult.input.agent === 'antigravity' && agyResult.input.sessionId === 'agy-s1' &&
+      agyResult.prepared.cwd === agyFolder &&
+      agyResult.prepared.movedText.includes(`from \`${moveMain}\`, the project's main folder`) &&
+      agyResult.prepared.movedText.includes('borrador-nuevo.md') &&
+      agyRecord !== null && agyRecord.movedSessions.length === 0 && moveStore.movedTo('antigravity', 'agy-s1') === null,
+    JSON.stringify({ cwd: agyResult.prepared.cwd, moved: agyRecord?.movedSessions, text: agyResult.prepared.movedText }));
 
   // El protocolo: la pestaña por su id, sin rutas, y todo lo demás obligatorio.
   const moveMessage = (extra) =>
@@ -4333,8 +4407,9 @@ let reviewSession = '';
   check('MV14 relocate cierra la CLI, arma la carpeta, muda la pestaña y la vuelve a abrir, en ese orden',
     order.every((at) => at >= 0) && order.every((at, index) => index === 0 || at > (order[index - 1] ?? 0)), order.join(' '));
   const moveCase = sources.get('terminal-socket.ts').match(/case 'worktree\.move': \{[\s\S]*?\r?\n {8}\}\r?\n/)?.[0] ?? '';
-  check('MV14 el socket: sólo con la capacidad medida, y el pedido para el agente queda en su cuadro, sin mandarse',
-    moveCase.includes('capabilities.moveToWorktree') && moveCase.includes("type: 'composer.prefill'") && moveCase.includes("reason: 'requested'") &&
+  check('MV14 el socket: diferencia moveToWorktree de moveByContinue, cierra la pestaña vieja al continuar y deja el texto en el cuadro sin mandarlo',
+    moveCase.includes('capabilities.moveToWorktree') && moveCase.includes('moveByContinue') && moveCase.includes('dropTab(terminalId)') &&
+      moveCase.includes("type: 'composer.prefill'") && moveCase.includes("reason: 'requested'") &&
       !/write\(|submit|deliver/i.test(moveCase),
     `${moveCase.length} caracteres`);
 

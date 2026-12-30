@@ -4472,30 +4472,59 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
         }
 
         /*
-          Hito 54: pasar la conversacion de una pestana a una rama aparte. Es una
-          capacidad medida por CLI: con una que no la declara no se cierra nada.
-          El texto para el agente llega antes que la respuesta: el dialogo se
-          cierra con la respuesta y el cuadro ya lo tiene.
+          Hito 54: pasar la conversacion de una pestana a una rama aparte. Con
+          una CLI que declara `moveToWorktree` (Claude Code, Codex, OpenCode) se
+          muda la misma conversacion (`relocate`). Con una que no la declara
+          (Hito 70: Antigravity, Pi) se crea la rama y continua en una sesion
+          nueva con el historial embebido y el transcript en el cuadro, sin
+          mandarse; al abrirse se cierra la pestana anterior.
         */
         case 'worktree.move': {
           const { requestId, terminalId } = message;
-          if (adapterOf(terminalId)?.capabilities.moveToWorktree !== true) {
+          const adapter = adapterOf(terminalId);
+          if (adapter === null) {
             sendError(socket, 'agent-unsupported', serverText('worktreeMoveUnavailable'), undefined, requestId);
             break;
           }
-          void worktrees
-            .move({
-              terminalId,
-              branch: message.branch,
-              base: message.base,
-              mode: message.mode,
-              copyNotes: message.copyNotes,
-              askChanges: message.askChanges,
-            })
-            .then(
+          const moveRequest = {
+            terminalId,
+            branch: message.branch,
+            base: message.base,
+            mode: message.mode,
+            copyNotes: message.copyNotes,
+            askChanges: message.askChanges,
+          };
+          if (adapter.capabilities.moveToWorktree === true) {
+            void worktrees.move(moveRequest).then(
               ({ terminal, text }) => {
                 send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId });
                 send(socket, { type: 'worktree.moved', requestId, terminal });
+              },
+              (error: unknown) => sendWorktreeError(socket, error, requestId),
+            );
+            break;
+          }
+          void worktrees
+            .moveByContinue(moveRequest, (input) =>
+              continueSession(continueDeps, {
+                agent: input.agent,
+                sessionId: input.sessionId,
+                target: input.agent,
+                ...(input.label.length > 0 ? { label: input.label } : {}),
+                toBranch: input.toBranch,
+              }),
+            )
+            .then(
+              (outcome) => {
+                if (!outcome.ok) {
+                  sendError(socket, outcome.code, outcome.text, outcome.detail, requestId);
+                  return;
+                }
+                const nextId = outcome.descriptor.terminalId;
+                send(socket, { type: 'terminal.opened', requestId, terminal: outcome.descriptor });
+                if ('continued' in outcome) send(socket, { type: 'session.continued', requestId, ...outcome.continued });
+                send(socket, { type: 'composer.prefill', terminalId: nextId, text: outcome.message, reason: 'requested', requestId });
+                void dropTab(terminalId);
               },
               (error: unknown) => sendWorktreeError(socket, error, requestId),
             );

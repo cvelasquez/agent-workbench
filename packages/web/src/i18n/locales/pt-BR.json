@@ -1628,6 +1628,7 @@
   "worktree.move.changes_one": "A pasta desta conversa tem {{count}} arquivo com alterações sem commit. Ele não vai sozinho: o app não sabe de qual conversa ele é.",
   "worktree.move.changes_other": "A pasta desta conversa tem {{count}} arquivos com alterações sem commit. Eles não vão sozinhos: o app não sabe de qual conversa é cada um.",
   "worktree.move.intro": "A conversa continua inteira em um branch com sua própria pasta ao lado de {{project}}: o agente trabalha lá sem mexer na pasta principal. Se a CLI dele estiver aberta, ela fecha e abre de novo no branch.",
+  "worktree.move.introContinue": "A conversa continua em uma nova sessão em um branch com sua própria pasta ao lado de {{project}}: o histórico anterior fica visível acima do tópico e a transcrição fica pronta para envio na caixa de mensagem. Esta aba fecha.",
   "worktree.move.moving": "Passando…",
   "worktree.move.submit": "Passar para o branch",
   "worktree.move.title": "Passar esta conversa para um branch separado",

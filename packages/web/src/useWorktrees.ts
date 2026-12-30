@@ -164,11 +164,15 @@ export interface CreateDialog {
   move: MoveTarget | null;
 }
 
-/** La pestaña cuya conversación se pasa a una rama aparte (Hito 54). */
+/** La pestaña cuya conversación se pasa a una rama aparte (Hito 54 / Hito 70). */
 export interface MoveTarget {
   terminalId: TerminalId;
   /** La rama de su carpeta: la base con que viene el diálogo. */
   tabBranch: string | null;
+  /** Hito 70. true si la CLI pasa por continuación en una sesión nueva (Antigravity, Pi). */
+  byContinue: boolean;
+  /** Hito 70. La CLI de la pestaña, para la provisional cuando abre una pestaña nueva. */
+  agent: AgentId | null;
 }
 
 export interface RemoveDialog {
@@ -430,7 +434,10 @@ export function useWorktreeDialogs(
       createRequest.current = requestId;
       setCreate({ ...create, state: { phase: 'creating', inspection } });
       if (create.move !== null) {
-        // La misma pestaña: no hay una en camino que dibujar.
+        // Hito 70: por continuación se abre una pestaña nueva; con mudanza nativa es la misma.
+        if (create.move.byContinue) {
+          expectTab(requestId, { cwd: create.projectCwd, label: choice.branch, agent: create.move.agent });
+        }
         connection.send({
           type: 'worktree.move',
           requestId,

@@ -358,6 +358,12 @@ export interface TranscriptHeader {
    * aparezcan en el transcript son las de antes.
    */
   relocatedTo?: string;
+  /**
+   * Hito 70. La conversacion paso a una rama aparte nueva (CLI sin mudanza
+   * nativa, como Antigravity o Pi): la pestana nueva corre en `cwd`, sobre la
+   * rama `branch`, y `mainRoot` es la carpeta principal.
+   */
+  movedToBranch?: { cwd: string; branch: string; mainRoot: string };
 }
 
 function coverageSentence(included: number, total: number, complete: boolean): string {
@@ -400,6 +406,15 @@ function renderHeader(header: TranscriptHeader, included: number, selection: Tur
     facts.push(
       `- The project's folder moved after this conversation: you are in ${inlineCode(folder)} now, ` +
         'and the file paths in the transcript are from the old location.',
+    );
+  }
+  if (header.movedToBranch !== undefined) {
+    const dest = cutChars(sanitizeForPaste(header.movedToBranch.cwd).replace(/[\n\t]/g, ' ').trim(), HEADER_CWD_CHARS).text;
+    const branch = cutChars(oneLine(header.movedToBranch.branch), 200).text;
+    const mainRoot = cutChars(sanitizeForPaste(header.movedToBranch.mainRoot).replace(/[\n\t]/g, ' ').trim(), HEADER_CWD_CHARS).text;
+    facts.push(
+      `- Moved to a separate checkout of branch ${inlineCode(branch)} at ${inlineCode(dest)} ` +
+        `(main folder: ${inlineCode(mainRoot)}).`,
     );
   }
   if (header.lastAt !== null && header.lastAt > 0) facts.push(`- Last reply: ${formatStamp(header.lastAt)}`);
@@ -563,16 +578,23 @@ export function buildContinuationMessage(input: {
   /** Ya armada con `transcriptReferenceFor`. */
   reference: string;
   lastRequest: string | null;
+  /** Hito 70. true si continua con la misma CLI en una sesion nueva. */
+  sameCli?: boolean;
 }): string {
   const label = oneLine(input.sourceLabel);
+  const same = input.sameCli === true;
   const lines = [
-    `This continues a conversation that started with another assistant (${label}).`,
+    same
+      ? `This continues an earlier conversation (${label}) in a new session.`
+      : `This continues a conversation that started with another assistant (${label}).`,
     input.includedTurns === 1
       ? `The transcript of the last turn is in ${input.reference}.`
       : `The transcript of the last ${input.includedTurns} turns is in ${input.reference}.`,
     'Read the entire transcript, including the final assistant reply, before responding.',
     'Preserve the decisions, completed work, referenced plan files, and pending approvals. Do not repeat work that was already completed.',
-    'Changing CLI does not approve a pending plan or authorize new actions.',
+    same
+      ? 'Continuing in a new session does not approve a pending plan or authorize new actions.'
+      : 'Changing CLI does not approve a pending plan or authorize new actions.',
     'Follow any new instructions appended below. If there are none, continue only unfinished, authorized work; if the work is complete or awaiting approval, briefly confirm the current state and wait for the user.',
   ];
   if (input.lastRequest !== null && sanitizeForPaste(input.lastRequest).trim().length > 0) {
