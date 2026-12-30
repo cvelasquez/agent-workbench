@@ -3906,6 +3906,88 @@ const { AGY_MODELS } = await import('./fixtures/antigravity-models.mjs');
   check('164 rewind fullText: devuelve el texto completo del ultimo s2', fullPrompt === 'DOS nuevo', show(fullPrompt));
 }
 
+// 170: contestador automatico del dialogo de confianza en ramas aparte creadas por la app.
+{
+  const { autoAnswerTrustDialog, trustDialogShowsYes } = await import('../src/agents/antigravity/trust-dialog.js');
+  const trustWide = [
+    'Accessing workspace:', '', 'D:\\repo.worktrees\\feat-x', '',
+    'Do you trust the contents of this project?', '',
+    'Antigravity CLI requires permission to read, edit, and execute files here.', '',
+    '> Yes, I trust this folder', '  No, exit', '',
+    '  ↑/↓ Navigate · enter Confirm',
+  ];
+  const trustNarrow = [
+    'Do you trust the contents of this', 'project?', '', '> Yes, I trust this', '  folder', '  No, exit',
+  ];
+  const trustNoSelected = [
+    'Do you trust the contents of this project?', '',
+    '  Yes, I trust this folder', '> No, exit',
+  ];
+  const readyScreen = [
+    '─'.repeat(74),
+    '> Accept-edits mode: file edits auto-approved (shift+tab to cycle)',
+    '─'.repeat(74),
+    '? for shortcuts                    accept-edits · Gemini 4 Hydrogen · high',
+  ];
+  check('170 trustDialogShowsYes: reconoce pantalla ancha y angosta con Yes marcado',
+    trustDialogShowsYes(trustWide) && trustDialogShowsYes(trustNarrow));
+  check('170 trustDialogShowsYes: rechaza cuando No esta marcado, pantalla lista o vacia',
+    !trustDialogShowsYes(trustNoSelected) && !trustDialogShowsYes(readyScreen) && !trustDialogShowsYes([]));
+
+  const makeDriver = (initialLines) => {
+    let lines = initialLines;
+    let disposed = 0;
+    const writes = [];
+    const outcomes = [];
+    const driver = autoAnswerTrustDialog({
+      watchScreen: () => ({ lines: async () => lines, dispose: () => { disposed += 1; } }),
+      write: (data) => { writes.push(data); return true; },
+      onDone: (outcome) => outcomes.push(outcome),
+      checkMs: 60_000,
+      deadlineMs: 60_000,
+    });
+    return {
+      driver,
+      setLines: (next) => { lines = next; },
+      writes,
+      outcomes,
+      disposed: () => disposed,
+    };
+  };
+
+  // Exige dos lecturas seguidas y manda un solo Enter, liberando la pantalla.
+  const ok = makeDriver(trustWide);
+  await ok.driver.check();
+  const afterFirst = ok.writes.length;
+  await ok.driver.check();
+  await ok.driver.check();
+  check('170 autoAnswerTrustDialog: exige 2 lecturas seguidas, manda un solo Enter y libera la pantalla',
+    afterFirst === 0 && same(ok.writes, ['\r']) && same(ok.outcomes, ['answered']) && ok.disposed() === 1,
+    show({ afterFirst, writes: ok.writes, outcomes: ok.outcomes, disposed: ok.disposed() }));
+
+  // Si el usuario mueve a No o se cancela antes de la segunda lectura, no escribe nada.
+  const moved = makeDriver(trustWide);
+  await moved.driver.check();
+  moved.setLines(trustNoSelected);
+  await moved.driver.check();
+  moved.driver.cancel();
+  check('170 autoAnswerTrustDialog: no manda Enter si cambia a No',
+    moved.writes.length === 0 && same(moved.outcomes, ['cancelled']) && moved.disposed() === 1);
+
+  const cancelled = makeDriver(trustWide);
+  await cancelled.driver.check();
+  cancelled.driver.cancel();
+  await cancelled.driver.check();
+  check('170 autoAnswerTrustDialog: cancelar evita mandar Enter y libera la pantalla',
+    cancelled.writes.length === 0 && same(cancelled.outcomes, ['cancelled']) && cancelled.disposed() === 1);
+
+  // Si ya esta lista (carpeta ya confiable), termina sin escribir.
+  const already = makeDriver(readyScreen);
+  await already.driver.check();
+  check('170 autoAnswerTrustDialog: si la CLI ya esta lista, termina not-needed sin escribir',
+    already.writes.length === 0 && same(already.outcomes, ['not-needed']) && already.disposed() === 1);
+}
+
 await rm(root, { recursive: true, force: true });
 console.log(failures === 0 ? '\nTODO OK' : `\n${failures} FALLO(S)`);
 process.exit(failures === 0 ? 0 : 1);

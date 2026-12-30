@@ -154,6 +154,12 @@ export interface SpawnedContext {
    * abrir (§12.21). Opcional: un registro anterior no lo tiene.
    */
   reportOffline?(reason: TerminalOfflineReason): void;
+  /**
+   * Solo servidor: true cuando la app acaba de crear o recrear la carpeta de
+   * una rama aparte de un proyecto del usuario y abre o relanza la CLI ahi.
+   * Nunca llega desde el cliente.
+   */
+  autoTrust?: boolean;
 }
 
 /**

@@ -86,6 +86,7 @@ export interface ContinueDeps {
       kind: 'agent';
       label: string;
       continuedFrom?: ContinuedFrom | null;
+      autoTrust?: boolean;
     }): Promise<TerminalDescriptor>;
   };
   /**
@@ -361,6 +362,7 @@ export async function continueSession(
         title: summary.title,
         ...(link !== null ? { branch: link.worktree.branch } : {}),
       },
+      ...(toBranch !== null ? { autoTrust: true } : {}),
     });
   } catch (error) {
     if (error instanceof TerminalOpenError) {

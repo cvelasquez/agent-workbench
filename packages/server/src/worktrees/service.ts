@@ -583,7 +583,7 @@ export class WorktreeService extends EventEmitter {
     const mainRoot = await this.mainRootOf(request.source);
     const plan = await this.checkNewBranch(mainRoot, request);
     const folder = await this.addBranchFolder(plan, request.copyNotes, []);
-    return this.deps.registry.open({ cwd: folder, ...(request.agent !== undefined ? { agent: request.agent } : {}) });
+    return this.deps.registry.open({ cwd: folder, autoTrust: true, ...(request.agent !== undefined ? { agent: request.agent } : {}) });
   }
 
   /**
@@ -1634,7 +1634,7 @@ export class WorktreeService extends EventEmitter {
     // Las notas se copiaron de nuevo: un pedido al agente de antes ya no vale.
     await this.deps.store.update(record.id, { copied, copiedDirs, removedAt: null, notesAsked: [] });
     this.changed();
-    return this.deps.registry.open({ cwd: session.cwd, agent, resumeSessionId: sessionId });
+    return this.deps.registry.open({ cwd: session.cwd, agent, resumeSessionId: sessionId, autoTrust: true });
   }
 
   /**

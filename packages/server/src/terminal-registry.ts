@@ -170,6 +170,8 @@ export interface OpenTerminalOptions {
   review?: boolean;
   /** Hito 69. Conversacion de origen cuando esta pestana nace de `↪`. */
   continuedFrom?: ContinuedFrom | null;
+  /** Solo servidor: aceptar el dialogo de confianza en una carpeta de rama recien creada por la app. */
+  autoTrust?: boolean;
 }
 
 // Vive en su propio modulo para que se pueda reconocer sin cargar node-pty.
@@ -458,7 +460,10 @@ export class TerminalRegistry extends EventEmitter {
         entrada que se solto mientras tanto (el apagado) no lanza nada, y eso
         para quien abre es un fallo: no hay pestana.
       */
-      const spawned = await this.spawn(entry, { resume: resumed });
+      const spawned = await this.spawn(entry, {
+        resume: resumed,
+        ...(options.autoTrust === true ? { autoTrust: true } : {}),
+      });
       if (!spawned) {
         throw new TerminalOpenError('spawn-failed', serverText('tabClosedWhileOpening'));
       }
@@ -707,7 +712,7 @@ export class TerminalRegistry extends EventEmitter {
    */
   private async spawn(
     entry: TerminalEntry,
-    options: { resume: boolean; modeOverride?: PermissionMode },
+    options: { resume: boolean; modeOverride?: PermissionMode; autoTrust?: boolean },
   ): Promise<boolean> {
     const { terminalId, kind, cwd, sessionId, agent } = entry.descriptor;
     const launcher = this.launcherFor(kind, agent);
@@ -907,6 +912,7 @@ export class TerminalRegistry extends EventEmitter {
         },
         reportSessionId: (discovered) => this.reportSessionId(terminalId, discovered),
         reportOffline: (reason) => this.reportLaunchProblem(terminalId, launchedAt, reason),
+        ...(options.autoTrust === true ? { autoTrust: true } : {}),
       });
       entry.launchHook.set(finished ? null : hook);
     }

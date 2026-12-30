@@ -288,7 +288,7 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
   const tab = await service.create({ source: { kind: 'terminal', terminalId: mainTab.terminalId }, branch: 'feat/notas', base: 'main', mode: 'new', copyNotes: true });
   check('C1 la carpeta existe, al lado y con la / pasada a -', existsSync(folder) && folder.endsWith('feat-notas'));
   check('C2 git la tiene como rama aparte de la principal', git(repo, 'worktree', 'list', '--porcelain').includes('branch refs/heads/feat/notas'));
-  check('C3 la pestaña se abre en la carpeta de la rama', tab.cwd === folder && registry.opened.at(-1)?.cwd === folder);
+  check('C3 la pestaña se abre en la carpeta de la rama', tab.cwd === folder && registry.opened.at(-1)?.cwd === folder && registry.opened.at(-1)?.autoTrust === true);
   check('C4 las notas ignoradas llegaron', existsSync(path.join(folder, 'CLAUDE.md')) && existsSync(path.join(folder, 'CHECKLIST.md')) && existsSync(path.join(folder, 'docs', 'a.md')));
   check('C5 la configuración de las CLIs no llegó', !existsSync(path.join(folder, '.claude')) && !existsSync(path.join(folder, '.mcp.json')));
   check('C6 el enlace hacia afuera no llegó', !existsSync(path.join(folder, 'linked')));
@@ -952,7 +952,7 @@ const folder = worktreeFolderFor(path.resolve(repo), 'feat/notas');
   check('V1 la sesión de una rama quitada se puede volver a abrir', link?.worktree.exists === false && link.worktree.reopenable === true, JSON.stringify(link));
   const tab = await service.reopen('claude-code', 'sesion-1');
   check('V2 vuelve en la misma carpeta, con sus notas, y se reanuda',
-    existsSync(path.join(folder, 'nuevo.ts')) && existsSync(path.join(folder, 'CLAUDE.md')) && tab.cwd === folder && registry.opened.at(-1)?.resumeSessionId === 'sesion-1');
+    existsSync(path.join(folder, 'nuevo.ts')) && existsSync(path.join(folder, 'CLAUDE.md')) && tab.cwd === folder && registry.opened.at(-1)?.resumeSessionId === 'sesion-1' && registry.opened.at(-1)?.autoTrust === true);
   check('V3 el registro la vuelve a dar por viva', store.get(record.id)?.removedAt === null);
 
   // Una rama sin commits propios está integrada para git: al quitarla se borra con -d.

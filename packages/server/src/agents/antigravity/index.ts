@@ -80,6 +80,7 @@ import { createAntigravityRewind } from './rewind.js';
 import { readAntigravitySettings } from './settings.js';
 import { AntigravityStatusSource, AntigravityStatusStore, createFollowerStatusLine } from './status.js';
 import { installStatusLineScript, statusLineFragment, statusLineScriptPath } from './statusline-script.js';
+import { autoAnswerTrustDialog } from './trust-dialog.js';
 
 /**
  * Si se pasa `--add-dir <cwd>` al lanzar. Medido: sin el, el indice de la CLI
@@ -569,10 +570,19 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
       watchers.add(watcher);
       watcher.start();
 
+      const trust =
+        context.autoTrust === true && context.watchScreen !== undefined
+          ? autoAnswerTrustDialog({
+              watchScreen: context.watchScreen,
+              write: context.write,
+            })
+          : null;
+
       let closed = false;
       const close = (): void => {
         if (closed) return;
         closed = true;
+        trust?.cancel();
         watcher.dispose();
         watchers.delete(watcher);
         // Solo si sigue siendo de este lanzamiento: al relanzar, la nueva ya la tomo (§12.21).
@@ -582,9 +592,13 @@ export function createAntigravityAdapter(options: AntigravityAdapterOptions = {}
         cancel: close,
         // Una ultima mirada: un mensaje mandado justo antes de salir ya creo su conversacion.
         onExit: () => {
+          trust?.cancel();
           void watcher.finalPass().finally(close);
         },
-        onInput: () => watcher.nudge(),
+        onInput: () => {
+          trust?.cancel();
+          watcher.nudge();
+        },
         onSubmitted: () => watcher.nudge(),
       };
     },

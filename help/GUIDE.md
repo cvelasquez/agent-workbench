@@ -1507,6 +1507,8 @@ rest: questions, for example, are answered in it.
    newer; undoes only the conversation.
 7. Continues in a new session on the branch with the previous conversation shown
    above the thread and the transcript placed in the message box ready to send.
+   When Agent Workbench creates or reopens that branch folder, Antigravity CLI's
+   folder trust prompt is accepted automatically.
 
 With Codex, the conversation also shows cards for command approvals, file
 edits, terminal input, MCP tools, plan choices and questions. With Antigravity

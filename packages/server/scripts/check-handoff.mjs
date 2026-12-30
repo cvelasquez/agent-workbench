@@ -1834,6 +1834,7 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
     okOutcome.ok && !('returned' in okOutcome) && prepareCalls === 1 &&
       opened[0]?.cwd === 'D:\\repo.worktrees\\feat-x' &&
       opened[0]?.continuedFrom?.sessionId === 'agy-1' &&
+      opened[0]?.autoTrust === true &&
       transcriptAt > 0 && movedAt > transcriptAt &&
       !okOutcome.message.includes('NO DEBERIA DUPLICARSE') &&
       savedTexts[0]?.includes('Moved to a separate checkout of branch `feat-x`'),
