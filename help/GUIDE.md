@@ -311,7 +311,8 @@ When the bar doesn't fit, it drops its less important parts first.
 
 ### The right panel
 
-Alt+P shows or hides it. Its tabs:
+Alt+P (or **»**) hides or shows the whole right column, including the console
+below; running terminals keep running and come back as they were. Its tabs:
 
 - **CLI**: the CLI's real terminal. Everything you type there goes straight to
   the CLI. Its permission prompts and menus show here. **Widen the column**

@@ -336,6 +336,8 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'aw-check-settings-'));
     json(openers.sort()) === json(['openConsoleHere', 'unfoldConsole']), json(openers));
   check('7.5 la barra plegada despliega por `unfoldConsole`, y el ▾ solo pliega',
     /className="strip-collapsed"\s+onClick=\{unfoldConsole\}/.test(app) && /onCollapse=\{narrow \? \(\) => changeNarrowView\('chat'\) : toggleConsole\}/.test(app));
+  check('7.6 ocultar el panel esconde la columna entera aunque la consola este abierta',
+    /const rightColumnOpen = panelVisible;/.test(app) && !/panelVisible \|\| consoleShown/.test(app));
 }
 
 // --- 8. La barra de proyectos se esconde al abrir una sesion nueva desde ella (22-10-2026) --

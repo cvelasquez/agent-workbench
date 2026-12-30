@@ -690,20 +690,14 @@ export function App(): JSX.Element {
   const consoleShown = consoleVisible && panels.isVisible('console');
 
   /*
-    La columna derecha se dibuja si hay algo que poner en ella: el panel de
-    solapas, la consola, o los dos. Son dos interruptores independientes a
-    proposito — mirar `git status` en la consola mientras el panel de cambios
-    esta escondido es un caso de uso, no un estado invalido.
+    Esconder el panel (`»` o `Alt+P`) oculta la columna derecha entera a la
+    primera, aunque la consola este desplegada (30-12-2026, pedido del usuario).
+    `consoleVisible` no se toca: al volver a mostrar la columna, la consola
+    reaparece tal como estaba y sin desmontarse, asi que los procesos siguen
+    corriendo. Sin ninguna pestana la columna trae solo las notas (hito 36) y
+    la esconde y la devuelve lo mismo.
   */
-  /*
-    Por las notas (hito 36) la columna existe tambien sin ninguna pestana: ahi
-    son lo unico que trae, y la esconde y la devuelve lo mismo de siempre,
-    `Alt+P` y la pestanita. Con una pestana abierta las notas son una solapa del
-    panel (12-11-2026) y no la sostienen solas: escondidos el panel y la consola
-    se va la columna entera, notas incluidas, que es lo que se pidio.
-  */
-  const rightColumnOpen =
-    activeTerminal !== null ? panelVisible || consoleShown : panelVisible;
+  const rightColumnOpen = panelVisible;
   /** Ensanchar es para leer la CLI: sin pestana no hay nada que ensanchar. */
   const columnExpanded = panelExpanded && activeTerminal !== null;
 
@@ -2189,20 +2183,14 @@ export function App(): JSX.Element {
       <>
         {consoleShown ? (
           <>
-            {/*
-              El divisor solo tiene sentido si hay dos cosas que repartir.
-              Con el panel escondido la consola se lleva la columna entera.
-            */}
-            {panelVisible && (
-              <div
-                className="hdivider"
-                {...consoleDivider}
-                title={t('app.divider.consoleHeight')}
-              />
-            )}
+            <div
+              className="hdivider"
+              {...consoleDivider}
+              title={t('app.divider.consoleHeight')}
+            />
             <div
               className="console-slot"
-              style={panelVisible ? { height: `${consoleHeight}px` } : { flex: '1 1 auto' }}
+              style={{ height: `${consoleHeight}px` }}
             >
               {consoleElement}
             </div>
