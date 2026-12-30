@@ -587,9 +587,10 @@ const exists = async (file) => readFile(file).then(() => true, () => false);
   const workspace = noComments(await readFile(new URL('useWorkspace.ts', webSrc), 'utf8'));
   const dialog = noComments(await readFile(new URL('ProjectLocationDialog.tsx', webSrc), 'utf8'));
 
-  check('X1 la barra no retoma con un clic la fila de un proyecto movido, igual que la de una rama quitada',
+  check('X1 la barra no retoma con un clic la fila de un proyecto movido; una rama quitada solo se abre en solo lectura',
     /const movedAway = session\.relocated === true;/.test(sidebar) &&
-    /: canOpen && resumable && !branchGone && !movedAway;/.test(sidebar));
+    /const readOnlyBranch = branchGone && !vaultView\.copy && !movedAway && onOpenReadOnlySession !== undefined && resumableSession\(session\);/.test(sidebar) &&
+    /:\s*readOnlyBranch \|\| \(canOpen && resumable && !branchGone && !movedAway\);/.test(sidebar));
   check('X1 el ↪ de cada fila sale de rowContinuation, y se apaga si la carpeta del proyecto no esta',
     /const continuation = rowContinuation\(session\);/.test(sidebar) &&
     /continueTargets\(agents, session\.agent, session\.partial, continuation\.sameCliToo\)/.test(sidebar) &&
