@@ -549,10 +549,11 @@ const status = (overrides = {}) => ({
   // Desde el hito 37 una fila "copia" tampoco se abre en una ventana remota
   // (`onOpenVaultSession` null): abriria su Markdown en el escritorio del anfitrion.
   // Desde el hito 48, tampoco una nativa de una rama aparte quitada (`branchGone`); desde el 56,
-  // tampoco la de un proyecto que se movio de carpeta (`movedAway`).
+  // tampoco la de un proyecto que se movio de carpeta (`movedAway`); desde el 69, una nativa de
+  // rama quitada si se abre en solo lectura (`readOnlyBranch`), sin afectar filas de copia ni movidas.
   check('1 textos: las marcas de la fila salen de sessionVaultView y una fila nativa sigue deshabilitada como antes',
     /const vaultView = sessionVaultView\(session\);/.test(sidebarSource) &&
-    /const openable = vaultView\.copy \? onOpenVaultSession !== null : canOpen && resumable && !branchGone && !movedAway;/.test(sidebarSource) &&
+    /const openable = vaultView\.copy\s*\?\s*onOpenVaultSession !== null\s*:\s*readOnlyBranch \|\| \(canOpen && resumable && !branchGone && !movedAway\);/.test(sidebarSource) &&
     /disabled=\{!openable\}/.test(sidebarSource));
   const chooseAt = appSource.indexOf('vault.chooseDir(pickerId);');
   check('1 textos: la carpeta se manda con el selector abierto, antes de cerrarlo',
