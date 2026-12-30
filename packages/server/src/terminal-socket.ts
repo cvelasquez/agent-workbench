@@ -4567,14 +4567,26 @@ export function attachTerminalSocket(options: TerminalSocketOptions): () => void
                   terminalIds: message.returnTabs,
                   onReturned: (terminal: TerminalDescriptor, text: string): void =>
                     send(socket, { type: 'composer.prefill', terminalId: terminal.terminalId, text, reason: 'requested', requestId }),
-                  onContinue: async (source: { agent: import('@agent-workbench/shared').AgentId; sessionId: string; label: string }): Promise<boolean> => {
+                  onContinue: async (source: {
+                    agent: import('@agent-workbench/shared').AgentId;
+                    sessionId: string;
+                    label: string;
+                    fromRemovedBranch: { cwd: string; branch: string };
+                  }): Promise<boolean> => {
+                    await index.refreshWorktrees();
                     const outcome = await continueSession(continueDeps, {
                       agent: source.agent,
                       sessionId: source.sessionId,
                       target: source.agent,
                       ...(source.label.length > 0 ? { label: source.label } : {}),
+                      fromRemovedBranch: source.fromRemovedBranch,
                     });
-                    if (!outcome.ok) return false;
+                    if (!outcome.ok) {
+                      console.warn(
+                        `[worktrees] couldn't continue ${source.agent}:${source.sessionId.slice(0, 8)} in ${source.fromRemovedBranch.cwd}: ${outcome.text.key}${outcome.detail !== undefined ? ` (${outcome.detail})` : ''}`,
+                      );
+                      return false;
+                    }
                     const { terminalId } = outcome.descriptor;
                     send(socket, { type: 'terminal.opened', requestId, terminal: outcome.descriptor });
                     if ('returned' in outcome) {

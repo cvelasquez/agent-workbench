@@ -230,7 +230,19 @@ export interface ContinueToBranch {
  */
 export async function continueSession(
   deps: ContinueDeps,
-  request: { agent: SessionAgentId; sessionId: string; target: AgentId; label?: string; toBranch?: ContinueToBranch },
+  request: {
+    agent: SessionAgentId;
+    sessionId: string;
+    target: AgentId;
+    label?: string;
+    toBranch?: ContinueToBranch;
+    /**
+     * Hito 69 (fix 30-12-2026). Al quitar una rama aparte con la casilla
+     * marcada, el servicio ya borro la carpeta y sabe adonde vuelve: no depende
+     * de que `index.linkOf` ya haya refrescado su cache.
+     */
+    fromRemovedBranch?: { cwd: string; branch: string };
+  },
 ): Promise<ContinueOutcome> {
   const failed = (text: ServerText, detail?: string): ContinueOutcome => ({
     ok: false,
@@ -254,24 +266,27 @@ export async function continueSession(
   if (summary === null) return failed(serverText('continueNotInHistory'));
   if (summary.cwd.length === 0) return failed(serverText('continueNoFolder'));
 
+  const toBranch = request.toBranch ?? null;
+  const fromRemoved = toBranch === null ? (request.fromRemovedBranch ?? null) : null;
   // La de una rama aparte quitada sigue en la carpeta principal: la suya ya no
   // esta, y abrir ahi terminaba en "la carpeta no existe" (20-10-2026).
   const link = deps.index.linkOf?.(summary.cwd) ?? null;
-  const branchGone = link !== null && !link.worktree.exists;
-  const base = branchGone ? link.mainCwd : summary.cwd;
+  const branchGone = fromRemoved !== null || (link !== null && !link.worktree.exists);
+  const base = fromRemoved !== null ? fromRemoved.cwd : branchGone && link !== null ? link.mainCwd : summary.cwd;
   // Hito 56: y la de un proyecto que se movio de carpeta sigue en la carpeta nueva,
   // tambien la principal de una rama quitada. La del historial queda como esta:
   // de ella sale donde leer la conversacion.
-  const relocation = deps.index.relocationOf?.(base) ?? null;
+  const relocation = fromRemoved !== null ? null : (deps.index.relocationOf?.(base) ?? null);
   const folder = relocation?.cwd ?? base;
-  const moved = branchGone ? { cwd: folder, branch: link.worktree.branch } : null;
+  const moved = fromRemoved ?? (branchGone && link !== null ? { cwd: folder, branch: link.worktree.branch } : null);
+  const branchLabel = fromRemoved?.branch ?? link?.worktree.branch ?? null;
 
-  const toBranch = request.toBranch ?? null;
   // Hito 62: con la misma CLI, la de una rama quitada que creó la app en esta PC
   // se retoma entera en la principal, si esa CLI sabe pasarla de carpeta. Si no,
   // el resumen de abajo, como antes.
   if (
     toBranch === null &&
+    fromRemoved === null &&
     request.agent === request.target &&
     moved !== null &&
     link?.worktree.returnable === true &&
@@ -360,7 +375,7 @@ export async function continueSession(
         agent: request.agent,
         sessionId: summary.sessionId,
         title: summary.title,
-        ...(link !== null ? { branch: link.worktree.branch } : {}),
+        ...(branchLabel !== null ? { branch: branchLabel } : {}),
       },
       ...(toBranch !== null ? { autoTrust: true } : {}),
     });

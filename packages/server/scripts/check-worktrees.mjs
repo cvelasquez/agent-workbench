@@ -4431,7 +4431,10 @@ let reviewSession = '';
     (sources.get('index.ts') ?? '').includes('movesConversations: (agent) => agents.get(agent)?.adapter.capabilities.moveToWorktree === true,'));
   check('VP21 Hito 69: las CLIs sin moveToWorktree (Antigravity, Pi) continúan en la principal por ↪ si continuesConversations está activo',
     (sources.get('index.ts') ?? '').includes('continuesConversations: true,') &&
-    (sources.get('worktrees/service.ts') ?? '').includes('returnByContinue: true'));
+    (sources.get('worktrees/service.ts') ?? '').includes('returnByContinue: true') &&
+    (sources.get('worktrees/service.ts') ?? '').includes('fromRemovedBranch: { cwd: back.to.folder, branch: record.branch }') &&
+    removeCase.includes('await index.refreshWorktrees()') &&
+    removeCase.includes('fromRemovedBranch: source.fromRemovedBranch'));
 }
 
 for (const child of children) child.kill();

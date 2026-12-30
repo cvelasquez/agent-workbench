@@ -341,7 +341,12 @@ export interface WorktreeReturnRequest {
    * se llama después de quitar la rama para abrir la continuación en la principal.
    * Devuelve true si se abrió.
    */
-  onContinue?(source: { agent: AgentId; sessionId: string; label: string }): Promise<boolean>;
+  onContinue?(source: {
+    agent: AgentId;
+    sessionId: string;
+    label: string;
+    fromRemovedBranch: { cwd: string; branch: string };
+  }): Promise<boolean>;
 }
 
 /** Hito 62. Una pestaña marcada, ya mirada: lo que hace falta para llevarla. */
@@ -1351,7 +1356,12 @@ export class WorktreeService extends EventEmitter {
     if (continueTabs.length > 0 && back.request.onContinue !== undefined) {
       for (const tab of continueTabs) {
         const ok = await back.request
-          .onContinue({ agent: tab.agent, sessionId: tab.sessionId, label: tab.label })
+          .onContinue({
+            agent: tab.agent,
+            sessionId: tab.sessionId,
+            label: tab.label,
+            fromRemovedBranch: { cwd: back.to.folder, branch: record.branch },
+          })
           .catch((error: unknown) => {
             console.warn(`[worktrees] couldn't continue ${tab.agent}:${tab.sessionId.slice(0, 8)} in ${back.to.folder}:`, error);
             return false;

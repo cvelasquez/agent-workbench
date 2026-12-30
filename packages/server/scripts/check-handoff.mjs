@@ -1839,6 +1839,40 @@ const pathInMessage = (message) => /"([^"]+\.md)"/.exec(message)?.[1] ?? null;
       !okOutcome.message.includes('NO DEBERIA DUPLICARSE') &&
       savedTexts[0]?.includes('Moved to a separate checkout of branch `feat-x`'),
     okOutcome.ok ? `${transcriptAt}/${movedAt}` : JSON.stringify(okOutcome));
+
+  // Hito 69 (fix 30-12-2026): con linkOf todavia en exists: true (cache sin refrescar),
+  // fromRemovedBranch igual deja continuar con la misma CLI en la carpeta de destino.
+  const staleDeps = makeDeps([makeEv('e1', 'user', 'hola'), makeEv('e2', 'assistant', 'ok')]);
+  staleDeps.index = {
+    find: () => ({
+      agent: 'antigravity', sessionId: 'agy-1', cwd: 'D:\\repo.worktrees\\160-feat', title: 'Task 160', titleSource: 'custom',
+      updatedAt: 1000, archived: false, storage: 'native', partial: false, worktree: null,
+    }),
+    linkOf: () => ({ mainCwd: 'D:\\repo', worktree: { branch: '160/feat', exists: true, reopenable: false, returnable: false } }),
+  };
+  const staleWithout = await continueSession(staleDeps, { agent: 'antigravity', sessionId: 'agy-1', target: 'antigravity' });
+  const staleOpened = [];
+  staleDeps.registry.open = async (opts) => {
+    staleOpened.push(opts);
+    return {
+      terminalId: 't-main', kind: 'agent', agent: opts.agent, cwd: opts.cwd, sessionId: '', label: opts.label,
+      resumed: false, createdAt: 2, alive: true, exitCode: null, sleeping: false, launchedAt: 2, worktree: null, review: false,
+      continuedFrom: opts.continuedFrom ?? null,
+    };
+  };
+  const staleWith = await continueSession(staleDeps, {
+    agent: 'antigravity',
+    sessionId: 'agy-1',
+    target: 'antigravity',
+    fromRemovedBranch: { cwd: 'D:\\repo', branch: '160/feat' },
+  });
+  check('H12 fromRemovedBranch continua en la principal aunque index.linkOf siga diciendo exists: true',
+    !staleWithout.ok && staleWithout.text.key === 'continueSameCli' &&
+      staleWith.ok && !('returned' in staleWith) &&
+      staleOpened[0]?.cwd === 'D:\\repo' &&
+      staleOpened[0]?.continuedFrom?.branch === '160/feat' &&
+      staleOpened[0]?.autoTrust === undefined,
+    JSON.stringify({ staleWithout: staleWithout.ok ? 'ok' : staleWithout.text.key, staleWith: staleWith.ok, opened: staleOpened[0] }));
 }
 
 await rm(root, { recursive: true, force: true });

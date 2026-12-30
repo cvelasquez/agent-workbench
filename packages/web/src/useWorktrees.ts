@@ -33,7 +33,7 @@ import type {
 import type { AgentConnection } from './connection.js';
 import { LastStateCache } from './git-last-state.js';
 import { serverTextMessage } from './i18n/server-text.js';
-import { filesAccepted, keptBranchReason, removeAction, removedAsPlanned, returnTabIds } from './worktree-ui.js';
+import { filesAccepted, keptBranchReason, removeAction, removedAsPlanned, returnChecked, returnTabIds, returnableTabs } from './worktree-ui.js';
 
 /** Los pedidos de los diálogos: su error lo explica el diálogo. Como los del panel de memoria. */
 const dialogRequests = new Set<string>();
@@ -509,6 +509,11 @@ export function useWorktreeDialogs(
       const discardUntracked = filesAccepted(plan, accepted) ? accepted : null;
       // Hito 62: sin ninguna marcada no va nada, y el servidor cierra todo como siempre.
       const returnTabs = returnTabIds(plan, dialog.returnChoices);
+      // Hito 69: si alguna vuelve por continuación, activar la pestaña nueva cuando se abra.
+      const continues = returnableTabs(plan).some(
+        (tab) => tab.returnByContinue === true && returnChecked(plan, tab, dialog.returnChoices),
+      );
+      if (continues) expectTab(requestId, null);
       connection.send({
         type: 'worktree.remove',
         requestId,
@@ -518,7 +523,7 @@ export function useWorktreeDialogs(
         ...(returnTabs.length > 0 ? { returnTabs } : {}),
       });
     },
-    [connection],
+    [connection, expectTab],
   );
 
   const confirmRemove = useCallback(
